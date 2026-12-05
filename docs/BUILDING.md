@@ -86,6 +86,7 @@ of `tools/play.ps1` lists its options.
 
 The setup on the Releases page is built by `tools/m50_build.py` from a finished build. That step also needs
 Inno Setup and the separately distributed Turkish translation mod, and is not needed to play a local build.
+See the [portable packaging workflow](PORTABLE.md) for the Windows ZIP and its opt-in RecompLauncher candidate.
 
 ## Licences
 

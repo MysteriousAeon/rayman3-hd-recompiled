@@ -51,20 +51,18 @@ APP_CLOSING = (
 
 SDL_INCLUDE = '#include <rex/m23_haptics.h>\n' f'#include <rex/r3hd_pad_motors_sdl.h>  // {TAG}\n'
 
-# At the end of OnWindowAvailable: the D-102 title-exit block at its start is that patch's own idempotence text
-# (the driver file is not reset by the replay), so nothing is inserted inside it.
+# Insert after the window setup block. Leave the final brace outside the match so replay recognizes
+# the installed motor block when G6-P154 appends watch removal after it.
 SDL_WINDOW_END = (
     '      REXLOG_INFO("SDL input driver initialized successfully");\n'
     '    });\n'
-    '  }\n'
-    '}\n')
+    '  }\n')
 SDL_TITLE_EXIT = (
-    SDL_WINDOW_END[:-2] +
+    SDL_WINDOW_END +
     f'  if (!window && SDL_Gamepad_initialized_) {{  // {TAG}: title exit (after the D-105 release above)\n'
     '    auto guard = DrainAndLock();\n'
     '    CloseMotorsLocked("title_exit");\n'
-    '  }\n'
-    '}\n')
+    '  }\n')
 
 SDL_CLOSE_IMPL = (
     f'// {TAG}: the game is closing. Under the controllers lock: one zero request to every pad that may be vibrating,\n'

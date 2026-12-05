@@ -99,6 +99,8 @@ rem D-221: HD+ out-of-range lock-on colour (last; read overlay before M33, off b
 python tools\r3hd_lockon_runtime_patch.py || exit /b 1
 rem G6-P75 (D-324): controller motors stopped when the game closes (last; window close and title exit).
 python tools\r3hd_pad_motors_patch.py || exit /b 1
+python tools\g6p152_sdl_order_runtime_patch.py || exit /b 1
+python tools\g6p154_sdl_watch_runtime_patch.py || exit /b 1
 rem G6-P79 (D-328): TEST-ONLY profile handoff prototype (last; inert without the hidden-test gate and its exact flag).
 python tools\g6p79_profile_handoff_patch.py || exit /b 1
 rem G6-P106 (D-345): fix SDL_DefaultAudioDeviceChanged logical_devices->prev corruption in pinned SDL-3.5.0-8bf3b72.
@@ -246,6 +248,8 @@ call tools\build_beam_test.bat || exit /b 1
 call tools\build_display_vsync_test.bat || exit /b 1
 call tools\build_lockon_test.bat || exit /b 1
 call tools\build_pad_motors_test.bat || exit /b 1
+python tools\g6p152_sdl_order_test.py || exit /b 1
+python tools\g6p154_sdl_watch_test.py || exit /b 1
 python tools\g6p79_handoff_regression.py || exit /b 1
 python tools\g6p82_signin_notify_regression.py || exit /b 1
 python tools\g6p106_sdl_audio_migration_regression.py || exit /b 1

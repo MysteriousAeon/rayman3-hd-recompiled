@@ -2,7 +2,7 @@
 
 A native Windows and Linux port of **Rayman 3 HD** for Xbox 360. The game's code has been statically recompiled to run directly on a PC, without an emulator.
 
-Setup uses your own Xbox 360 game package. Windows v1.4.0 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
+Setup uses your own Xbox 360 game package. Windows v1.4.1 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
 
 **No game files are included.** You need your own, legally obtained copy of Rayman 3 HD for Xbox 360.
 
@@ -54,7 +54,7 @@ Copy the game package from your Xbox 360 to your PC. It is the file located unde
 
 ### Windows installer
 
-1. Download `Rayman3HDRecompiled-<version>-setup.exe` from the project's Releases page and run it. Administrator privileges are not required.
+1. Download `Rayman3HDRecompiled-<version>-windows-x64-setup.exe` from the project's Releases page and run it. Administrator privileges are not required.
 2. Select English or Türkçe, choose an installation folder, and provide your Xbox 360 game package. The installer validates the package against the supported release. Your original package is only read, never modified.
 3. On the final page, select **Launch Rayman 3 HD Recompiled** to start the game, or **Open Settings** to configure it.
 
@@ -66,12 +66,14 @@ A portable edition is available for both platforms. Extract the complete archive
 
 | Platform | Download | Play | Settings |
 |---|---|---|---|
-| Windows | `Rayman3HDRecompiled-<version>-portable.zip` | `Play.cmd` | `Settings.cmd` |
+| Windows | `Rayman3HDRecompiled-<version>-windows-x64-portable.zip` | `Play.cmd` | `Settings.cmd` |
 | Linux | `Rayman3HDRecompiled-<version>-linux-x86_64-portable.tar.gz` | `./Play.sh` | `./Settings.sh` |
 
 On Linux, run these commands in a terminal inside the extracted folder. On first launch, provide your supported Xbox 360 game package or verified extracted data and choose Vanilla, HD+ or Custom. Setup ends without starting the game automatically. Settings also provides optional Linux application-menu entries.
 
 The portable edition keeps settings, profiles, saves, and mods inside its own folder. It does not automatically use another installation's profile.
+
+Alternatively, the Windows portable edition can be set up and played through [RecompLauncher](https://recomplauncher.com/game/rayman3-hd-recompiled), a third-party launcher.
 
 The complete folder can be moved to another writable location. Back up your user data before updating; follow the included Windows `PORTABLE.txt` or Linux `app/README-LINUX.txt`. Keep an old copy until you have deliberately moved your chosen settings, saves and mods.
 

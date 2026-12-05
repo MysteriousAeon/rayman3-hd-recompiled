@@ -194,9 +194,30 @@ param(
     # Print the log census of an existing session or run directory and exit (starts nothing).
     [string]$Summarize = '',
     # Only with the user's explicit approval for that one launch.
-    [switch]$AllowFromAgent
+    [switch]$AllowFromAgent,
+    # This supervisor is the child of the portable RecompLauncher relay instead of the native launcher.
+    [switch]$RecompLauncher
 )
 $ErrorActionPreference = 'Stop'
+
+if ($RecompLauncher) {
+    # Keep the same mutex as the native launcher for this PowerShell process's lifetime.
+    $createdPlayMutex = $false
+    $recompLauncherPlayMutex = [System.Threading.Mutex]::new($true, 'Local\Rayman3HDRecompPlay', [ref]$createdPlayMutex)
+    # G6-P170 (D-387): refused before a start, as the relay's own refusals (2); 1 stays an unclean session.
+    if (-not $createdPlayMutex) { [Console]::Error.WriteLine('Rayman 3 HD is already starting or playing.'); exit 2 }
+}
+# G6-P171 (D-388): under RecompLauncher every refusal before the game process exists (settings, preflight, a start
+# Windows refused) ends with 2, the launcher's exit_codes message; after a start, errors keep the existing 1.
+# Other modes are unchanged: `break` rethrows the error as before.
+$script:gameProcessStarted = $false
+trap {
+    if ($RecompLauncher -and -not $script:gameProcessStarted) {
+        [Console]::Error.WriteLine("Rayman 3 HD Recompiled: $($_.Exception.Message)")
+        exit 2
+    }
+    break
+}
 
 $repo = Split-Path -Parent $PSScriptRoot
 $homeRoot = if ($UserHome) { $UserHome } elseif ($env:R3HD_HOME) { $env:R3HD_HOME } else { '' }
@@ -960,6 +981,7 @@ try {
         }
         else { $startError = 'Start-Process returned no process object' }
     } else {
+        $script:gameProcessStarted = $true
         while (-not $process.WaitForExit(2000)) {
             if ($keeper) { try { [void](Update-SaveKeeper $keeper 'changed during the session') } catch { $keeper.Pending = $null } }
         }

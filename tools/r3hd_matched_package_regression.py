@@ -87,14 +87,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="r3hd_matched_pair_") as tmp:
         root = Path(tmp)
         def compare(current_stage, current_archive, base_record):
-            with patch.object(pack, "check", return_value={"sha256": "synthetic", "bytes": 1}), \
+            with patch.object(pack, "check", return_value={"sha256": "synthetic", "bytes": 1, "publishable": False}), \
                     patch.object(pack.engine, "load_payload", return_value=base_record):
                 return pack.compare_stage(current_stage, current_archive)
 
         stage, archive, base, shared, source_name = fixture(root / "matching")
         result = compare(stage, archive, base)
         check("matching stage and ZIP report shared hashes and expected omissions",
-              result["result"] == "PASS" and len(result["shared_files"]) == len(shared) and
+              result["result"] == "PASS" and not result["publishable"] and len(result["shared_files"]) == len(shared) and
               result["installer_only_payload"] == ["app/play.cmd", "app/settings.cmd"] and
               result["lgpl_source_sha256"] == pack.digest((stage / source_name).read_bytes()))
 

@@ -82,7 +82,50 @@ This does not promise byte-identical Inno installers or time-stamped outer manif
 shared payload/source identities are the reproducible installer/ZIP correspondence.
 Current version metadata is preserved; development IDs do not choose a public version.
 
-## Extraction and updates
+## Windows RecompLauncher candidate
+
+The opt-in Windows portable layout places `recomplauncher.json` alongside
+`Play.cmd` and `Settings.cmd` inside the ZIP's single wrapper directory.
+Use the same audited stage and pinned CRT as above. The direct packer can
+include the metadata for an isolated candidate:
+
+```powershell
+python tools/r3hd_portable_zip.py build STAGE OUT.zip --development-id ID --crt-dir CRT --recomplauncher
+python tools/r3hd_portable_zip.py check OUT.zip
+```
+
+The public packaging path uses `Rayman3HDRecompiled-<version>-windows-x64-portable.zip`
+with this option. The catalog's Windows pattern `Rayman3HDRecompiled-*-portable.zip`
+(checked 2026-12-05) selects this name and the older unsuffixed one, but its boot
+profile still describes the Turkish translation ZIP. Confirm and test the corrected
+listing before relying on catalog installs and updates.
+
+For a local test, extract the candidate and add that independent folder through
+RecompLauncher's Developer tools. Easy Setup asks for the original, possibly
+extensionless LIVE/STFS Xbox Live Arcade package for title `5841123F`, with no title update,
+or its verified extracted folder with `Default.xex` at the top.
+Keep the source in a separate folder that neither contains nor is inside the portable home.
+Rayman's intake validates and extracts or copies it, reporting its real progress. A
+wrong selection ends with a `wrong-input game` reason so Easy Setup can ask again.
+A compatible update can reuse verified extracted data and keeps Rayman's existing
+settings, profiles and mods. An update must replace every program file: mixed releases
+fail the program-file check, and an older release over a newer setup is refused
+(`PORTABLE_DOWNGRADE`) without changes. Reinstall the newer release to recover.
+
+Play runs the windowless `pythonw.exe`, waits for the session supervisor and returns
+its result: 0 for a clean session, 1 for an unclean one, and 2 when the start was
+refused before the game ran (damaged program files or game data, settings, a held
+setup lock or another running start).
+
+Use `Settings.cmd` for persistent preferences, game presets and mods. The two
+RecompLauncher choices, rendering resolution and V-Sync, apply to that launch.
+Choose **Use Rayman Settings** to inherit the saved value. The manifest identifies
+`profiles/` for RecompLauncher save backups. RecompLauncher 0.90.0-beta.69 makes these
+backups only for games it installed from its catalog, not for a folder added through
+Developer tools. Rayman's saves and save history remain in the portable home, so keep
+independent backups before moving or removing it.
+
+## Extraction and standalone updates
 
 The one top-level directory is `Rayman3HDRecompiled-Portable/`:
 

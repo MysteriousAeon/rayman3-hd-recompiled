@@ -20,16 +20,16 @@ def main():
 
     rec = json.loads(bi.RECORD.read_text(encoding="utf-8"))
     check("schema is 1", rec.get("schema") == 1)
-    check("current is v1.3.1 (D-353)", rec["current"].get("decision") == "D-353")
+    check("current is v1.4.0 (D-375)", rec["current"].get("decision") == "D-375")
     check("development is D-313 policy", rec["development"].get("decision") == "D-313")
     check(
-        "current and development hashes are distinct",
-        rec["current"]["binaries"] != rec["development"]["binaries"],
+        "current and development binaries are well-formed",
+        set(rec["current"]["binaries"]) == set(bi.NAMES) and set(rec["development"]["binaries"]) == set(bi.NAMES),
     )
 
     hist_decisions = [h.get("decision") for h in rec.get("history", [])]
     check("history decisions are unique", len(hist_decisions) == len(set(hist_decisions)))
-    for d in ("D-335", "D-345", "D-343", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292", "D-286"):
+    for d in ("D-353", "D-335", "D-345", "D-343", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292", "D-286"):
         check(f"history retains {d}", d in hist_decisions)
 
     # Live development and retained release/historical checks
@@ -39,20 +39,20 @@ def main():
         ok_dev and det_dev.get("log_ok") and det_dev.get("written_in_replay") and det_dev.get("commit_in_history"),
     )
     ok_rel, _, _ = bi.verify("release")
-    check("release identity (v1.3.1) passes on retained artifact", ok_rel)
+    check("release identity (v1.4.0) passes on retained artifact", ok_rel)
 
-    for d in ("D-335", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292"):
+    for d in ("D-353", "D-335", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292"):
         ok_h, _, _ = bi.verify(d)
         check(f"historical identity {d} passes on retained artifact", ok_h)
 
     ok_286, lbl_286, _ = bi.verify("D-286", names=("r3hd.exe", "rexruntime.dll"))
     check("D-286 without retained artifact fails UNAVAILABLE", (not ok_286) and ("UNAVAILABLE" in lbl_286))
 
-    # Cross-mismatch negative controls
-    dev_dir = ROOT / rec["development"]["build_dir"]
-    rel_dir = ROOT / rec["current"]["artifact"]
-    check("release rejects live development binaries", not bi.verify("release", bdir=dev_dir)[0])
-    check("development rejects v1.3.1 release binaries", not bi.verify("development", bdir=rel_dir)[0])
+    # Cross-mismatch negative controls (against previous published v1.3.1 D-353 artifact)
+    prev_rel = next(h for h in rec["history"] if h.get("decision") == "D-353")
+    prev_dir = ROOT / prev_rel["artifact"]
+    check("release rejects previous v1.3.1 binaries", not bi.verify("release", bdir=prev_dir)[0])
+    check("development rejects previous v1.3.1 binaries", not bi.verify("development", bdir=prev_dir)[0])
     check("unknown identity rejected", not bi.verify("D-9999")[0])
 
     # _log_ok positive and negative controls

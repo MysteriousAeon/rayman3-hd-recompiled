@@ -7,7 +7,7 @@ The top-level command files call this before the unchanged native launcher.
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -23,6 +23,7 @@ import r3hd_installer as engine
 LINUX = os.name != "nt"
 REPLACEABLE_LGPL = (frozenset(("bin/libffmpeg.so", "bin/libmspack.so")) if LINUX
                     else frozenset(("bin/ffmpeg.dll", "bin/mspack.dll")))
+HOME_DIRS = ("profiles", "cache", "sessions", "save_history", "mods")
 
 
 def check_lgpl_so(path, rel):
@@ -137,8 +138,27 @@ def check_lgpl_dll(path, rel):
 
 
 def safe_path(rel):
-    return isinstance(rel, str) and all(p and p not in (".", "..") and
-        not any(c in p for c in ':\\') for p in rel.split("/"))
+    if not isinstance(rel, str):
+        return False
+    try:
+        parts = engine.intake.safe_parts(rel)
+    except engine.intake.Refused:
+        return False
+    return not any(PureWindowsPath(part).is_reserved() for part in parts)
+
+
+def reject_links(paths):
+    pending = list(paths)
+    while pending:
+        path = pending.pop()
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if getattr(info, "st_file_attributes", 0) & 0x400 or path.is_symlink():
+            raise engine.Refusal("PORTABLE_LINK", "Linked files/directories are unsupported; use an independent copy")
+        if path.is_dir():
+            pending.extend(path.iterdir())
 
 
 def check_files(home):
@@ -146,7 +166,7 @@ def check_files(home):
     if package.get("schema") != 1 or package.get("data_model") != "beside-application":
         raise engine.Refusal("PORTABLE_DAMAGED", "Unsupported portable manifest; extract a fresh ZIP")
     for rel, info in package["files"].items():
-        if not safe_path(rel):
+        if not safe_path(rel) or not (home / rel).resolve().is_relative_to(home):
             raise engine.Refusal("PORTABLE_DAMAGED", "Unsafe manifest path")
         p = home / rel
         if rel in REPLACEABLE_LGPL:
@@ -163,18 +183,87 @@ def check_files(home):
     return engine.load_payload(home, verify=False)
 
 
-def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=None):
+def check_portable_recovery(home):
+    """Only the existing portable transaction may be recovered in a managed home."""
+    journal = home / engine.TXN
+    staging = list(home.glob(".staging-*"))
+    old = list(home.glob(".old-*"))
+    if any(not re.fullmatch(r"\.(staging|old)-[0-9]+", path.name) for path in staging + old):
+        raise engine.Refusal("PORTABLE_RECOVERY", "Unexpected transaction folder; keep it and check the portable home")
+    reject_links([journal, home / (engine.TXN + ".tmp"), *staging, *old])
+    if journal.exists() and not journal.is_file():
+        raise engine.Refusal("PORTABLE_RECOVERY", "Expected a portable transaction journal file")
+    if journal.is_file():
+        record = engine.read_json(journal)
+        allowed = {"data", "settings.json", engine.STATE, engine.HOME_MARK}
+        if (not isinstance(record, dict) or record.get("schema") != engine.SCHEMA
+                or record.get("state") not in ("committing", "committed")
+                or not re.fullmatch(r"\.staging-[0-9]+", str(record.get("staging")))
+                or record.get("old") != record["staging"].replace(".staging-", ".old-", 1)
+                or not isinstance(record.get("items"), list)
+                or any(not isinstance(item, str) or item not in allowed for item in record["items"])):
+            raise engine.Refusal("PORTABLE_RECOVERY", "Invalid portable transaction journal; preserve it for recovery")
+
+
+def check_managed_home(home):
+    # A directory named settings.json must not be mistaken for a missing settings file.
+    for names, is_directory in ((HOME_DIRS + ("data", "data/content"), True),
+                                (("settings.json", engine.STATE, engine.HOME_MARK, "data/intake.json"), False)):
+        for name in names:
+            path = home / name
+            if path.exists() and not (path.is_dir() if is_directory else path.is_file()):
+                raise engine.Refusal("PORTABLE_LAYOUT", f"Unexpected item at {name}; preserve it and check the portable home")
+
+
+def check_managed_data_replacement(home, release):
+    data = home / "data"
+    if not data.is_dir():
+        return
+    content = data / "content"
+    manifest = engine.intake.load_manifest(release)
+    if (any(p.name not in {"content", "intake.json"} for p in data.iterdir())
+            or any(p.is_file() and p.relative_to(content).as_posix() not in manifest for p in content.rglob("*"))):
+        raise engine.Refusal("PORTABLE_DATA_FILES", "Preserve the unrecognized files under data/ outside this home before importing again")
+
+
+# G6-P170 (D-387): refusals about the copy the RecompLauncher player picked (or its absence); Easy Setup reopens the row.
+INPUT_CODES = frozenset(("PACKAGE_REQUIRED", "RELEASE_MISMATCH", "NOT_XCONTENT", "UNSUPPORTED_TITLE",
+                         "UNSUPPORTED_VERSION", "UNSUPPORTED_CONTENT", "CORRUPT_HEADER", "TRUNCATED", "CORRUPT_PACKAGE",
+                         "TREE_MISMATCH", "NOTHING_FOUND", "AMBIGUOUS", "UNREADABLE", "SOURCE_CHANGED", "NOT_A_DIRECTORY"))
+
+
+def input_refusal(exc):
+    exc.wrong_input = exc.code in INPUT_CODES
+    return exc
+
+
+class LauncherProgress(engine.Progress):
+    """G6-P170 (D-387): RecompLauncher's `progress <0-1> <text>` lines from the engine's real byte progress (D-068).
+    The shown fraction never decreases; staging is mapped into 0.05-0.95 so the commit and the final check stay below 1."""
+
+    def __init__(self, out=print):
+        super().__init__(emit=self._line)
+        self.out, self.shown, self.label = out, 0.0, ""
+
+    def say(self, fraction, text):
+        self.shown = max(self.shown, min(1.0, fraction))
+        self.out(f"progress {self.shown:.3f} {text}", flush=True)
+
+    def _line(self, line):
+        kind, _, rest = line.partition(" ")
+        if kind == "R3HD_STEP":
+            self.label = rest.partition(" ")[2]
+        elif kind == "R3HD_PROGRESS":
+            self.say(0.05 + 0.9 * int(rest.split(" ", 1)[0]) / 1000, self.label)
+
+
+def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=None, managed=False, progress=None):
     home = home.resolve()
     # User-data junctions could silently share saves with another copy. Refuse rather than follow them.
-    pending = [home / name for name in (*engine.USER_ITEMS, "data", "app", "bin")]
-    while pending:
-        path = pending.pop()
-        if not path.exists() and not path.is_symlink():
-            continue
-        if getattr(path.lstat(), "st_file_attributes", 0) & 0x400 or path.is_symlink():
-            raise engine.Refusal("PORTABLE_LINK", "Linked files/directories are unsupported; use an independent copy")
-        if path.is_dir():
-            pending.extend(path.iterdir())
+    paths = (*engine.USER_ITEMS, "data", "app", "bin")
+    if managed:
+        paths += ("cache", "portable.json", "payload.json", engine.STATE, engine.HOME_MARK, engine.LOCK)
+    reject_links(home / name for name in paths)
     payload = check_files(home)
     if LINUX:
         check_platform_linux(payload.get("requires") if isinstance(payload, dict) else None)
@@ -182,16 +271,39 @@ def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=No
         engine.check_platform(vc_dir=home / "bin")  # Validate the pinned application-local CRT.
         if sys.getwindowsversion().build < 18362:
             raise engine.Refusal("UNSUPPORTED_OS", "Portable UTF-8 paths require Windows 10 version 1903 or newer")
-    engine.check_not_running()
+    engine.check_not_running(home if managed else None)
     # Never fall back to an installed home or system user-data folder on access failure.
     with engine.Lock(home):
+        if managed:
+            check_portable_recovery(home)
         engine.recover(home, log)
+        if managed:
+            check_managed_home(home)
         previous = engine.read_state(home)
-        if previous and (previous.get("distribution") != "portable" or
-                         previous["payload_id"] != payload["payload_id"]):
+        same_payload = previous is not None and previous["payload_id"] == payload["payload_id"]
+        if previous and (previous.get("distribution") != "portable" or not (same_payload or managed)):
             raise engine.Refusal("PORTABLE_UPDATE_REQUIRED", "Extract a fresh ZIP into a new folder; copy user files explicitly")
+        # G6-P170 (D-387): a managed update reconciles only the same or a newer version, as the installer (DOWNGRADE).
+        if (managed and previous and not same_payload and previous.get("version") != payload["version"]
+                and engine.version_key(payload["version"]) < engine.version_key(previous["version"])):
+            raise engine.Refusal("PORTABLE_DOWNGRADE", f"This folder was set up by {previous['version']}, which is newer "
+                                 f"than {payload['version']}. Reinstall {previous['version']} or newer; nothing was changed")
         releases = releases if releases is not None else engine.load_releases()
         release = engine.required_release(payload, releases)
+        src = None
+        if managed and source is not None:
+            try:
+                # G6-P170 (D-387): the package file, or a verified extracted folder (its Default.xex at the top).
+                tree = source.is_dir() and (source / "Default.xex").is_file()
+                if (not source.is_absolute() or not (source.is_file() or tree) or source.resolve().is_relative_to(home)
+                        or home.is_relative_to(source.resolve())):
+                    raise engine.Refusal("PACKAGE_REQUIRED", "Choose the original Xbox 360 package file, or its verified "
+                                         "extracted folder, outside this installation")
+                src = engine.check_source(source, releases)
+                if src["kind"] not in ("package", "tree") or src["release"] != release["id"]:
+                    raise engine.Refusal("RELEASE_MISMATCH", "The selected copy does not match this application")
+            except engine.Refusal as e:
+                raise input_refusal(e)
         # Hash all game files, including same-size corruption, before any launch.
         data = engine.data_state(home, release, full=True)
         if data["state"] != "ok" and source is None and ask:
@@ -200,7 +312,8 @@ def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=No
             answer = input("Package / content path: ").strip().strip('"')
             source = Path(answer) if answer else None
         if data["state"] != "ok" and source is None:
-            raise engine.Refusal("PACKAGE_REQUIRED", f"Game data {data['state']}; run Play.cmd and supply your package")
+            remedy = "use Set Up Again and select your Xbox 360 package" if managed else "run Play.cmd and supply your package"
+            raise input_refusal(engine.Refusal("PACKAGE_REQUIRED", f"Game data {data['state']}; {remedy}"))
         s = engine.settings_state(home)
         if s["state"] == "invalid":
             raise engine.Refusal("SETTINGS_INCOMPATIBLE", s.get("detail", "Keep settings.json and repair it explicitly"))
@@ -208,19 +321,33 @@ def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=No
             preset = ask_preset(log) if LINUX and ask and s["state"] == "missing" else "vanilla"
         settings = engine.presets.load_settings_file(home / "settings.json") if s["state"] == "ok" else \
             engine.settings_from_args(preset, "vanilla" if preset == "custom" else None, (), False, home, fresh=True)
-        if previous and data["state"] == "ok" and s["state"] == "ok":
+        if same_payload and data["state"] == "ok" and s["state"] == "ok":
             if LINUX:
                 engine.write_play_icon(home)  # E-379: kept when present; made while the package is still there
+            if managed:
+                for folder in HOME_DIRS:
+                    (home / folder).mkdir(exist_ok=True)
             return {"home": str(home), "data": "verified", "version": payload["version"]}
         staging = home / f".staging-{os.getpid()}"
         staging.mkdir()
         try:
             items = []
             if data["state"] != "ok":
-                src = engine.check_source(Path(source), releases)
+                if managed:
+                    check_managed_data_replacement(home, release)
+                if src is None:
+                    src = engine.check_source(Path(source), releases)
                 if src["release"] != release["id"]:
                     raise engine.Refusal("RELEASE_MISMATCH", "Package does not match this application")
-                record = engine.stage_data(src, staging / "data", release, releases, log)
+                if progress is not None:
+                    content = release["content"]
+                    phases = ([("extract", content["bytes"], content["files"])] if src["kind"] == "package" else
+                              [("check", content["bytes"], content["files"]), ("copy", content["bytes"], content["files"])])
+                    progress.plan(phases + [("verify", content["bytes"], content["files"])])
+                try:
+                    record = engine.stage_data(src, staging / "data", release, releases, log, progress)
+                except engine.Refusal as e:
+                    raise input_refusal(e) if managed else e
                 items.append("data")
             else:
                 record = engine.read_json(home / "data" / "intake.json")
@@ -238,7 +365,7 @@ def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=No
             if not (home / engine.TXN).exists():
                 engine.rmtree(staging)
             raise
-        for folder in ("profiles", "cache", "sessions", "save_history", "mods"):
+        for folder in HOME_DIRS:
             (home / folder).mkdir(exist_ok=True)
         if LINUX:  # E-379: the game's own icon from the person's package, as the Windows installer writes it
             engine.write_play_icon(home)
@@ -247,19 +374,91 @@ def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=No
         return {"home": str(home), "data": "verified", "version": payload["version"]}
 
 
+def clear_r3hd_overrides():
+    # Explicit home is insufficient: play.ps1 gives individual environment paths higher precedence.
+    for key in list(os.environ):
+        if key.upper().startswith("R3HD_"):
+            del os.environ[key]
+
+
+def recomplauncher_play(home, *, dry_run=False, render_scale=None, vsync=None):
+    ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    args = [str(ps), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", str(home / "app/tools/play.ps1"), "-UserHome", str(home), "-RecompLauncher"]
+    if dry_run:
+        args.append("-DryRun")
+    if render_scale is not None:
+        args += ["-RenderScale", render_scale]
+    if vsync is not None:
+        args += ["-VSync", vsync]
+    # The native Settings launcher exits after detecting the game process. Wait for the
+    # session supervisor here so RecompLauncher observes the actual end of the session.
+    return subprocess.call(args, cwd=home, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def recomplauncher_prepare(home, source, out=print):
+    """The SDK prepare step (D-380; G6-P170, D-387): progress lines, then 0; or the reason printed last, as a
+    `wrong-input game <reason>` line when it is about the selected copy, then 2. One stream keeps the order."""
+    progress = LauncherProgress(out)
+    try:
+        progress.say(0, "Checking the portable installation and game data")
+        prepare(home, source, managed=True, log=lambda line: out(line, flush=True), progress=progress)
+        progress.say(1, "Game data verified")
+        return 0
+    except (engine.Refusal, OSError, ValueError, KeyError) as exc:
+        out(f"Rayman 3 HD Recompiled: {exc}", flush=True)
+        advice = engine.ADVICE.get(exc.code) if isinstance(exc, engine.Refusal) else None
+        if getattr(exc, "wrong_input", False):
+            out(f"wrong-input game {advice or exc.detail}", flush=True)
+        elif advice:
+            out(advice, flush=True)
+        return 2
+
+
+def recomplauncher_main(argv, home):
+    parser = argparse.ArgumentParser(description="Rayman 3 HD Recompiled Windows RecompLauncher entry point")
+    actions = parser.add_subparsers(dest="action", required=True)
+    setup = actions.add_parser("prepare")
+    setup.add_argument("--source", type=Path)
+    play = actions.add_parser("play")
+    play.add_argument("--dry-run", action="store_true")
+    play.add_argument("--render-scale", choices=("auto", "1", "1.5", "2", "3"))
+    play.add_argument("--vsync", choices=("off", "on"))
+    args = parser.parse_args(argv)
+    if LINUX:
+        print("This RecompLauncher entry point requires Windows.", file=sys.stderr)
+        return 2
+    clear_r3hd_overrides()
+    # G6-P170: RecompLauncher reads the step's lines as UTF-8; a path in a reason must never stop the report itself.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    if args.action == "prepare":
+        return recomplauncher_prepare(home, args.source)
+    try:
+        prepare(home, managed=True)
+        # Keep portable preparation out while the session supervisor is using this home.
+        with engine.Lock(home):
+            if (home / engine.TXN).exists():
+                raise engine.Refusal("PORTABLE_RECOVERY", "An interrupted setup must be recovered before Play. Try again.")
+            return recomplauncher_play(home, dry_run=args.dry_run, render_scale=args.render_scale, vsync=args.vsync)
+    except (engine.Refusal, OSError, ValueError, KeyError) as exc:
+        print(f"Rayman 3 HD Recompiled: {exc}", file=sys.stderr, flush=True)
+        return 2
+
+
 def main():
+    home = Path(__file__).resolve().parents[2]
+    if sys.argv[1:2] == ["recomplauncher"]:
+        return recomplauncher_main(sys.argv[2:], home)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("action", choices=("play", "settings", "prepare", "level-editor"))
     ap.add_argument("--source", type=Path)
     ap.add_argument("--no-input", action="store_true")
     ap.add_argument("--console", action="store_true", help="Linux: the console questions, not the Settings window")
     a = ap.parse_args()
-    home = Path(__file__).resolve().parents[2]
     try:
-        # Explicit home is insufficient: play.ps1 gives individual environment paths higher precedence.
-        for key in list(os.environ):
-            if key.upper().startswith("R3HD_"):
-                del os.environ[key]
+        clear_r3hd_overrides()
         gui = None
         if LINUX and not a.console and not a.no_input:
             sys.path.insert(0, str(Path(__file__).resolve().parent / "linux"))

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Rayman 3 HD Recompiled",
+  "repo": "MysteriousAeon/rayman3-hd-recompiled",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Original Xbox Live Arcade Rayman 3 HD package (LIVE/STFS, title 5841123F, no title update). Select the package file, which may have no extension, or its verified extracted folder.",
+      "formats": [{ "type": "file" }, { "type": "folder" }],
+      "check": { "ids": ["5841123F"] }
+    }
+  ],
+  "prepare": {
+    "program": ["app/python/python.exe"],
+    "args": ["-I", "-B", "{install}/app/tools/r3hd_portable.py", "recomplauncher", "prepare", "--source={input:game}"],
+    "label": "Import and verify your Xbox Live Arcade package",
+    "done": ["{install}/data/content/Default.xex", "{install}/data/intake.json", "{install}/installer.json"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["app/python/pythonw.exe"],
+    "args": ["-I", "-B", "{install}/app/tools/r3hd_portable.py", "recomplauncher", "play"]
+  },
+  "settings": [
+    {
+      "id": "render_scale",
+      "label": "Rendering resolution",
+      "in": "args",
+      "help": "Overrides Rayman Settings for this launch.",
+      "choices": [
+        { "label": "Use Rayman Settings", "args": [] },
+        { "label": "Auto", "args": ["--render-scale=auto"] },
+        { "label": "720p", "args": ["--render-scale=1"] },
+        { "label": "1080p", "args": ["--render-scale=1.5"] },
+        { "label": "1440p", "args": ["--render-scale=2"] },
+        { "label": "2160p", "args": ["--render-scale=3"] }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "in": "args",
+      "help": "Overrides Rayman Settings for this launch.",
+      "choices": [
+        { "label": "Use Rayman Settings", "args": [] },
+        { "label": "Off", "args": ["--vsync=off"] },
+        { "label": "On", "args": ["--vsync=on"] }
+      ]
+    }
+  ],
+  "saves": ["{install}/profiles"],
+  "folders": {
+    "game": [{ "path": "{install}/data/content" }],
+    "logs": [{ "path": "{install}/sessions" }]
+  },
+  "exit_codes": {
+    "2": "Rayman 3 HD Recompiled stopped before the game started. If its program files or game data changed, use Set Up Again; the launcher's log for this game has the reason."
+  },
+  "looks": {
+    "allowed": false,
+    "reason": "This release starts through the Rayman session supervisor."
+  },
+  "system": { "windows": { "version": "10.0.18362" } }
+}

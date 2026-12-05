@@ -21,6 +21,8 @@ from r3hd_portable import safe_path
 ROOT = Path(__file__).resolve().parents[1]
 TOP = "Rayman3HDRecompiled-Portable"
 DATE = (1980, 1, 1, 0, 0, 0)
+RECOMPLAUNCHER = "recomplauncher.json"
+RECOMPLAUNCHER_SOURCE = ROOT / "config/release" / RECOMPLAUNCHER
 
 
 def digest(data):
@@ -55,7 +57,25 @@ def defined_members():
             {"app/python/python311.zip", "app/python/python311._pth"})
 
 
-def build(stage, out, development_id, crt_dir, public_release=False):
+def check_recomplauncher(raw, members, play_script):
+    meta = json.loads(raw)
+    if meta.get("format") != 1:
+        raise ValueError("Unsupported RecompLauncher manifest format")
+    if b"[switch]$RecompLauncher" not in play_script:
+        raise ValueError("RecompLauncher needs a current staged play.ps1")
+    script = "app/tools/r3hd_portable.py"
+    # G6-P170 (D-387): Play runs the windowless interpreter (RecompLauncher starts it without hiding a console);
+    # the launcher itself hides the console of Prepare.
+    for action, verb, extra, interpreter in (("start", "play", [], "app/python/pythonw.exe"),
+                                             ("prepare", "prepare", ["--source={input:game}"], "app/python/python.exe")):
+        command = meta[action]
+        if command["program"] != [interpreter] or interpreter not in members:
+            raise ValueError(f"Invalid RecompLauncher {action} program")
+        if script not in members or command["args"] != ["-I", "-B", "{install}/" + script, "recomplauncher", verb, *extra]:
+            raise ValueError(f"Invalid RecompLauncher {action} entry point")
+
+
+def build(stage, out, development_id, crt_dir, public_release=False, recomplauncher=False):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", development_id):
         raise ValueError("Use a short development identifier, not a release version")
     if any(p.exists() for p in (out, out.with_suffix(out.suffix + ".partial"),
@@ -63,7 +83,8 @@ def build(stage, out, development_id, crt_dir, public_release=False):
         raise ValueError("Output exists; never overwrite a package")
     payload = stage / "payload"
     mf = engine.load_payload(payload)
-    if public_release and (not mf.get("publishable") or out.name != f"Rayman3HDRecompiled-{mf['version']}-portable.zip"):
+    platform = "-windows-x64" if recomplauncher else ""
+    if public_release and (not mf.get("publishable") or out.name != f"Rayman3HDRecompiled-{mf['version']}{platform}-portable.zip"):
         raise ValueError("Public packaging requires an approved public payload and exact release filename")
     if set(mf["files"]) != defined_members():
         raise ValueError("Stage differs from the exact release definition")
@@ -113,10 +134,14 @@ def build(stage, out, development_id, crt_dir, public_release=False):
                   "Level Editor.cmd": command("level-editor"),
                   "PORTABLE.txt": (ROOT / "tools/installer/PORTABLE.txt").read_bytes().replace(b"\r\n", b"\n"),
                   lgpl.name: lgpl.read_bytes()})
+    if recomplauncher:
+        files[RECOMPLAUNCHER] = RECOMPLAUNCHER_SOURCE.read_bytes().replace(b"\r\n", b"\n")
+        check_recomplauncher(files[RECOMPLAUNCHER], files, files["app/tools/play.ps1"])
     files["portable.json"] = encoded({"schema": 1, "data_model": "beside-application", "publishable": public_release,
         **({"release_version": mf["version"]} if public_release else {"development_id": development_id}),
         "application_version": mf["version"], "payload_id": mf["payload_id"],
         "base_payload_id": base_payload_id,
+        **({"recomplauncher": True} if recomplauncher else {}),
         "prerequisites": {"windows": "10 1903+ or 11, x64", "vc_runtime": "application-local " + crt["version"]},
         "files": {r: {"size": len(b), "sha256": digest(b)} for r, b in sorted(files.items())}})
     partial = out.with_suffix(out.suffix + ".partial")
@@ -159,6 +184,10 @@ def check(path):
         additions = {"Play.cmd", "Settings.cmd", "Level Editor.cmd", "PORTABLE.txt", "payload.json", "app/tools/r3hd_portable.py",
                      "app/python/vcruntime140.dll", "app/licenses/PORTABLE-CRT.txt", "app/licenses/portable_crt.json",
                      f"r3hd-lgpl-source-{payload['version']}.zip"}
+        if manifest.get("recomplauncher") is True:
+            additions.add(RECOMPLAUNCHER)
+            check_recomplauncher(z.read(TOP + "/" + RECOMPLAUNCHER), manifest["files"],
+                                 z.read(TOP + "/app/tools/play.ps1"))
         crt = json.loads((ROOT / "config/release/portable_crt.json").read_bytes())
         additions |= {"bin/" + name for name in crt["files"]}
         if set(manifest["files"]) != set(payload["files"]) | additions:
@@ -233,6 +262,7 @@ def main():
     b.add_argument("out", type=Path)
     b.add_argument("--development-id", required=True)
     b.add_argument("--public-release", action="store_true", help="Package a separately approved public payload")
+    b.add_argument("--recomplauncher", action="store_true", help="Include the Windows RecompLauncher integration")
     b.add_argument("--crt-dir", type=Path, required=True, help="Pinned retail x64 Microsoft.VC145.CRT folder")
     c = sub.add_parser("check")
     c.add_argument("archive", type=Path)
@@ -242,7 +272,7 @@ def main():
     a = ap.parse_args()
     try:
         if a.cmd == "build":
-            report = build(a.stage, a.out, a.development_id, a.crt_dir, a.public_release)
+            report = build(a.stage, a.out, a.development_id, a.crt_dir, a.public_release, a.recomplauncher)
         elif a.cmd == "compare-stage":
             report = compare_stage(a.stage, a.archive)
         else:
