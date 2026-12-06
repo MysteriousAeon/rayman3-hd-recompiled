@@ -2,7 +2,7 @@
 
 A native Windows and Linux port of **Rayman 3 HD** for Xbox 360. The game's code has been statically recompiled to run directly on a PC, without an emulator.
 
-Setup uses your own Xbox 360 game package. Windows v1.4.1 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
+Setup uses your own Xbox 360 game package. Windows v1.4.2 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
 
 **No game files are included.** You need your own, legally obtained copy of Rayman 3 HD for Xbox 360.
 
@@ -73,7 +73,7 @@ On Linux, run these commands in a terminal inside the extracted folder. On first
 
 The portable edition keeps settings, profiles, saves, and mods inside its own folder. It does not automatically use another installation's profile.
 
-Alternatively, the Windows portable edition can be set up and played through [RecompLauncher](https://recomplauncher.com/game/rayman3-hd-recompiled), a third-party launcher.
+Alternatively, the Windows portable edition can be set up and played through [RecompLauncher](https://recomplauncher.com/game/rayman3-hd-recompiled), a third-party launcher. Under **When You Press Play**, select **Open Rayman Settings** to open the full Settings application instead of starting the game. Select **Start the game** to return to direct launching.
 
 The complete folder can be moved to another writable location. Back up your user data before updating; follow the included Windows `PORTABLE.txt` or Linux `app/README-LINUX.txt`. Keep an old copy until you have deliberately moved your chosen settings, saves and mods.
 
@@ -178,6 +178,8 @@ Choose a profile under Settings → Game profile:
 - **Vanilla:** Preserves the Xbox 360 release's original presentation, with compatibility fixes necessary for native PC execution.
 - **HD+:** Enables additional visual corrections for issues inherited from the Xbox 360 HD release.
 - **Custom:** Allows individual corrections to be enabled or disabled.
+
+On Windows, fresh installations start with **HD+**. Vanilla and Custom remain available in the installer and Settings. RecompLauncher Easy Setup also offers an optional Vanilla selection. Updates, repairs, and repeated setup preserve an existing profile.
 
 HD+ includes the following corrections:
 

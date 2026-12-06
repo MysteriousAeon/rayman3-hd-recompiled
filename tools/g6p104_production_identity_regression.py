@@ -20,7 +20,7 @@ def main():
 
     rec = json.loads(bi.RECORD.read_text(encoding="utf-8"))
     check("schema is 1", rec.get("schema") == 1)
-    check("current is v1.4.0 (D-375)", rec["current"].get("decision") == "D-375")
+    check("current is v1.4.1 (D-391)", rec["current"].get("decision") == "D-391")
     check("development is D-313 policy", rec["development"].get("decision") == "D-313")
     check(
         "current and development binaries are well-formed",
@@ -29,7 +29,7 @@ def main():
 
     hist_decisions = [h.get("decision") for h in rec.get("history", [])]
     check("history decisions are unique", len(hist_decisions) == len(set(hist_decisions)))
-    for d in ("D-353", "D-335", "D-345", "D-343", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292", "D-286"):
+    for d in ("D-375", "D-353", "D-335", "D-345", "D-343", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292", "D-286"):
         check(f"history retains {d}", d in hist_decisions)
 
     # Live development and retained release/historical checks
@@ -41,7 +41,7 @@ def main():
     ok_rel, _, _ = bi.verify("release")
     check("release identity (v1.4.0) passes on retained artifact", ok_rel)
 
-    for d in ("D-353", "D-335", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292"):
+    for d in ("D-375", "D-353", "D-335", "D-332", "D-299", "D-313", "D-331", "D-329", "D-328", "D-292"):
         ok_h, _, _ = bi.verify(d)
         check(f"historical identity {d} passes on retained artifact", ok_h)
 

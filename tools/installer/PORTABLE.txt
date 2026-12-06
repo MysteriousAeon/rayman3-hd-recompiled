@@ -1,4 +1,4 @@
-Rayman 3 HD Recompiled - Portable Edition 1.4.1
+Rayman 3 HD Recompiled - Portable Edition 1.4.2
 
 Extract the whole ZIP into a new writable folder. Start Play.cmd or Settings.cmd.
 Level Editor.cmd opens the Level Remix Editor: it remixes the existing levels intro_10,
@@ -10,6 +10,9 @@ Nothing is downloaded. The package is copied/extracted and fully checked by the
 same intake used by setup. Blank input cancels. Damaged data requires that source
 again; no save or setting is reset. Each startup verifies program and game hashes,
 except the two replaceable LGPL DLLs described below.
+A new folder starts with the HD+ profile (recommended: corrections for visual issues of
+the Xbox 360 release). Settings.cmd switches to Vanilla (the original presentation) or
+Custom at any time; an existing settings.json is never changed by Play or an update.
 
 REQUIREMENTS
 Windows 10 version 1903 or newer / Windows 11 x64. The portable wrapper includes pinned application-local retail

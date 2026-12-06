@@ -430,7 +430,7 @@ class Setup:
         self.home = Path(home).resolve()
         self.prepare_fn, self.releases, self.data_home = prepare, releases, data_home
         self.source = self.checked = self.result = self.menu_result = None
-        self.preset = "vanilla"  # setup's preselection (index 0); see E-379 / D-170 for the "Recommended" note
+        self.preset = engine.presets.FRESH_PRESET  # setup's preselection, HD+ (G6-P176, D-392; was Vanilla, D-170)
         # Setup's fourth choice: an existing settings.json (for example game data lost, settings kept) is offered and
         # preselected as "Keep my current settings"; another choice is applied through the engine, which keeps the
         # display / graphics preferences, as setup's explicit choice does.

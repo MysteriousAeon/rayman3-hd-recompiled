@@ -73,6 +73,15 @@ def check_recomplauncher(raw, members, play_script):
             raise ValueError(f"Invalid RecompLauncher {action} program")
         if script not in members or command["args"] != ["-I", "-B", "{install}/" + script, "recomplauncher", verb, *extra]:
             raise ValueError(f"Invalid RecompLauncher {action} entry point")
+    # G6-P176 (D-392): launch choices and setup options pass only arguments the packaged relay accepts.
+    play_arg = re.compile(r"--(render-scale=(auto|1|1\.5|2|3)|vsync=(off|on)|open-settings)")
+    added = [("start", a) for s in meta.get("settings", []) for c in s.get("choices", []) for a in c.get("args", [])
+             if s.get("in") == "args"] + [("prepare", a) for o in meta["prepare"].get("options", []) for a in o["args"]]
+    for action, arg in added:
+        if not (play_arg if action == "start" else re.compile(r"--first-profile=(vanilla|hdplus)")).fullmatch(arg):
+            raise ValueError(f"Invalid RecompLauncher {action} argument {arg!r}")
+    if ("start", "--open-settings") in added and "app/r3hd_launcher.exe" not in members:
+        raise ValueError("The RecompLauncher Settings choice needs app/r3hd_launcher.exe")
 
 
 def build(stage, out, development_id, crt_dir, public_release=False, recomplauncher=False):

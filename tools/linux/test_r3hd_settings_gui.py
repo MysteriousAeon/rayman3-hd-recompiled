@@ -238,13 +238,13 @@ class FirstStart(unittest.TestCase):
         pkg = self.root / "5841123F-package"
         pkg.write_bytes(b"x")
         s = G.Setup(self.home, self.fake_prepare(calls), data_home=self.menu)
-        self.assertEqual(s.preset, "vanilla")  # Windows setup's preselection
+        self.assertEqual(s.preset, "hdplus")  # Windows setup's preselection (G6-P176, D-392)
         with mock.patch.object(engine, "check_source", lambda p, r: {"kind": "package", "display_name": "Rayman 3 HD"}):
             self.assertEqual(s.check(str(pkg)), (True, "Rayman 3 HD"))
-        s.preset = "hdplus"
+        s.preset = "vanilla"  # an explicit Vanilla is passed on as chosen
         log = []
         self.assertEqual(s.run(log.append), (True, G.LINUX_SETUP_TEXT["FinishedBase"]))  # no Blocked raised
-        self.assertEqual(calls, [(pkg.name, "hdplus")])
+        self.assertEqual(calls, [(pkg.name, "vanilla")])
         entries = sorted(p.name for p in (self.menu / "applications").iterdir())
         self.assertEqual(entries, ["rayman3hd-recompiled-settings.desktop", "rayman3hd-recompiled.desktop"])
         self.assertIn(f"X-R3HD-Home={self.home}", (self.menu / "applications/rayman3hd-recompiled.desktop").read_text())

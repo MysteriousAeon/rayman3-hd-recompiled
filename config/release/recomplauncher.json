@@ -17,13 +17,32 @@
     "args": ["-I", "-B", "{install}/app/tools/r3hd_portable.py", "recomplauncher", "prepare", "--source={input:game}"],
     "label": "Import and verify your Xbox Live Arcade package",
     "done": ["{install}/data/content/Default.xex", "{install}/data/intake.json", "{install}/installer.json"],
-    "keeps_copy": true
+    "keeps_copy": true,
+    "options": [
+      {
+        "id": "vanilla_profile",
+        "label": "Start with the Vanilla profile instead of HD+",
+        "note": "HD+ (recommended) corrects visual issues of the Xbox 360 release; Vanilla keeps its original presentation. Used for a new setup only; change the profile at any time in Rayman Settings.",
+        "args": ["--first-profile=vanilla"],
+        "default": false
+      }
+    ]
   },
   "start": {
     "program": ["app/python/pythonw.exe"],
     "args": ["-I", "-B", "{install}/app/tools/r3hd_portable.py", "recomplauncher", "play"]
   },
   "settings": [
+    {
+      "id": "on_play",
+      "label": "When you press Play",
+      "in": "args",
+      "help": "Open Rayman Settings to change the HD+, Vanilla or Custom profile, language, controls and every other option. Its Play button starts the game; closing it starts nothing. Choose Start the game again afterwards.",
+      "choices": [
+        { "label": "Start the game", "args": [] },
+        { "label": "Open Rayman Settings", "args": ["--open-settings"] }
+      ]
+    },
     {
       "id": "render_scale",
       "label": "Rendering resolution",

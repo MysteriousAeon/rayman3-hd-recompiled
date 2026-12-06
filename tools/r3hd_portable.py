@@ -101,16 +101,18 @@ def desktop_message(text, run=subprocess.run):
 def ask_preset(log, ask=input):
     """E-377: the installer's preset page for a new Linux home (Windows shows it in setup, and the portable ZIP opens
     the Settings window). Same choices and names (registry preset_ui, "HD+ (Recommended)"); Enter keeps the
-    installer's preselection, Vanilla. Custom starts on Vanilla, as the installer does; ./Settings.sh changes it."""
+    installer's preselection, HD+ since G6-P176 (D-392). Custom starts on Vanilla, as the installer does;
+    ./Settings.sh changes it."""
     ui = engine.presets.load_registry().get("preset_ui", {})
     keys = ("vanilla", "hdplus", "custom")
+    default = str(keys.index(engine.presets.FRESH_PRESET) + 1)
     log("How should the game look? You can change this at any time with ./Settings.sh.")
     for i, k in enumerate(keys, 1):
         log(f"  {i}  {ui.get(k, {}).get('name', k)} - {ui.get(k, {}).get('text', '')}")
     while True:
-        answer = ask("Preset (1-3, Enter = 1): ").strip()
+        answer = ask(f"Preset (1-3, Enter = {default}): ").strip()
         if answer in ("", "1", "2", "3"):
-            return keys[int(answer or "1") - 1]
+            return keys[int(answer or default) - 1]
 
 
 def check_lgpl_dll(path, rel):
@@ -257,6 +259,19 @@ class LauncherProgress(engine.Progress):
             self.say(0.05 + 0.9 * int(rest.split(" ", 1)[0]) / 1000, self.label)
 
 
+def recorded_settings(previous):
+    """G6-P176 (D-392): the settings an earlier preparation of this home recorded (installer.json), if they still
+    resolve; None for a new home or an unusable record."""
+    data = previous.get("settings") if isinstance(previous, dict) else None
+    if not isinstance(data, dict):
+        return None
+    try:
+        engine.presets.resolve(engine.presets.load_registry(), settings=data)
+    except engine.presets.Refused:
+        return None
+    return data
+
+
 def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=None, managed=False, progress=None):
     home = home.resolve()
     # User-data junctions could silently share saves with another copy. Refuse rather than follow them.
@@ -317,10 +332,21 @@ def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=No
         s = engine.settings_state(home)
         if s["state"] == "invalid":
             raise engine.Refusal("SETTINGS_INCOMPATIBLE", s.get("detail", "Keep settings.json and repair it explicitly"))
+        recorded = recorded_settings(previous) if s["state"] == "missing" else None
         if preset not in ("vanilla", "hdplus", "custom"):  # E-379: the Linux setup window passes its choice
-            preset = ask_preset(log) if LINUX and ask and s["state"] == "missing" else "vanilla"
-        settings = engine.presets.load_settings_file(home / "settings.json") if s["state"] == "ok" else \
-            engine.settings_from_args(preset, "vanilla" if preset == "custom" else None, (), False, home, fresh=True)
+            # G6-P176 (D-392): a new home starts with HD+; an explicit choice (the Linux setup window, the
+            # RecompLauncher setup option) wins. Only a missing settings.json of a home never set up is written.
+            preset = (ask_preset(log) if LINUX and ask and s["state"] == "missing" and recorded is None
+                      else engine.presets.FRESH_PRESET)
+        if s["state"] == "ok":
+            settings = engine.presets.load_settings_file(home / "settings.json")
+        elif recorded is not None:
+            # G6-P176 (D-392): a home that was set up before keeps its recorded profile when settings.json was
+            # deleted, as the installer's repair does; Set Up Again never turns it into the fresh default.
+            settings = recorded
+        else:
+            settings = engine.settings_from_args(preset, "vanilla" if preset == "custom" else None, (), False, home,
+                                                 fresh=True)
         if same_payload and data["state"] == "ok" and s["state"] == "ok":
             if LINUX:
                 engine.write_play_icon(home)  # E-379: kept when present; made while the package is still there
@@ -396,13 +422,119 @@ def recomplauncher_play(home, *, dry_run=False, render_scale=None, vsync=None):
     return subprocess.call(args, cwd=home, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def recomplauncher_prepare(home, source, out=print):
+class WindowsProcesses:
+    """G6-P177 (D-393): the few process calls the Settings relay needs to follow one exact session supervisor.
+    Built on _winapi, which every CPython for Windows has, including the embeddable runtime this package ships
+    (it has no ctypes). Observation only: nothing is enumerated, terminated, signalled or matched by name."""
+    SYNCHRONIZE, QUERY_LIMITED, WAIT_TIMEOUT, INFINITE = 0x00100000, 0x1000, 0x102, 0xFFFFFFFF
+
+    def __init__(self):
+        import _winapi
+        self.w = _winapi
+
+    def open(self, pid):
+        """A handle that pins this process's identity (no PID reuse while it is held), or None."""
+        try:
+            return self.w.OpenProcess(self.SYNCHRONIZE | self.QUERY_LIMITED, False, pid) or None
+        except OSError:
+            return None
+
+    def running(self, handle):
+        return self.w.WaitForSingleObject(handle, 0) == self.WAIT_TIMEOUT
+
+    def wait(self, handle):
+        self.w.WaitForSingleObject(handle, self.INFINITE)
+        try:
+            return self.w.GetExitCodeProcess(handle)
+        except OSError:
+            return None
+
+    def close(self, handle):
+        self.w.CloseHandle(handle)
+
+
+def session_supervisor(session):
+    """The supervisor_pid play.ps1 records in a session's launch.json before it starts the game, or None while the
+    file is not there or not complete yet."""
+    try:
+        pid = json.loads((session / "launch.json").read_bytes().decode("utf-8-sig")).get("supervisor_pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+
+
+def recomplauncher_settings(home, *, dry_run=False, popen=None, procs=None, sleep=None, out=print):
+    """G6-P176 (D-392), G6-P177 (D-393): the player's "When you press Play: Open Rayman Settings" choice. This home's
+    Settings window opens instead of the game; nothing is held while it is open, so its Save works as usual.
+
+    The relay follows only sessions of this installation: every sessions/<stamp> folder that appears in this home
+    while the window runs (and once more after it ends) names its play.ps1 supervisor in launch.json, which the
+    window's Play button starts (r3hd_launcher.cpp StartGame). The relay opens that exact process as soon as the
+    record appears, while it is still running; a session whose session.json is already written has ended and is not
+    followed, so a reused process ID is never waited for. The window closes itself once the game exists. If a
+    supervisor is still running then, the relay waits for those exact processes and returns the latest session's own
+    result: 0 for a clean game exit, 1 otherwise (play.ps1's exit contract). Closing the window without a running game
+    ends with 0; a window that cannot read the home ends with 2. No r3hd.exe, of this or another installation, is
+    looked up by name or waited for."""
+    import time
+    exe = home / "app" / "r3hd_launcher.exe"
+    if not exe.is_file():
+        raise engine.Refusal("PORTABLE_DAMAGED", "app/r3hd_launcher.exe is missing; use Set Up Again")
+    if dry_run:
+        out(f"R3HD_PORTABLE SETTINGS DRY RUN {exe}", flush=True)
+        return 0
+    procs = procs or WindowsProcesses()
+    wait = sleep or time.sleep
+    sessions = home / "sessions"
+
+    def stamps():
+        try:
+            return {p.name for p in sessions.iterdir() if p.is_dir()}
+        except OSError:
+            return set()
+
+    before = stamps()
+    # A GUI program: no console. The window finds this home from its own location (app/..).
+    window = (popen or subprocess.Popen)([str(exe)], cwd=home, stdin=subprocess.DEVNULL)
+    followed = {}  # session stamp -> handle of its running supervisor, or None once known to have ended
+
+    def collect():
+        for stamp in sorted(stamps() - before - followed.keys()):
+            pid = session_supervisor(sessions / stamp)
+            if pid is None:
+                continue  # not written yet: looked at again on the next pass
+            handle = procs.open(pid)
+            if handle is not None and (sessions / stamp / "session.json").exists():
+                procs.close(handle)  # that session had already ended; the ID may belong to another process now
+                handle = None
+            followed[stamp] = handle
+
+    try:
+        while window.poll() is None:
+            collect()
+            wait(0.2)
+        collect()
+        if window.returncode not in (0, None) and not followed:
+            return 2  # the window could not read this installation: nothing started
+        live = [(stamp, h) for stamp, h in followed.items() if h is not None and procs.running(h)]
+        if not live:
+            return 0  # closed without a running game; a failed start was shown in the window itself
+        results = {stamp: procs.wait(h) for stamp, h in live}
+        return 0 if results[max(results)] == 0 else 1
+    finally:
+        for handle in followed.values():
+            if handle is not None:
+                procs.close(handle)
+
+
+def recomplauncher_prepare(home, source, out=print, preset=None):
     """The SDK prepare step (D-380; G6-P170, D-387): progress lines, then 0; or the reason printed last, as a
-    `wrong-input game <reason>` line when it is about the selected copy, then 2. One stream keeps the order."""
+    `wrong-input game <reason>` line when it is about the selected copy, then 2. One stream keeps the order.
+    G6-P176 (D-392): preset is the setup screen's profile option; it applies only to a new home."""
     progress = LauncherProgress(out)
     try:
         progress.say(0, "Checking the portable installation and game data")
-        prepare(home, source, managed=True, log=lambda line: out(line, flush=True), progress=progress)
+        prepare(home, source, managed=True, log=lambda line: out(line, flush=True), progress=progress, preset=preset)
         progress.say(1, "Game data verified")
         return 0
     except (engine.Refusal, OSError, ValueError, KeyError) as exc:
@@ -420,10 +552,13 @@ def recomplauncher_main(argv, home):
     actions = parser.add_subparsers(dest="action", required=True)
     setup = actions.add_parser("prepare")
     setup.add_argument("--source", type=Path)
+    # G6-P176 (D-392): the setup screen's profile option (prepare.options); used only for a new home.
+    setup.add_argument("--first-profile", choices=("vanilla", "hdplus"))
     play = actions.add_parser("play")
     play.add_argument("--dry-run", action="store_true")
     play.add_argument("--render-scale", choices=("auto", "1", "1.5", "2", "3"))
     play.add_argument("--vsync", choices=("off", "on"))
+    play.add_argument("--open-settings", action="store_true")  # G6-P176: the player's launch choice
     args = parser.parse_args(argv)
     if LINUX:
         print("This RecompLauncher entry point requires Windows.", file=sys.stderr)
@@ -434,9 +569,15 @@ def recomplauncher_main(argv, home):
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     if args.action == "prepare":
-        return recomplauncher_prepare(home, args.source)
+        return recomplauncher_prepare(home, args.source, preset=args.first_profile)
     try:
         prepare(home, managed=True)
+        if args.open_settings:
+            # The Settings window saves through the home lock and refuses while setup holds it, so no lock is held
+            # here; RecompLauncher counts this relay as the running game, which keeps its own setup and Play out.
+            if (home / engine.TXN).exists():
+                raise engine.Refusal("PORTABLE_RECOVERY", "An interrupted setup must be recovered before Play. Try again.")
+            return recomplauncher_settings(home, dry_run=args.dry_run)
         # Keep portable preparation out while the session supervisor is using this home.
         with engine.Lock(home):
             if (home / engine.TXN).exists():

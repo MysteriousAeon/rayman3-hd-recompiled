@@ -84,6 +84,11 @@ ANALOG_IDS = ("left_trigger", "right_trigger", "left_stick", "right_stick")
 SCOPES = ("preset", "preference")
 UI_MODES = ("shown", "hidden", "profile_radios", "left_column")  # G6-P49 (D-303): left_column
 FIXED_PRESETS = ("vanilla", "hdplus")
+# G6-P176 (D-392): the profile a brand-new home starts with when no explicit choice is given (Windows setup's
+# preselection, the portable / RecompLauncher first preparation, Linux setup). Only a new home: an existing
+# settings.json, an installation record or an explicit choice always wins. A launch without any settings file still
+# resolves to the vanilla column below (the launcher parameter defaults), which this does not change.
+FRESH_PRESET = "hdplus"
 CATEGORIES = ("mandatory", "platform", "hd_correction", "enhancement", "experimental")
 
 

@@ -59,7 +59,7 @@
 ; its .zip is left in {app}\extras for Settings > Mods). An EXISTING installation keeps what it has: an installed copy
 ; is updated in place (on / off and order kept, a newer one kept), a missing or removed one is not added (--want 3).
 ; Silent: /TURKISH=0|1|2|3 overrides that choice (tests).
-#define AppVersion "1.4.1"
+#define AppVersion "1.4.2"
 #define AppTitle "Rayman 3 HD Recompiled"
 #ifdef BundledMod
   #define Playtest
@@ -739,7 +739,9 @@ begin
   PresetPage.Add(CustomMessage('PresetHdplus'));
   PresetPage.Add(CustomMessage('PresetCustom'));
   PresetPage.Add(CustomMessage('PresetKeep'));
-  PresetPage.SelectedValueIndex := 0;
+  { G6-P176 (D-392): a new installation preselects HD+ (Recommended), r3hd_settings.FRESH_PRESET; Vanilla and
+    Custom stay one click away, and an existing installation preselects Keep (PreparePagesForFolder). }
+  PresetPage.SelectedValueIndex := 1;
   if IsPlaytest then begin
     CreateLanguagePage;
   end;
@@ -862,7 +864,7 @@ begin
     PresetPage.SelectedValueIndex := StrToIntDef(ExpandConstant('{param:PRESETINDEX|0}'), 0);
     PresetVisited := True;
   end else if Installed and not PresetVisited then PresetPage.SelectedValueIndex := 3;
-  if (PresetPage.SelectedValueIndex = 3) and not Installed then PresetPage.SelectedValueIndex := 0;
+  if (PresetPage.SelectedValueIndex = 3) and not Installed then PresetPage.SelectedValueIndex := 1;
   if IsPlaytest then begin
     DetectTurkish;
   end;

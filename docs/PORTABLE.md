@@ -95,10 +95,10 @@ python tools/r3hd_portable_zip.py check OUT.zip
 ```
 
 The public packaging path uses `Rayman3HDRecompiled-<version>-windows-x64-portable.zip`
-with this option. The catalog's Windows pattern `Rayman3HDRecompiled-*-portable.zip`
-(checked 2026-12-05) selects this name and the older unsuffixed one, but its boot
-profile still describes the Turkish translation ZIP. Confirm and test the corrected
-listing before relying on catalog installs and updates.
+with this option. On 2026-12-06 the catalog listed v1.4.1 with this exact asset and took
+its manifest from the release (`launcher_from: release`); the maintainer reports that
+catalog Easy Setup of v1.4.1 completes. Its `boot` field still describes the Turkish
+translation ZIP, which did not stop that setup. Catalog updates are not yet verified.
 
 For a local test, extract the candidate and add that independent folder through
 RecompLauncher's Developer tools. Easy Setup asks for the original, possibly
@@ -117,12 +117,29 @@ its result: 0 for a clean session, 1 for an unclean one, and 2 when the start wa
 refused before the game ran (damaged program files or game data, settings, a held
 setup lock or another running start).
 
-Use `Settings.cmd` for persistent preferences, game presets and mods. The two
-RecompLauncher choices, rendering resolution and V-Sync, apply to that launch.
-Choose **Use Rayman Settings** to inherit the saved value. The manifest identifies
-`profiles/` for RecompLauncher save backups. RecompLauncher 0.90.0-beta.69 makes these
-backups only for games it installed from its catalog, not for a folder added through
-Developer tools. Rayman's saves and save history remain in the portable home, so keep
+A new home starts with the HD+ profile (G6-P176, D-392). Easy Setup shows one unticked
+option, **Start with the Vanilla profile instead of HD+**, which passes
+`--first-profile=vanilla`. It applies only while the home has no `settings.json`: Set Up
+Again and updates never change an existing profile, and a deleted `settings.json` of a
+home that was set up before is restored from `installer.json`.
+
+The game page's **When you press Play** choice keeps **Start the game** by default.
+**Open Rayman Settings** passes `--open-settings`: Play then opens this home's full
+Settings window (`app/r3hd_launcher.exe`) instead of the game, holding no lock so its
+Save works. Closing it ends with 0 and starts nothing. Its Play button starts the game
+through the normal supervisor, which records its own process ID in this home's
+`sessions/<stamp>/launch.json` (`supervisor_pid`). The relay follows exactly that
+process and returns its result (0 clean, 1 unclean), so RecompLauncher sees the whole
+session and its outcome; `r3hd.exe` processes of other installations are never waited
+for (G6-P177, D-393). Set the choice back to **Start the game** afterwards.
+
+Use `Settings.cmd`, or that choice, for persistent preferences, game profiles and mods.
+The rendering resolution and V-Sync choices apply to one launch; choose **Use Rayman
+Settings** to inherit the saved value. The manifest identifies
+`profiles/` for RecompLauncher save backups. In RecompLauncher 0.90.0-beta.69, Back Up
+Now and the copy made before an update exist only for games installed from its catalog,
+not for a folder added through Developer tools; its after-play Save History copy was
+observed for a Developer-tools folder (E-653). Catalog-install backups are not yet verified. Rayman's saves and save history remain in the portable home, so keep
 independent backups before moving or removing it.
 
 ## Extraction and standalone updates

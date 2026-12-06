@@ -158,6 +158,11 @@ def main():
     check("windowless Play interpreter, hidden Prepare interpreter and pre-start exit message",
           meta["start"]["program"] == ["app/python/pythonw.exe"] and meta["prepare"]["program"] == ["app/python/python.exe"]
           and set(meta["exit_codes"]) == {"2"})
+    check("G6-P176: one unticked Vanilla setup option and a direct-Play default with an opt-in Settings choice",
+          [o["args"] for o in meta["prepare"]["options"]] == [["--first-profile=vanilla"]]
+          and meta["prepare"]["options"][0]["default"] is False
+          and meta["settings"][0]["choices"][0] == {"label": "Start the game", "args": []}
+          and meta["settings"][0]["choices"][1]["args"] == ["--open-settings"] and "actions" not in meta)
 
     with tempfile.TemporaryDirectory(prefix="g6p162_") as tmp:
         root = Path(tmp)
@@ -229,6 +234,20 @@ def main():
               and "Extracting the game files from your package" in out and "wrong-input" not in out, out)
         check("completion files exist together", all((home / p.removeprefix("{install}/")).is_file()
                                                      for p in meta["prepare"]["done"]))
+        fresh = engine.read_json(home / "settings.json")
+        check("G6-P176: a fresh managed setup starts with HD+ and gameplay subtitles, recorded in the state",
+              fresh["preset"] == "hdplus" and fresh["preferences"].get("gameplay_subtitles") == "all"
+              and engine.read_state(home)["settings"] == fresh, json.dumps(fresh))
+        vanilla_library = root / "Vanilla library [東京]"
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(vanilla_library)
+        vanilla_home = vanilla_library / pack.TOP
+        rc, out = invoke(vanilla_home, meta, "prepare", source, *meta["prepare"]["options"][0]["args"])
+        chosen = engine.read_json(vanilla_home / "settings.json") if rc == 0 else {}
+        check("G6-P176: the ticked setup option makes a fresh setup Vanilla, without HD+ subtitles",
+              rc == 0 and chosen.get("preset") == "vanilla"
+              and chosen.get("preferences", {}).get("gameplay_subtitles") != "all", out)
+        engine.rmtree(vanilla_library)
 
         settings = engine.presets.make_settings(
             engine.presets.load_registry(), "vanilla",
@@ -249,12 +268,20 @@ def main():
         rc, out = invoke(home, meta, "prepare")
         check("repeat setup with no original leaves prepared files untouched",
               rc == 0 and [p.stat().st_mtime_ns for p in prepared] == stamps, out)
+        rc, out = invoke(home, meta, "prepare", None, *meta["prepare"]["options"][0]["args"])
+        check("G6-P176: Set Up Again with the profile option never replaces an existing profile",
+              rc == 0 and (home / "settings.json").read_bytes() == before["settings.json"], out)
+        rc, out = invoke(home, meta, "start", None, "--open-settings")
+        check("G6-P176: the Settings choice opens this home's Settings program instead of the supervisor",
+              rc == 0 and "R3HD_PORTABLE SETTINGS DRY RUN" in out and str(home / "app" / "r3hd_launcher.exe") in out
+              and "internal" not in out, out)
         rc, out = invoke(home, meta, "start")
         check("real supervisor dry-run uses saved 720p/V-Sync and portable paths",
               rc == 0 and "DRY RUN" in out and "1280x720 internal" in out and "v-sync     : off" in out
               and "profiles\\default\\user" in out.replace("/", "\\") and "ignored inherited override" not in out
               and "--keybind_a=E" in out and "game lang  : fr" in out, out)
-        overrides = [*meta["settings"][0]["choices"][3]["args"], *meta["settings"][1]["choices"][2]["args"]]
+        by_id = {s["id"]: s for s in meta["settings"]}
+        overrides = [*by_id["render_scale"]["choices"][3]["args"], *by_id["vsync"]["choices"][2]["args"]]
         rc, out = invoke(home, meta, "start", None, *overrides)
         check("1080p and V-Sync overrides flow through the actual settings resolver",
               rc == 0 and "1920x1080 internal" in out and "v-sync     : on" in out, out)
@@ -266,6 +293,9 @@ def main():
             check("concurrent setup is refused while the home lock is held", rc == 2 and "BUSY" in out, out)
             rc, out = invoke(home, meta, "start")
             check("Play is refused while setup holds the home lock", rc == 2 and "BUSY" in out and "DRY RUN" not in out, out)
+            rc, out = invoke(home, meta, "start", None, "--open-settings")
+            check("G6-P176: the Settings choice is refused while setup holds the home lock",
+                  rc == 2 and "BUSY" in out and "DRY RUN" not in out, out)
         import ctypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateMutexW.restype = ctypes.c_void_p
@@ -326,6 +356,12 @@ def main():
               rc == 0 and engine.read_state(home)["version"] == "9.0.2"
               and prepared[1].stat().st_mtime_ns == content_stamp, out)
         check("managed update preserves all user bytes", all((home / rel).read_bytes() == raw for rel, raw in before.items()))
+        (home / "settings.json").unlink()
+        rc, out = invoke(home, meta, "prepare")
+        check("G6-P176: a deleted settings.json of a set-up home is restored from its record, not the fresh default",
+              rc == 0 and engine.read_json(home / "settings.json") == json.loads(before["settings.json"])
+              and engine.read_json(home / "settings.json")["preset"] == "vanilla", out)
+        (home / "settings.json").write_bytes(before["settings.json"])
         check("recovered overlay keeps the root manifest and standalone Play",
               engine.read_json(home / pack.RECOMPLAUNCHER) == meta
               and (home / "Play.cmd").read_bytes() == pack.command("play"))
