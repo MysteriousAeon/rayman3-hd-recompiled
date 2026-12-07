@@ -148,6 +148,8 @@ param(
     # D-220: host display V-Sync (D3D12 Present sync interval 1, launch-time preference). Not the SDK's `vsync`
     # cvar (guest vblank scheduling, E-265). Off keeps the pinned Present(0) with tearing allowed.
     [ValidateSet('off', 'on')][string]$VSync = 'off',
+    # D-396 / D-397: Experimental 120 Hz D3D12 midpoint frame generation (Windows D3D12 only; 60 Hz guest simulation unchanged).
+    [ValidateSet('off', 'on')][string]$FrameGen = 'off',
     [ValidateSet('original', 'delayed')][string]$ComboClose = 'original',
     # M44 (D-081, experimental): 'original' shows a voiced line's subtitle during gameplay only as the Xbox 360 HD
     # release does (in cinematic mode, or for the title's own short list of lines); 'all' lets the title's own
@@ -623,7 +625,7 @@ $controller = $null
 # -SettingsFile its preset values are the parameter defaults above (m27_settings_regression.py keeps them equal).
 if ($true) {
     $settingParams = [ordered]@{ Revisit = 'revisit'; Pacing = 'pacing'; Display = 'display'; Cursor = 'cursor'; SaveClock = 'save_clock'; GameLanguage = 'game_language';
-        RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; VSync = 'display_vsync'; WindowSize = 'window_size'; ComboClose = 'combo_close';
+        RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; WindowSize = 'window_size'; ComboClose = 'combo_close';
         Diagnostics = 'diagnostics'; GameplaySubtitles = 'gameplay_subtitles'; HudToggle = 'hud_toggle'; DiscordPresence = 'discord_presence'; DualSenseLight = 'dualsense_light'; DualSenseTrigger = 'dualsense_trigger';
         DualSenseTriggerStrength = 'dualsense_trigger_strength'; DualSenseSpeaker = 'dualsense_speaker'; DualSenseSpeakerVolume = 'dualsense_speaker_volume'; MouseCamera = 'mouse_camera'; MouseSensitivity = 'mouse_sensitivity'; MouseButtons = 'mouse_buttons'; ButtonPrompts = 'controller_prompts' }
     $resolverArgs = @((Join-Path $PSScriptRoot 'r3hd_settings.py'), 'resolve')
@@ -827,6 +829,7 @@ if ($DryRun) {
     Write-Host "lockon far : $LockonColor"
     Write-Host "crown cut  : $CrownCutout"
     Write-Host "v-sync     : $VSync"
+    Write-Host "frame gen  : $FrameGen"
     Write-Host "gameplay sub: $GameplaySubtitles"
     Write-Host "hud toggle  : $HudToggle"
     Write-Host "dualsense  : light=$DualSenseLight trigger=$DualSenseTrigger strength=$DualSenseTriggerStrength speaker=$DualSenseSpeaker speaker_volume=$DualSenseSpeakerVolume"
@@ -855,14 +858,15 @@ New-Item -ItemType Directory -Path $session, $user, $cache -Force | Out-Null
 # Written before the launch so the selected licence mode is on record even if this script is interrupted.
 # G6-P177 (D-393): supervisor_pid is this script's own process, so the RecompLauncher Settings relay can follow the
 # exact session supervisor of this home (r3hd_portable.py recomplauncher_settings) instead of any r3hd.exe.
-[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; display_vsync = $VSync; combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
+[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; display_vsync = $VSync; frame_gen = $FrameGen; combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $session 'launch.json') -Encoding UTF8
 $testOnly = 'R3HD_NONINTRUSIVE', 'R3HD_TEST_SECONDS', 'R3HD_INPUT_SCHEDULE', 'R3HD_INPUT_FOLLOW', 'R3HD_M5_CAPTURE',
     'R3HD_FRAME_REQUEST', 'R3HD_AUDIO_CAPTURE', 'R3HD_AUDIO_AFTER', 'R3HD_M5_VB_RESIDENCY_CACHE', 'R3HD_PLAY', 'R3HD_TRIAL',
     'R3HD_FRAME_TRACE', 'R3HD_VBLANK_SPIN_US', 'R3HD_TEST_WORLD_END', 'R3HD_TEST_COMBO_CLOSE', 'R3HD_TEST_COMBO_PLAYTEST', 'R3HD_TEST_COMBO_CAPTURE', 'R3HD_TEST_SKY_CLEAR', 'R3HD_TEST_CROWN_BLEND', 'R3HD_TEST_G6P89_SCALE_3_2',
     'R3HD_SAVE_FAULT', 'R3HD_SAVE_COMMIT', 'R3HD_CURSOR', 'R3HD_TIMEZONE',
     'R3HD_M22_DRAW_TRACE', 'R3HD_M22_AUDIO', 'R3HD_AUDIO_AUDIBLE', 'R3HD_M24_EVENTS', 'R3HD_DIAGNOSTICS', 'R3HD_KEYMAP_TEST', 'R3HD_PADMAP_TEST', 'R3HD_PAD_MAP', 'R3HD_DISCORD', 'R3HD_DS_LIGHT', 'R3HD_DS_TRIGGER', 'R3HD_DS_TRIGGER_STRENGTH', 'R3HD_DS_SPEAKER', 'R3HD_DS_SPEAKER_VOLUME', 'R3HD_ACH_TEXT',
-    'R3HD_PCSET_TEST', 'R3HD_PCSET_HOME', 'R3HD_PCSET_PYTHON', 'R3HD_PCSET_TOOLS', 'R3HD_PCSET_SESSION', 'R3HD_PCSET_SETTINGS_APP', 'R3HD_BUTTON_PROMPTS', 'R3HD_BUTTON_PROMPTS_PLAN', 'R3HD_BUTTON_PROMPTS_TEST', 'R3HD_BUTTON_PROMPTS_EFFECTIVE'
+    'R3HD_PCSET_TEST', 'R3HD_PCSET_HOME', 'R3HD_PCSET_PYTHON', 'R3HD_PCSET_TOOLS', 'R3HD_PCSET_SESSION', 'R3HD_PCSET_SETTINGS_APP', 'R3HD_BUTTON_PROMPTS', 'R3HD_BUTTON_PROMPTS_PLAN', 'R3HD_BUTTON_PROMPTS_TEST', 'R3HD_BUTTON_PROMPTS_EFFECTIVE',
+    'R3HD_EXP_FRAMEGEN_CAPTURE_DIR', 'R3HD_EXP_FRAMEGEN_MODE', 'R3HD_FG_SPIN_US'
 $saved = @{}
 foreach ($name in $testOnly) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null) }
 $env:R3HD_PLAY = '1'
@@ -921,6 +925,8 @@ $savedCrownCutout = $env:R3HD_CROWN_CUTOUT
 $env:R3HD_CROWN_CUTOUT = $CrownCutout
 $savedDisplayVSync = $env:R3HD_DISPLAY_VSYNC
 $env:R3HD_DISPLAY_VSYNC = $VSync
+$savedExpFrameGen = $env:R3HD_EXP_FRAMEGEN
+$env:R3HD_EXP_FRAMEGEN = $(if ($FrameGen -eq 'on') { '1' } else { $null })
 $savedComboClose = $env:R3HD_COMBO_CLOSE
 $env:R3HD_COMBO_CLOSE = $ComboClose
 $savedGameplaySubs = $env:R3HD_GAMEPLAY_SUBTITLES
@@ -1020,6 +1026,7 @@ try {
     $env:R3HD_LOCKON_COLOR = $savedLockonColor
     $env:R3HD_CROWN_CUTOUT = $savedCrownCutout
     $env:R3HD_DISPLAY_VSYNC = $savedDisplayVSync
+    $env:R3HD_EXP_FRAMEGEN = $savedExpFrameGen
     $env:R3HD_COMBO_CLOSE = $savedComboClose
     $env:R3HD_GAMEPLAY_SUBTITLES = $savedGameplaySubs
     $env:R3HD_HUD_TOGGLE = $savedHudToggle
@@ -1054,6 +1061,7 @@ if ($startError) {
         pacing = $Pacing
         game_language = $GameLanguage
         display_vsync = $VSync
+        frame_gen = $FrameGen
         mods = $modsText
         dev_overlay = $devText
         attempted = $started.ToString('o')
@@ -1100,6 +1108,7 @@ if ($startError) {
         lockon_far_color = $LockonColor
         crown_cutout = $CrownCutout
         display_vsync = $VSync
+        frame_gen = $FrameGen
         combo_close = $ComboClose
         gameplay_subtitles = $GameplaySubtitles
         hud_toggle = $HudToggle

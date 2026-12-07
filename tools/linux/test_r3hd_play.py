@@ -279,9 +279,9 @@ class FirstLaunch(unittest.TestCase):
         answers = iter(["x", "2"])
         self.assertEqual(portable.ask_preset(lines.append, ask=lambda q: next(answers)), "hdplus")
         self.assertTrue(any("HD+ (Recommended)" in line for line in lines))  # the installer's label
-        self.assertEqual(portable.ask_preset(lines.append, ask=lambda q: ""), "vanilla")  # installer preselection
+        self.assertEqual(portable.ask_preset(lines.append, ask=lambda q: ""), "hdplus")  # D-392 installer preselection
         iss = (HERE.parent / "installer").glob("*.iss")
-        self.assertTrue(any("PresetPage.SelectedValueIndex := 0;" in p.read_text(encoding="utf-8", errors="replace")
+        self.assertTrue(any("PresetPage.SelectedValueIndex := 1;" in p.read_text(encoding="utf-8", errors="replace")
                             for p in iss))
 
 

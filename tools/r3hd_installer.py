@@ -1556,7 +1556,7 @@ SUPPORT_EXIT_CODES = {
     "80000003": "breakpoint", "E06D7363": "unhandled C++ exception", "40010004": "terminated by another process",
 }
 SUPPORT_SETTINGS = ("preset", "license_mode", "display", "window", "render_scale", "render_scale_option", "render_target", "pacing",
-                    "display_vsync", "diagnostics", "game_language", "controller_prompts", "mods", "dev_overlay")
+                    "display_vsync", "frame_gen", "diagnostics", "game_language", "controller_prompts", "mods", "dev_overlay")
 
 
 def _format_draw_scale_diagnostics(info: dict, log: dict) -> list:
@@ -2350,7 +2350,7 @@ def selftest() -> int:
             check("D-114: a confirmed removal of the user data removes dev_overlay_config\\ with it",
                   not dev_dir.exists() and "dev_overlay_config" in r["user_data_removed"] and not h11.exists())
             check("describe-options lists the shown adjustable settings only (M31: cursor and save clock hidden)",
-                  [o["key"] for o in describe_options()] == ["display", "window_size", "render_scale", "display_vsync", "combo_close", "layer_coords",
+                  [o["key"] for o in describe_options()] == ["display", "window_size", "render_scale", "display_vsync", "frame_gen", "combo_close", "layer_coords",
                                                              "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
                                                              "power_swirl", "beam_color", "lockon_far_color", "crown_cutout",  # D-218 / D-219 / D-221 / D-363
                                                              "gameplay_subtitles", "hud_toggle", "controller_prompts", "mouse_camera", "mouse_sensitivity",

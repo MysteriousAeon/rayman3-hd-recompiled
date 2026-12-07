@@ -260,8 +260,9 @@ class Static(unittest.TestCase):
         # D-345: the SDL_DefaultAudioDeviceChanged prev-pointer fix (thirdparty/sdl3/src/audio/SDL_audio.c only) follows;
         # D-346: the AudioSystem client-lifetime fix (audio_system.h/cpp only) follows;
         # D-362: the Grand Minimus crown blend_byte overlay (host_path_file.cpp and one D3D12 mode line) follows;
-        # D-370: native 3:2 (1.5x) D3D12 renderer (g6p89_scale32_patch.py) is last.
-        self.assertEqual(chain[-10:], ["python tools\\r3hd_display_vsync_patch.py || exit /b 1",
+        # D-370: native 3:2 (1.5x) D3D12 renderer (g6p89_scale32_patch.py) follows;
+        # D-396: experimental opt-in 120 Hz D3D12 frame synthesis (g6p182_framegen_patch.py) is last.
+        self.assertEqual(chain[-11:], ["python tools\\r3hd_display_vsync_patch.py || exit /b 1",
                                       "python tools\\r3hd_lockon_runtime_patch.py || exit /b 1",
                                       "python tools\\r3hd_pad_motors_patch.py || exit /b 1",
                                       "python tools\\g6p152_sdl_order_runtime_patch.py || exit /b 1",
@@ -270,7 +271,8 @@ class Static(unittest.TestCase):
                                       "python tools\\g6p106_sdl_audio_migration_patch.py || exit /b 1",
                                       "python tools\\g6p109_audio_client_lifetime_patch.py || exit /b 1",
                                       "python tools\\g6p127_crown_blend_patch.py || exit /b 1",
-                                      "python tools\\g6p89_scale32_patch.py || exit /b 1"])
+                                      "python tools\\g6p89_scale32_patch.py || exit /b 1",
+                                      "python tools\\g6p182_framegen_patch.py || exit /b 1"])
         self.assertLess(bat.index("r3hd_display_vsync_patch.py"), bat.index("cmake -S external"))
         self.assertIn("call tools\\build_display_vsync_test.bat || exit /b 1\n"
                       "call tools\\build_lockon_test.bat || exit /b 1\n"
@@ -282,7 +284,9 @@ class Static(unittest.TestCase):
                       "python tools\\g6p106_sdl_audio_migration_regression.py || exit /b 1\n"
                       "python tools\\g6p108_audio_client_lifetime_regression.py || exit /b 1\n"
                       "python tools\\g6p127_crown_blend_regression.py || exit /b 1\n"
-                      "python tools\\g6p89_scale32_regression.py || exit /b 1\npython tools\\g6p141_scale32_acceptance.py || exit /b 1\necho M8_BUILD_OK",  # D-370, D-371
+                      "python tools\\g6p89_scale32_regression.py || exit /b 1\n"
+                      "python tools\\g6p141_scale32_acceptance.py || exit /b 1\n"
+                      "python tools\\g6p182_framegen_regression.py || exit /b 1\necho M8_BUILD_OK",  # D-370, D-371, D-396
                       bat.replace("\r\n", "\n"))
 
     def test_header_has_no_dxgi_dependency(self):
@@ -297,7 +301,7 @@ class Static(unittest.TestCase):
         self.assertEqual(cpp.count("->Present("), 1)
         self.assertIn("paint_context_.swap_chain->Present(UINT(r3hd_args.sync_interval), UINT(r3hd_args.flags));", cpp)
         self.assertNotIn("0, DXGI_PRESENT_RESTART |", cpp)  # the literal pinned call now comes from Choose()
-        self.assertEqual(cpp.count("is_vsync_implicit_out = r3hdvsync::Enabled();  // D-220"), 2)
+        self.assertEqual(cpp.count("is_vsync_implicit_out = r3hdvsync::Enabled() || r3hd_fg::Enabled();  // D-220 / G6-P182"), 2)
         self.assertNotIn("is_vsync_implicit_out = false;", cpp)
         self.assertEqual(cpp.count("ResizeBuffers("), 1)
         self.assertIn("r3hdvsync::SwapChainFlags(paint_context_.r3hd_latency_flag,", cpp)

@@ -99,6 +99,20 @@
       "decision": "D-220",
       "why": "Windows only: host presentation of the D3D12 presenter (Present sync interval 1 with a bounded frame queue); the 60 Hz guest vblank and simulation step (D-046) are unchanged; never the SDK's guest-vblank `vsync` cvar (E-265); the Linux Vulkan presenter does not read it"
     },
+    "frame_gen": {
+      "label": "120 Hz Frame Generation (Experimental)",
+      "help": "Generates intermediate display frames for 120 Hz presentation while gameplay simulation stays at 60 Hz. Adds ~8.5 ms display latency and may show minor artifacts on fast motion or moving HUD elements. Windows D3D12 only; applies next launch.",
+      "group": "display",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": ["off", "on"],
+      "value_labels": {"off": "Off", "on": "On"},
+      "vanilla": "off",
+      "hdplus": "off",
+      "launcher": "FrameGen",
+      "decision": "D-396, D-397",
+      "why": "Windows D3D12 only: opt-in experimental image-space optical-flow midpoint frame synthesis (120 Hz display cadence while guest simulation and vblank stay at 60 Hz); off by default in all presets and fresh installations"
+    },
     "combo_close": {
       "label": "Combo Meter Animation",
       "help": "Adds a smooth exit animation to the Combo Meter during the final second of a combo.",

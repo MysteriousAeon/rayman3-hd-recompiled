@@ -1,0 +1,188 @@
+"""G6-P184: Deterministic offline FXC compiler & verifier for experimental 120 Hz framegen shaders.
+
+Compiles tools/g6p184_framegen_shaders.hlsl (original MIT-licensed HLSL; zero Xbox shader code)
+using the project's pinned Windows SDK FXC 10.0.26100.0 into a C++ header containing precompiled
+cs_5_0 DXBC byte arrays, eliminating the ~1.68 s runtime D3DCompile startup hitch.
+
+Usage:
+  python tools/g6p184_shader_build.py build [--write-manifest] [--out PATH]
+  python tools/g6p184_shader_build.py ensure [--sdk DIR]
+  python tools/g6p184_shader_build.py selftest
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+HLSL = ROOT / "tools" / "g6p184_framegen_shaders.hlsl"
+MANIFEST_PY = ROOT / "tools" / "g6p184_shader_manifest.py"
+DEFAULT_SDK = ROOT / "external" / "rexglue-sdk"
+DEFAULT_FXC = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\fxc.exe")
+FXC_SHA256 = "31fa10504b1551337de4d06ec2194143885a76a8b5a81177999e2faa34729183"
+PROFILE = "cs_5_0"
+FXC_FLAGS = ["/O3", "/Qstrip_debug", "/Qstrip_reflect", "/nologo"]
+
+SHADERS = [
+    ("LumaDownsampleInitCS", "kLumaDownsampleInitCS"),
+    ("LumaDownsample2xCS", "kLumaDownsample2xCS"),
+    ("BlockMatchCS", "kBlockMatchCS"),
+    ("FlowSmoothCS", "kFlowSmoothCS"),
+    ("SynthesizeMidpointCS", "kSynthesizeMidpointCS"),
+]
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def compile_all(fxc: pathlib.Path = DEFAULT_FXC) -> dict:
+    if not fxc.is_file():
+        raise RuntimeError(f"Pinned FXC not found: {fxc}")
+    actual_fxc = sha256_bytes(fxc.read_bytes())
+    if actual_fxc != FXC_SHA256:
+        raise RuntimeError(f"FXC SHA-256 mismatch: expected {FXC_SHA256}, got {actual_fxc}")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import g6p184_framegen_shaders_src as hlsl_mod  # noqa: E402
+    hlsl_norm = hlsl_mod.HLSL_SOURCE.replace("\r\n", "\n").encode("utf-8")
+    hlsl_sha = sha256_bytes(hlsl_norm)
+
+    compiled = {}
+    with tempfile.TemporaryDirectory() as td:
+        tdp = pathlib.Path(td)
+        src_copy = tdp / "g6p184_framegen_shaders.hlsl"
+        src_copy.write_bytes(hlsl_norm)
+        for entry, sym in SHADERS:
+            out_dxbc = tdp / f"{entry}.dxbc"
+            cmd = [str(fxc), "/T", PROFILE, "/E", entry, "/Fo", str(out_dxbc)] + FXC_FLAGS + [str(src_copy)]
+            p = subprocess.run(cmd, capture_output=True, text=True, creationflags=0x00004000)
+            if p.returncode != 0 or not out_dxbc.is_file():
+                raise RuntimeError(f"FXC failed for {entry}: {p.stdout}\n{p.stderr}")
+            data = out_dxbc.read_bytes()
+            if data[:4] != b"DXBC":
+                raise RuntimeError(f"Unexpected container header for {entry}: {data[:4]!r}")
+            compiled[entry] = {"symbol": sym, "bytes": data, "size": len(data), "sha256": sha256_bytes(data)}
+    return {"fxc_sha256": actual_fxc, "hlsl_sha256": hlsl_sha, "profile": PROFILE, "flags": FXC_FLAGS, "shaders": compiled}
+
+
+def format_header(result: dict) -> str:
+    lines = [
+        "// Generated deterministically by tools/g6p184_shader_build.py from tools/g6p184_framegen_shaders.hlsl.",
+        f"// FXC SHA-256:  {result['fxc_sha256']}",
+        f"// HLSL SHA-256: {result['hlsl_sha256']}",
+        f"// Profile: {result['profile']}  Flags: {' '.join(result['flags'])}",
+        "// Do not edit by hand; zero proprietary Xbox 360 shader content.",
+        "#pragma once",
+        "#include <cstddef>",
+        "#include <cstdint>",
+        "",
+        "namespace r3hd_fg_dxbc {",
+        "",
+    ]
+    for entry, _ in SHADERS:
+        info = result["shaders"][entry]
+        data = info["bytes"]
+        sym = info["symbol"]
+        lines.append(f"// {entry}: {info['size']} bytes, SHA-256 {info['sha256']}")
+        lines.append(f"inline constexpr uint8_t {sym}[{info['size']}] = {{")
+        for i in range(0, len(data), 16):
+            chunk = ", ".join(f"0x{b:02X}" for b in data[i : i + 16])
+            lines.append(f"    {chunk},")
+        lines.append("};")
+        lines.append("")
+    lines.append("}  // namespace r3hd_fg_dxbc")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def manifest_dict(result: dict) -> dict:
+    return {
+        "fxc_sha256": result["fxc_sha256"],
+        "hlsl_sha256": result["hlsl_sha256"],
+        "profile": result["profile"],
+        "flags": result["flags"],
+        "shaders": {
+            entry: {"symbol": info["symbol"], "size": info["size"], "sha256": info["sha256"]}
+            for entry, info in result["shaders"].items()
+        },
+        "total_bytes": sum(info["size"] for info in result["shaders"].values()),
+    }
+
+
+def write_manifest(m: dict):
+    text = (
+        '"""G6-P184: metadata manifest for precompiled experimental 120 Hz framegen DXBC shaders.\n\n'
+        "Generated by `python tools/g6p184_shader_build.py build --write-manifest`.\n"
+        'Contains only names, sizes, and SHA-256 hashes (zero raw shader bytes).\n"""\n\n'
+        f"MANIFEST = {json.dumps(m, indent=2)}\n"
+    )
+    MANIFEST_PY.write_text(text, encoding="utf-8")
+
+
+def verify_against_manifest(result: dict):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import g6p184_shader_manifest as mod  # noqa: E402
+    actual = manifest_dict(result)
+    if actual != mod.MANIFEST:
+        raise RuntimeError(f"G6-P184 shader manifest mismatch!\nExpected: {mod.MANIFEST}\nActual:   {actual}")
+
+
+def ensure(sdk: pathlib.Path = DEFAULT_SDK, fxc: pathlib.Path = DEFAULT_FXC) -> pathlib.Path:
+    res = compile_all(fxc=fxc)
+    verify_against_manifest(res)
+    dst = sdk / "include" / "rex" / "g6p184_framegen_shaders.h"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    header = format_header(res)
+    if not dst.is_file() or dst.read_text(encoding="utf-8") != header:
+        dst.write_text(header, encoding="utf-8")
+    return dst
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["build", "ensure", "selftest"])
+    ap.add_argument("--write-manifest", action="store_true")
+    ap.add_argument("--out", default="")
+    ap.add_argument("--sdk", default=str(DEFAULT_SDK))
+    args = ap.parse_args()
+
+    if args.cmd == "build":
+        res = compile_all()
+        m = manifest_dict(res)
+        if args.write_manifest:
+            write_manifest(m)
+            print(f"Wrote {MANIFEST_PY} (total_bytes={m['total_bytes']})")
+        else:
+            verify_against_manifest(res)
+        if args.out:
+            outp = pathlib.Path(args.out)
+            outp.parent.mkdir(parents=True, exist_ok=True)
+            outp.write_text(format_header(res), encoding="utf-8")
+            print(f"Wrote {outp}")
+        for entry, info in m["shaders"].items():
+            print(f"  {entry:22s} {info['size']:6d} B  {info['sha256'][:16]}...")
+        return 0
+
+    if args.cmd == "ensure":
+        dst = ensure(sdk=pathlib.Path(args.sdk))
+        print(f"g6p184_shader_build ensure: OK ({dst})")
+        return 0
+
+    if args.cmd == "selftest":
+        r1 = compile_all()
+        r2 = compile_all()
+        verify_against_manifest(r1)
+        h1, h2 = format_header(r1), format_header(r2)
+        if h1 != h2:
+            print("FAIL: non-deterministic FXC output between runs")
+            return 1
+        print(f"G6P184_SHADER_BUILD_SELFTEST PASS shaders={len(SHADERS)} total_bytes={manifest_dict(r1)['total_bytes']} deterministic=True")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,7 +2,7 @@
 
 A native Windows and Linux port of **Rayman 3 HD** for Xbox 360. The game's code has been statically recompiled to run directly on a PC, without an emulator.
 
-Setup uses your own Xbox 360 game package. Windows v1.4.2 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
+Setup uses your own Xbox 360 game package. Windows v1.5.0 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
 
 **No game files are included.** You need your own, legally obtained copy of Rayman 3 HD for Xbox 360.
 
@@ -22,6 +22,7 @@ Rayman 3 was one of my favorite games growing up, and I wanted my wife to experi
 - **HD+ enhancements:** Optional fixes for lighting, sky colors, charge effects, power-up effects, lock-on colors, texture rendering, Grand Minimus’s crown, and Combo Meter animation, alongside Vanilla and Custom profiles.
 - **Mouse and keyboard support:** Optional mouse camera and button controls, mouse-controlled Look Mode, two keyboard layouts, and customizable bindings.
 - **Rendering resolution:** On Windows, choose 720p, native 1080p (1.5x), 1440p, or 2160p rendering, or leave resolution selection on Auto.
+- **Experimental 120 Hz Frame Generation (Windows):** Optional motion-aware frame interpolation for smoother presentation on high-refresh-rate displays, while preserving the original 60 FPS gameplay simulation. Disabled by default.
 - **In-game PC Settings:** Press F4 to adjust common settings without leaving the game.
 - **Controller support:** Customizable controller button mapping, including support for Xbox-compatible controllers and native DualSense controllers, with Xbox or PlayStation button prompts.
 - **DualSense enhancements:** Dynamic lightbar colors, adjustable adaptive trigger resistance, and optional controller-speaker effects.
@@ -214,6 +215,20 @@ Auto selects the smallest supported integer-scale resolution that covers the gam
 
 On Windows, **Settings → Display → V-Sync** synchronizes frame presentation with your display. It is off by default and takes effect the next time the game starts. Results depend on your graphics driver and display; the game continues to run at 60 FPS.
 
+### 120 Hz Frame Generation (Experimental)
+
+On Windows with Direct3D 12, **Settings → Display → 120 Hz Frame Generation (Experimental)** generates intermediate frames between the game's original 60 FPS frames for smoother presentation at 120 Hz.
+
+The feature is **disabled by default** on new and existing installations. Changes take effect the next time the game starts, independently of the selected game profile.
+
+- Game logic, physics, and input timing remain at their original cadence. Frame generation does not increase the game's simulation rate.
+- Pre-rendered 30 FPS cinematics retain their original playback cadence.
+- Frame generation adds approximately 8.5 ms of display latency and may cause visual artifacts during fast motion or around moving HUD elements.
+- A display running at 120 Hz or higher is recommended. Frame generation may temporarily fall back to 60 FPS when GPU performance is insufficient, or when V-Sync is enabled on a 60 Hz display.
+- Hardware testing has primarily been performed on an NVIDIA GeForce RTX 4070 SUPER. Performance and compatibility on other GPUs and display configurations remain under evaluation.
+
+Set the option back to **Off** and restart the game to return to standard 60 FPS presentation.
+
 ### Subtitles
 
 For cinematic subtitles, enable the original game's **Subtitles** setting under Options → Audio. This option starts disabled on a new game profile.
@@ -356,6 +371,7 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 - The level remix tools are experimental, Windows-only, and limited to three levels; see the section above.
 - The PC save converter is experimental and optional. It has been tested with a small number of PC saves; compatibility with every PC save is not established.
 - Native 1080p (1.5x) rendering is currently Windows Direct3D 12-only. Some uncommon rendering operations are not yet supported at 1.5x; if encountered, the game stops rather than rendering them incorrectly. This mode has passed representative tests across the campaign but has not been verified through a separate complete playthrough.
+- Experimental 120 Hz Frame Generation is Windows Direct3D 12-only and disabled by default. It has been tested primarily on an NVIDIA GeForce RTX 4070 SUPER on a 240 Hz display; performance and behavior on lower-end or integrated GPUs, other graphics vendors, or all display configurations have not been verified.
 - The Linux pre-release remains at v1.1.0 and does not include the changes introduced in later Windows releases.
 
 The HD+ Robo-Pirate statue texture correction has been checked in gameplay.
