@@ -3,7 +3,7 @@
   * the Vulkan IssueDraw carries the D3D12 UVS / M23 block verbatim, once, before the pixel-shader memexport use,
     with both headers included; the D3D12 file still has its block (the Windows behaviour is untouched);
   * threading_posix.cpp carries the LX-1 teardown edits once (the start-wait abandon protocol);
-  * both patch scripts are in the build chain, last, thread teardown first.
+  * both patch scripts are in the expected build-chain tail, with thread teardown first.
 Reads the SDK copy the build patched (external/rexglue-sdk); fails if the chain was not applied.
 """
 import sys
@@ -45,14 +45,17 @@ def main() -> int:
     # D-346 adds the AudioSystem client-lifetime fix (include/rex/audio/audio_system.h and src/audio/audio_system.cpp only).
     # D-362 adds the test-only Grand Minimus crown blend_byte diagnostic (host_path_file.cpp and one D3D12 mode line only).
     # D-370 integrates the native 3:2 (1.5x) D3D12 renderer (g6p89_scale32_patch.py; D3D12/shared scale sites only).
-    # D-396 adds the experimental opt-in 120 Hz D3D12 frame synthesis prototype last (g6p182_framegen_patch.py; D3D12 presenter only).
-    tail = [c.split("\\")[1].split()[0] for c in chain[-16:]]
-    if tail != ["r3hd_thread_teardown_patch.py", "r3hd_vulkan_parity_patch.py", "r3hd_xex_case_patch.py",
+    # D-396 adds the experimental D3D12 frame synthesis prototype.
+    # G6-P190 and G6-P191 follow it with diagnostics and native timing.
+    expected_tail = ["r3hd_thread_teardown_patch.py", "r3hd_vulkan_parity_patch.py", "r3hd_xex_case_patch.py",
                 "r3hd_button_prompts_patch.py", "r3hd_beam_runtime_patch.py", "r3hd_display_vsync_patch.py",
                 "r3hd_lockon_runtime_patch.py", "r3hd_pad_motors_patch.py", "g6p152_sdl_order_runtime_patch.py",
                 "g6p154_sdl_watch_runtime_patch.py", "g6p79_profile_handoff_patch.py",
                 "g6p106_sdl_audio_migration_patch.py", "g6p109_audio_client_lifetime_patch.py",
-                "g6p127_crown_blend_patch.py", "g6p89_scale32_patch.py", "g6p182_framegen_patch.py"]:
+                "g6p127_crown_blend_patch.py", "g6p89_scale32_patch.py", "g6p182_framegen_patch.py",
+                "g6p190_diag_runtime_patch.py", "g6p191_native120_patch.py"]
+    tail = [c.split("\\")[1].split()[0] for c in chain[-len(expected_tail):]]
+    if tail != expected_tail:
         fails.append(f"chain tail {tail}")
     for _, after in V.red_edits():
         if vk.count(after) != 1:

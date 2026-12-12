@@ -50,6 +50,19 @@ D-116: the analog subset: "controller" may also hold "analog": {input: input} fo
 right_trigger, left_stick / right_stick); a trigger only ever takes a trigger and a stick a stick (PAD_KIND), so no
 analog value is turned into a button press or back.
 
+G6-P199 (D-421): "slider": true shows a preference's values as a slider with a value box (Settings window, PC Settings
+panel). "numeric_values": {"min": A, "max": B, "unit": U, "extra": [...]} makes a preference over the
+decimal strings A ... B plus the extra values (the frame rate limit: 60 ... 360 and "unlimited"); labels default to
+"N U" and value_labels may name only the exceptions. "narrow_when": {other: {value: {"from": X, "to": Y}}} offers only
+the values X ... Y while the other setting has that value (Settings shows the stored value as X until a choice is
+made; the stored value is kept). "lenient_stored": true resolves a stored value that is not allowed to the default with
+a warning instead of refusing the file. frame_rate_plan() is the one mapping from the frame rate limit and Frame
+Generation preferences to the runtime mode and its R3HD_EXP_* variables (play.ps1 applies it).
+G6-P199 (D-424): "forced_when": {"value": V, "when": {other: value}, "within": {other2: {"from": X, "to": Y}},
+"note": text} makes a two-value preference take V while the other setting has that value and other2 is X ... Y; the
+stored value is kept (resolve's "values"), "effective" is what a normal launch applies, "forced" names the rules
+that apply now, and the Settings window and the PC Settings panel show the preference as V, disabled, with the note.
+
 usage:
   r3hd_settings.py resolve [--preset P] [--settings FILE] [--explicit KEY=VALUE ...] [--key-layout L]
   r3hd_settings.py write FILE --preset P [--base B] [--set KEY=VALUE ...] [--keep-preferences]
@@ -108,6 +121,20 @@ def load_registry(path: Path = REGISTRY) -> dict:
     if reg.get("schema") != SCHEMA:
         raise Refused("REGISTRY_SCHEMA", f"registry schema {reg.get('schema')!r}, this resolver reads {SCHEMA}")
     for key, s in reg["settings"].items():
+        if "numeric_values" in s:  # G6-P199 (D-421): a drop-down over min..max plus extra values
+            r = s["numeric_values"]
+            extra = r.get("extra", [])
+            if "values" in s or "range" in s or not all(isinstance(r.get(k), int) and not isinstance(r.get(k), bool)
+                                                         for k in ("min", "max")) or r["min"] >= r["max"] \
+                    or not isinstance(extra, list) or any(not isinstance(v, str) or v.isdigit() for v in extra):
+                raise Refused("REGISTRY_INVALID", f"{key}: numeric_values has integer min < max, non-numeric extras "
+                                                  "and no values list or range")
+            s["values"] = [str(v) for v in range(r["min"], r["max"] + 1)] + list(extra)
+            named = s.get("value_labels") or {}
+            if not set(named) <= set(s["values"]):
+                raise Refused("REGISTRY_INVALID", f"{key}: value_labels name values it does not have")
+            unit = r.get("unit", "")
+            s["value_labels"] = {v: named.get(v, f"{v} {unit}".strip() if v.isdigit() else v) for v in s["values"]}
         # D-108: "range" {min, max} = an integer preference (a slider); its values are the decimal strings min..max,
         # so it is stored, validated and passed like any other setting.
         if "range" in s:
@@ -149,11 +176,47 @@ def load_registry(path: Path = REGISTRY) -> dict:
             o = reg["settings"].get(other)
             if o is None or value not in o["values"] or other == key:
                 raise Refused("REGISTRY_INVALID", f"{key}: requires {other}={value!r}")
-    for key, s in reg["settings"].items():  # G6-P49 (D-303): a preference check box under the button prompts
-        if s.get("ui") == "left_column" and (scope(s) != "preference" or len(s["values"]) != 2 or s.get("group") != "corrections"):
-            raise Refused("REGISTRY_INVALID", f"{key}: left_column requires a two-value preference of the corrections group")
-    if sum(s.get("ui") == "left_column" for s in reg["settings"].values()) > 1:
-        raise Refused("REGISTRY_INVALID", "only one left-column check box is supported")
+        if s.get("lenient_stored") is not None and (s["lenient_stored"] is not True or scope(s) != "preference"):
+            raise Refused("REGISTRY_INVALID", f"{key}: lenient_stored is true for a preference only")
+    for key, s in reg["settings"].items():  # G6-P199 (D-421): narrow_when needs both settings' values
+        for other, by_value in (s.get("narrow_when") or {}).items():
+            o = reg["settings"].get(other)
+            if o is None or other == key or not isinstance(by_value, dict) or scope(s) != "preference" \
+                    or s.get("range") or len(s["values"]) < 3:
+                raise Refused("REGISTRY_INVALID", f"{key}: narrow_when {other!r}")
+            for value, span in by_value.items():
+                if value not in o["values"] or not isinstance(span, dict) or set(span) != {"from", "to"} \
+                        or span["from"] not in s["values"] or span["to"] not in s["values"] \
+                        or s["values"].index(span["from"]) > s["values"].index(span["to"]):
+                    raise Refused("REGISTRY_INVALID", f"{key}: narrow_when {other}={value!r} {span!r}")
+    for key, s in reg["settings"].items():  # G6-P199 (D-424): a value a preference takes while others hold
+        f = s.get("forced_when")
+        if f is None:
+            continue
+        ok = (isinstance(f, dict) and set(f) == {"value", "when", "within", "note"} and scope(s) == "preference"
+              and len(s["values"]) == 2 and f["value"] in s["values"] and isinstance(f["note"], str) and f["note"]
+              and isinstance(f["when"], dict) and len(f["when"]) == 1 and isinstance(f["within"], dict)
+              and len(f["within"]) == 1)
+        if ok:
+            (wk, wv), = f["when"].items()
+            (rk, span), = f["within"].items()
+            w, r = reg["settings"].get(wk), reg["settings"].get(rk)
+            ok = (w is not None and r is not None and key not in (wk, rk) and wv in w["values"]
+                  and isinstance(span, dict) and set(span) == {"from", "to"} and span["from"] in r["values"]
+                  and span["to"] in r["values"] and r["values"].index(span["from"]) <= r["values"].index(span["to"]))
+        if not ok:
+            raise Refused("REGISTRY_INVALID", f"{key}: forced_when {f!r}")
+    # G6-P49 (D-303): a preference check box under the button prompts. G6-P199 (D-421): also one preference with three
+    # or more values (a value slider) and, after it, a second check box: the frame rate limit and frame generation.
+    for key, s in reg["settings"].items():
+        if s.get("ui") == "left_column" and (scope(s) != "preference" or "range" in s):
+            raise Refused("REGISTRY_INVALID", f"{key}: left_column requires a preference that is not a range")
+        if s.get("slider") is not None and (s["slider"] is not True or scope(s) != "preference" or "range" in s
+                                             or len(s["values"]) < 3):
+            raise Refused("REGISTRY_INVALID", f"{key}: slider is true for a preference with three or more values")
+    left = [s for s in reg["settings"].values() if s.get("ui") == "left_column"]
+    if sum(len(s["values"]) == 2 for s in left) > 2 or sum(len(s["values"]) > 2 for s in left) > 1:
+        raise Refused("REGISTRY_INVALID", "at most two left-column check boxes and one left-column value are supported")
     if sum(s.get("ui") == "profile_radios" for s in reg["settings"].values()) > 1:
         raise Refused("REGISTRY_INVALID", "only one profile radio section is supported")
     reg["_sha256"] = hashlib.sha256(raw).hexdigest()
@@ -205,12 +268,85 @@ def check_value(reg: dict, key: str, value: str, origin: str) -> dict:
 def resolve(reg: dict, preset: str = None, settings: dict = None, explicit: dict = None,
             key_layout: str = None, keymap: dict = None, padmap: dict = None) -> dict:
     out = resolve_presets(reg, preset, settings, explicit)
+    if "frame_rate_limit" in out["values"] and "frame_gen" in out["values"]:
+        out["frame_rate"] = frame_rate_plan(out["values"]["frame_rate_limit"], out["values"]["frame_gen"])
+        if out["frame_rate"]["adjusted"]:
+            out["warnings"].append("frame_rate: " + out["frame_rate"]["note"])
+    # G6-P199 (D-424): "values" stay what is stored (a writer keeps them); "effective" is what a normal launch applies.
+    out["forced"] = forced(reg, out["values"])
+    out["effective"] = dict(out["values"], **{k: f["value"] for k, f in out["forced"].items()})
+    for k, f in out["forced"].items():
+        if out["values"][k] != f["value"]:
+            out["warnings"].append(f"{k}: the stored {out['values'][k]} is kept; {f['value']} applies ({f['note']})")
     km = keymap or load_keymap()
     out["keyboard"] = resolve_keyboard(km, (settings or {}).get("keyboard"), key_layout)
     out["warnings"] += [f"keyboard: {w}" for w in out["keyboard"]["warnings"]]
     pm = padmap or load_padmap(km)
     out["controller"] = resolve_controller(pm, (settings or {}).get("controller"))
     out["warnings"] += [f"controller: {w}" for w in out["controller"]["warnings"]]
+    return out
+
+
+# --- frame rate (G6-P199, D-421) -------------------------------------------------------------------------------------
+# The runtime variables a normal launch decides. play.ps1 sets every one of them from frame_rate_plan() (an empty
+# value unsets it), so an inherited value never changes a normal launch (-DiagnosticRateEnvironment keeps them).
+RATE_ENV = ("R3HD_EXP_FRAMEGEN", "R3HD_EXP_FRAMEGEN_OUTPUT_FPS", "R3HD_EXP_NATIVE_FPS", "R3HD_EXP_NATIVE_120",
+            "R3HD_EXP_NATIVE_120_SKEL")
+FG_MIN_OUTPUT = 120  # the published 60 -> 120 frame generation; 121 ... 360 are the generalized 2x outputs
+
+
+def frame_rate_plan(limit: str, frame_gen: str) -> dict:
+    """The runtime mode for a frame rate limit (60 ... 360 or unlimited: the output rate) and Frame Generation (off/on).
+
+    Frame Generation off: 60 = the original 60 FPS presentation (nothing set); 61 ... 360 = native rendering at that
+    cap; unlimited = uncapped native rendering. Skeletal interpolation is on for native rendering, as accepted in
+    G6-P196/G6-P197. Frame Generation on: 121 ... 360 = the generalized 2x path (native source = output / 2, exact
+    half-FPS values such as 82.5, never rounded); 120 = the published v1.5.0 60 -> 120 path. A limit below 120 or
+    unlimited is not a Frame Generation output: it runs as the 120 path (the lowest, the v1.5.0 behaviour) and says so;
+    the stored limit is kept, so turning Frame Generation off returns to it."""
+    fg = frame_gen == "on"
+    unlimited = limit == "unlimited"
+    n = None if unlimited else int(limit)
+    env = {k: "" for k in RATE_ENV}
+    plan = {"limit": limit, "frame_gen": "on" if fg else "off", "adjusted": False, "note": ""}
+    if not fg:
+        if unlimited:
+            env.update(R3HD_EXP_NATIVE_FPS="unlimited", R3HD_EXP_NATIVE_120_SKEL="on")
+            plan.update(mode="native_unlimited", output_fps="unlimited", source_fps="unlimited")
+        elif n == 60:
+            plan.update(mode="original60", output_fps="60", source_fps="60")
+        else:
+            env.update(R3HD_EXP_NATIVE_FPS=str(n), R3HD_EXP_NATIVE_120_SKEL="on")
+            plan.update(mode="native", output_fps=str(n), source_fps=str(n))
+    elif unlimited or n <= FG_MIN_OUTPUT:
+        env.update(R3HD_EXP_FRAMEGEN="1")
+        plan.update(mode="fg_legacy120", output_fps="120", source_fps="60")
+        if limit != str(FG_MIN_OUTPUT):
+            plan.update(adjusted=True, note=f"limit {limit} is not a Frame Generation output; Frame Generation uses "
+                                            f"{FG_MIN_OUTPUT} FPS (60 FPS rendered)")
+    else:
+        env.update(R3HD_EXP_FRAMEGEN="hybrid", R3HD_EXP_FRAMEGEN_OUTPUT_FPS=str(n), R3HD_EXP_NATIVE_120_SKEL="on")
+        plan.update(mode="fg", output_fps=str(n), source_fps=str(n // 2) if n % 2 == 0 else f"{n // 2}.5")
+    plan["env"] = env
+    return plan
+
+
+def forced(reg: dict, values: dict) -> dict:
+    """G6-P199 (D-424): the preferences a forced_when rule sets now, {key: {"value", "stored", "note"}}: V-Sync is off
+    while Frame Generation is on and the frame rate limit is 121 ... 360, exactly frame_rate_plan's generalized "fg"
+    mode, whose midpoints need V-Sync off (g6p182_framegen.h). The 120 path (also below 120 and unlimited with Frame
+    Generation) generates midpoints with V-Sync on, as v1.5.0 did, so V-Sync stays the person's choice there."""
+    out = {}
+    for key, s in reg["settings"].items():
+        f = s.get("forced_when")
+        if not f or key not in values:
+            continue
+        (wk, wv), = f["when"].items()
+        (rk, span), = f["within"].items()
+        r = reg["settings"][rk]["values"]
+        v = values.get(rk)
+        if values.get(wk) == wv and v in r and r.index(span["from"]) <= r.index(v) <= r.index(span["to"]):
+            out[key] = {"value": f["value"], "stored": values[key], "note": f["note"]}
     return out
 
 
@@ -253,12 +389,17 @@ def resolve_presets(reg: dict, preset: str = None, settings: dict = None, explic
             raise Refused("EXPERIMENTAL_NOT_ALLOWED", f"settings file: {key}={value} needs allow_experimental")
         # A schema 1 (M27 / M29) custom file keeps its preferences here; they are read as preferences.
         values[key], sources[key] = value, "preference" if scope(s) == "preference" else "custom"
+    warnings, diagnostic = [], []
     for key, value in preferences.items():
+        s = reg["settings"].get(key)
+        if s is not None and s.get("lenient_stored") and value not in s["values"]:
+            # G6-P199 (D-421): a damaged stored value of a lenient preference never stops a launch
+            warnings.append(f"{key}: the stored value {value!r} is not allowed; {s['vanilla']} is used")
+            continue
         s = check_value(reg, key, value, "settings file preferences")
         if scope(s) != "preference":
             raise Refused("NOT_A_PREFERENCE", f"settings file: {key} belongs to the preset (choose it in Custom)")
         values[key], sources[key] = value, "preference"
-    warnings, diagnostic = [], []
     for key, value in explicit.items():
         s = check_value(reg, key, value, "launcher")
         if value != values[key]:

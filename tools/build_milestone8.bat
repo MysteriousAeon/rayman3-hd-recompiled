@@ -113,6 +113,10 @@ rem G6-P140 (D-370): native 3:2 (1.5x, 1920x1080) D3D12 renderer (recovered from
 python tools\g6p89_scale32_patch.py || exit /b 1
 rem G6-P182: experimental opt-in 120 Hz D3D12 frame synthesis (inert unless R3HD_EXP_FRAMEGEN=1).
 python tools\g6p182_framegen_patch.py || exit /b 1
+rem G6-P190: log DXGI UMD graphics driver version once at D3D12 init.
+python tools\g6p190_diag_runtime_patch.py || exit /b 1
+rem G6-P191: strictly opt-in native 120 FPS vblank cadence prototype (inert unless R3HD_EXP_NATIVE_120 is set; mutually exclusive with R3HD_EXP_FRAMEGEN=1).
+python tools\g6p191_native120_patch.py || exit /b 1
 rem M29 (D-066): the binaries carry no absolute path of the build machine. Source paths (__FILE__, debug info) are
 rem written relative to the repository and the PDB reference is the file name only. A repository path with a space
 rem cannot be one compiler argument inside CMAKE_*_FLAGS, so there the map is left out (the binaries then keep it).
@@ -260,5 +264,6 @@ python tools\g6p127_crown_blend_regression.py || exit /b 1
 python tools\g6p89_scale32_regression.py || exit /b 1
 python tools\g6p141_scale32_acceptance.py || exit /b 1
 python tools\g6p182_framegen_regression.py || exit /b 1
+python tools\g6p190_crash_diagnostics_regression.py || exit /b 1
 echo M8_BUILD_OK
 exit /b 0

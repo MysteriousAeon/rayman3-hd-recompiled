@@ -2,7 +2,7 @@
 
 A native Windows and Linux port of **Rayman 3 HD** for Xbox 360. The game's code has been statically recompiled to run directly on a PC, without an emulator.
 
-Setup uses your own Xbox 360 game package. Windows v1.5.0 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
+Setup uses your own Xbox 360 game package. Windows v1.6.0 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
 
 **No game files are included.** You need your own, legally obtained copy of Rayman 3 HD for Xbox 360.
 
@@ -22,7 +22,8 @@ Rayman 3 was one of my favorite games growing up, and I wanted my wife to experi
 - **HD+ enhancements:** Optional fixes for lighting, sky colors, charge effects, power-up effects, lock-on colors, texture rendering, Grand Minimus’s crown, and Combo Meter animation, alongside Vanilla and Custom profiles.
 - **Mouse and keyboard support:** Optional mouse camera and button controls, mouse-controlled Look Mode, two keyboard layouts, and customizable bindings.
 - **Rendering resolution:** On Windows, choose 720p, native 1080p (1.5x), 1440p, or 2160p rendering, or leave resolution selection on Auto.
-- **Experimental 120 Hz Frame Generation (Windows):** Optional motion-aware frame interpolation for smoother presentation on high-refresh-rate displays, while preserving the original 60 FPS gameplay simulation. Disabled by default.
+- **Native high-FPS rendering (Windows, experimental):** Adjustable frame rate limit from 60 to 360 FPS in 1 FPS steps, or Unlimited, with engine-level interpolation of the camera, objects, and skeletal animation.
+- **Frame Generation (Windows, experimental):** Optional motion-aware frame generation for output rates from 120 to 360 FPS, reducing the native rendering workload at a given output rate. Disabled by default.
 - **In-game PC Settings:** Press F4 to adjust common settings without leaving the game.
 - **Controller support:** Customizable controller button mapping, including support for Xbox-compatible controllers and native DualSense controllers, with Xbox or PlayStation button prompts.
 - **DualSense enhancements:** Dynamic lightbar colors, adjustable adaptive trigger resistance, and optional controller-speaker effects.
@@ -168,9 +169,9 @@ The panel provides quick access to commonly used options without requiring you t
 
 For the complete set of options, use the separate Settings application.
 
-### Hiding the score (F5)
+### HUD Toggle (F5)
 
-For cleaner screenshots and recordings, enable **Settings → Corrections → Score HUD toggle (F5)**. Press **F5** during gameplay to hide or show the score and Combo Meter without affecting the rest of the HUD. This option is disabled by default.
+For cleaner screenshots and recordings, enable **Settings → Corrections → HUD Toggle (F5)**. Press **F5** during gameplay to hide or show the score, Combo Meter, and player and boss health bars. Gameplay and health values are unaffected. This option is disabled by default.
 
 ## Game profiles: Vanilla, HD+, and Custom
 
@@ -211,23 +212,47 @@ Under **Settings → Display → Rendering resolution**, choose **Auto** (defaul
 
 Auto selects the smallest supported integer-scale resolution that covers the game's visible 16:9 picture, excluding black bars on other aspect ratios. For example, in fullscreen on a 1080p display, Auto still selects 1440p. You can manually select 1080p for native 1080p rendering on Windows, or 720p if performance is poor.
 
+### Native High-FPS Rendering (Windows, Experimental)
+
+In **Settings**, use **Frame Rate Limit** to choose any integer value from **60 FPS (Original)** to **360 FPS**, or **Unlimited**. Use the slider, arrow keys, or the numeric entry box to select an exact value. The same setting is available in the in-game PC Settings panel (F4).
+
+With Frame Generation disabled, every frame is rendered by the game. At frame rates above 60 FPS, engine-level interpolation smooths camera movement, object transforms, and skeletal animation between the original gameplay updates. This does not use image-based frame generation.
+
+- Game logic, physics, and input retain their original nominal 60 Hz cadence. Higher frame rates do not increase gameplay speed.
+- Some visual effects, including certain animated sprites and scrolling textures, still update at the original cadence.
+- The selected limit is a maximum, not a guaranteed frame rate. Higher limits increase rendering workload; Unlimited removes the configured frame rate cap. If the game cannot render at 60 FPS, gameplay may slow down as in earlier versions.
+
+Native high-FPS rendering is experimental and available on Windows with Direct3D 12. The original 60 FPS remains the default. Changes take effect the next time the game starts, independently of the selected game profile.
+
+### Frame Generation (Experimental)
+
+On Windows with Direct3D 12, enable **Frame Generation (Experimental)** directly below **Frame Rate Limit** in Settings.
+
+With Frame Generation enabled, the limit offers any integer output rate from **120 to 360 FPS**. The game renders at half the selected target and generates an intermediate frame between consecutive rendered frames. For example:
+
+| Frame Rate Limit | Native rendering target | Output target |
+|---|---|---|
+| 120 FPS | 60 FPS | 120 FPS |
+| 144 FPS | 72 FPS | 144 FPS |
+| 165 FPS | 82.5 FPS | 165 FPS |
+| 240 FPS | 120 FPS | 240 FPS |
+
+- At 120 FPS, the feature retains the original Frame Generation mode introduced in v1.5.0.
+- Game logic, physics, and input timing retain their original cadence. Frame Generation does not increase the simulation rate.
+- Pre-rendered 30 FPS cinematics retain their original playback cadence.
+- Frame Generation adds display latency and may produce visual artifacts during fast motion or around moving HUD elements. Native rendering avoids image-based generation artifacts and does not incur the extra generation delay.
+- A high-refresh-rate display is recommended. The GPU must sustain the native source rate; Frame Generation can temporarily fall back to native rendering when GPU performance is insufficient and recover automatically.
+- V-Sync is automatically disabled when Frame Generation is enabled above 120 FPS. Your previous V-Sync preference is restored when returning to a compatible mode.
+
+If your GPU can comfortably reach the desired frame rate without Frame Generation, native rendering is recommended for image quality and latency. Frame Generation is an optional alternative that can reduce GPU load and help reach higher output rates.
+
+Frame Generation is disabled by default on new installations. Users updating from v1.5.0 with Frame Generation already enabled retain their previous 120 Hz mode. Changes take effect the next time the game starts, independently of the selected game profile. Disable Frame Generation and select 60 FPS to return to original presentation.
+
 ### V-Sync
 
-On Windows, **Settings → Display → V-Sync** synchronizes frame presentation with your display. It is off by default and takes effect the next time the game starts. Results depend on your graphics driver and display; the game continues to run at 60 FPS.
+On Windows, **Settings → Display → V-Sync** synchronizes frame presentation with your display. It is off by default and takes effect the next time the game starts. Results depend on your graphics driver, display, and selected frame rate.
 
-### 120 Hz Frame Generation (Experimental)
-
-On Windows with Direct3D 12, **Settings → Display → 120 Hz Frame Generation (Experimental)** generates intermediate frames between the game's original 60 FPS frames for smoother presentation at 120 Hz.
-
-The feature is **disabled by default** on new and existing installations. Changes take effect the next time the game starts, independently of the selected game profile.
-
-- Game logic, physics, and input timing remain at their original cadence. Frame generation does not increase the game's simulation rate.
-- Pre-rendered 30 FPS cinematics retain their original playback cadence.
-- Frame generation adds approximately 8.5 ms of display latency and may cause visual artifacts during fast motion or around moving HUD elements.
-- A display running at 120 Hz or higher is recommended. Frame generation may temporarily fall back to 60 FPS when GPU performance is insufficient, or when V-Sync is enabled on a 60 Hz display.
-- Hardware testing has primarily been performed on an NVIDIA GeForce RTX 4070 SUPER. Performance and compatibility on other GPUs and display configurations remain under evaluation.
-
-Set the option back to **Off** and restart the game to return to standard 60 FPS presentation.
+V-Sync is available with native rendering and the legacy 120 FPS Frame Generation mode. At Frame Generation output limits above 120 FPS, V-Sync is automatically turned off and its control is disabled. Returning to 120 FPS or disabling Frame Generation restores your saved V-Sync preference. As in v1.5.0, V-Sync on a 60 Hz display can cause the legacy 120 FPS mode to fall back to standard presentation.
 
 ### Subtitles
 
@@ -350,7 +375,11 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 
 **Keyboard controls are different from expected.** Check Settings → Controls. Existing key bindings are preserved during upgrades.
 
-**The game closes unexpectedly.** Diagnostic files are stored under `sessions\<date-time>\` in the installation folder. On Windows, each play session also writes `support_report.txt` there; attach it to your bug report. Check it before sharing: automatic redaction may not remove all personal information.
+**Performance is poor on a laptop with more than one GPU.** On Windows, the game prefers the high-performance GPU by default. To select a GPU manually, open Windows Settings → System → Display → Graphics, find or add `r3hd.exe`, click Options, and select the high-performance GPU. You can check the selected GPU in Task Manager or in the game's local support report.
+
+**The game does not reach the selected frame rate.** The Frame Rate Limit is a maximum, not a guaranteed result. Try lowering the rendering resolution or selecting a sustainable frame rate. With Frame Generation enabled, the GPU must be able to sustain half the selected output rate. Frame Generation may temporarily fall back to native presentation.
+
+**The game closes unexpectedly.** Diagnostic files are stored under `sessions\<date-time>\` in the installation folder. On Windows, each play session also writes `support_report.txt` there, including the selected GPU, driver information, and recent errors. Attach it to your bug report if needed. Diagnostics remain local and are not uploaded automatically. Check the report before sharing: automatic redaction may not remove all personal information.
 
 **Achievements are not unlocking.** A mod that changes gameplay, such as a level remix, is enabled. Disable it in Settings → Mods.
 
@@ -371,7 +400,10 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 - The level remix tools are experimental, Windows-only, and limited to three levels; see the section above.
 - The PC save converter is experimental and optional. It has been tested with a small number of PC saves; compatibility with every PC save is not established.
 - Native 1080p (1.5x) rendering is currently Windows Direct3D 12-only. Some uncommon rendering operations are not yet supported at 1.5x; if encountered, the game stops rather than rendering them incorrectly. This mode has passed representative tests across the campaign but has not been verified through a separate complete playthrough.
-- Experimental 120 Hz Frame Generation is Windows Direct3D 12-only and disabled by default. It has been tested primarily on an NVIDIA GeForce RTX 4070 SUPER on a 240 Hz display; performance and behavior on lower-end or integrated GPUs, other graphics vendors, or all display configurations have not been verified.
+- Native high-FPS rendering and Frame Generation are experimental and Windows Direct3D 12-only. They have been tested primarily on an NVIDIA GeForce RTX 4070 SUPER with a 240 Hz display. Performance and behavior on lower-end or integrated GPUs, other graphics vendors, and other display configurations have not been comprehensively verified.
+- High frame rate limits do not guarantee the selected frame rate. Pacing at 360 FPS is less consistent than at lower tested rates, and brief pacing irregularities may occur. Gameplay can slow down below 60 rendered FPS.
+- Frame Generation is disabled by default and may introduce visual artifacts and additional latency. Above 120 FPS it requires V-Sync off. End-to-end input latency has not been comprehensively measured.
+- The high-performance GPU preference has been verified on a single-GPU desktop; the new automatic selection behavior has not been separately verified on a hybrid-graphics laptop.
 - The Linux pre-release remains at v1.1.0 and does not include the changes introduced in later Windows releases.
 
 The HD+ Robo-Pirate statue texture correction has been checked in gameplay.
@@ -396,6 +428,8 @@ Rayman 3 HD Recompiled builds upon the work of several open-source projects:
 - SDL 3, Dear ImGui, {fmt}, spdlog, xxHash, toml++, disruptorplus, DirectXShaderCompiler, CPython, and other dependencies.
 
 Special thanks to the developers and contributors of these projects for making their work available to the community.
+
+Thanks to [Serfrost](https://github.com/Serfrost) for the technical suggestions that helped guide the native high-FPS research.
 
 For complete third-party acknowledgments and licensing information, see the [Windows notices](tools/installer/THIRD_PARTY_NOTICES.txt) or [Linux notices](tools/linux/THIRD_PARTY_NOTICES.txt) and the licence files included with the application.
 

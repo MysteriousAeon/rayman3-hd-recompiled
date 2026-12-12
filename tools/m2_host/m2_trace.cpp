@@ -1,6 +1,11 @@
 #include "m2_trace.h"
+#include "r3hd_native120.h"
+#include "r3hd_native120_skel.h"
 #include <rex/logging.h>
 #include <rex/m24_event_trace.h>
+#if defined(_WIN32)
+#include <rex/g6p195_scene_history.h>
+#endif
 #include <spdlog/sinks/base_sink.h>
 #include <mutex>
 #include <windows.h>
@@ -61,6 +66,10 @@ void M2Enter(const char* name, PPCContext& ctx) {
 }
 static LONG CALLBACK M2Fault(EXCEPTION_POINTERS* fault) {
   // An observational first-chance record, never consumes or changes an exception.
+  thread_local bool in_m2_fault = false;
+  if (in_m2_fault || !fault || !fault->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
+  struct FaultGuard { bool& f; ~FaultGuard() { f = false; } } guard{in_m2_fault};
+  in_m2_fault = true;
   auto* ctx = m2_current_context;
   char line[512];
   int n = std::snprintf(line, sizeof(line), "M2 exception code=%08lX host_pc=%p last_entered_function=%s lr=%08X indirect=%08X sp=%08X fault_address=%p\n",
@@ -70,7 +79,10 @@ static LONG CALLBACK M2Fault(EXCEPTION_POINTERS* fault) {
     fault->ExceptionRecord->NumberParameters >= 2 ? reinterpret_cast<void*>(fault->ExceptionRecord->ExceptionInformation[1]) : nullptr);
   FILE* file = std::fopen("m2_faults.log", "a");
   if (file) {
-    std::fwrite(line, 1, n, file);
+    if (n > 0) {
+      const size_t len = static_cast<size_t>(n) < sizeof(line) ? static_cast<size_t>(n) : sizeof(line) - 1;
+      std::fwrite(line, 1, len, file);
+    }
     HMODULE fault_module = nullptr;
     char fault_path[MAX_PATH] = {};
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -112,12 +124,18 @@ static int M8Describe(char* out, int size) {
                        ctx ? ctx->last_indirect_target : 0, ctx ? ctx->r1.u32 : 0);
 }
 #endif
-void M2InstallCrashHandler() {
+void M2InstallEarlyCrashHandler() {
+  static std::atomic<bool> early_installed{false};
+  if (early_installed.exchange(true)) return;
   AddVectoredExceptionHandler(1, M2Fault);
-  rex::AddSink(std::make_shared<M2FatalSink>());
 #ifdef R3HD_M8_CRASH_REPORT
   m8crash::Install(M8Describe);
 #endif
+}
+void M2InstallCrashHandler() {
+  M2InstallEarlyCrashHandler();
+  static std::atomic<bool> sink_installed{false};
+  if (!sink_installed.exchange(true)) rex::AddSink(std::make_shared<M2FatalSink>());
 }
 static void M2Object(const char* site, PPCRegister& object, PPCRegister& result, PPCRegister& stack) {
   REXLOG_INFO("M2 object_site={} object={:08X} r3={:08X} sp={:08X}", site, object.u32, result.u32, stack.u32);
@@ -474,23 +492,159 @@ void SkyClearTest(PPCRegister& r7) {
   last = colour;
   r7.u64 = colour;
 }
-// Issue #6 / D-301: the opt-in F5 score / Combo Meter toggle (registry hud_toggle, off by default; play.ps1
-// -HudToggle f5 -> R3HD_HUD_TOGGLE). E-359: the score / Combo draw entry 821A0128 (called at 821A36D0) compares the
-// word 82837E9C, loaded into r11, at 821A0158; zero takes the title's own branch 821A015C -> 821A0584 past the draw
-// and state submission. While the toggle hides the HUD only that temporary register becomes 0: the word, scoring,
-// timers, the Combo update 8219F2C0 and every other guest byte are untouched. Off: the hook returns at once.
-// Reads the level name 82C06221, the pause word 82875F2C and 82876194 (E-359's ordinary-gameplay context).
-void HudScoreGate(PPCRegister& r11) {
-  if (!r3hd_hud::Enabled()) return;
+// Issue #6 / D-301 & G6-P189: the opt-in F5 HUD toggle (registry hud_toggle, off by default; play.ps1
+// -HudToggle f5 -> R3HD_HUD_TOGGLE). Gates three pure-draw entry comparisons:
+// - Score / Combo (0x821A0158 in 0x821A0128, word 0x82837E9C, branch 0x821A015C -> 0x821A0584)
+// - Player health bar (0x821E4F3C in 0x821E4F10, alpha word 0x82B38338, branch 0x821E4F4C -> 0x821E5C10)
+// - Boss health bar (0x821E5C40 in 0x821E5C20, alpha word 0x82B3833C, branch 0x821E5C48 -> 0x821E65D8)
+// While hidden only the temporary comparison register r11 becomes 0; all guest words, health calculations,
+// scoring, timers, Combo updates (0x8219F2C0) and bar descriptor updates (0x821E4E58 / 0x821E4EB8) keep running.
+// Off: each hook returns at once. Reads level name 82C06221, pause word 82875F2C and cinematic word 82876194.
+static bool HudGateHidden(const char* component, uint32_t native_word, bool& previous) {
   char level[m18::kNameLimit];
   const bool named = M18String(0x82C06221, level, true);
   const bool ordinary = named && r3hd_hud::OrdinaryContext(level, M18Load(0x82875F2C), M18Load(0x82876194));
   r3hd_hud::state.Context(ordinary, named ? level : "");
   const bool hidden = r3hd_hud::state.Hidden();
-  static bool previous = false;
-  if (hidden != previous) REXLOG_INFO("R3HD hud_toggle hidden={} native={:08X} level={}", hidden, r11.u32, level);
+  if (hidden != previous)
+    REXLOG_INFO("R3HD hud_toggle component={} hidden={} native={:08X} level={}", component, hidden, native_word, level);
   previous = hidden;
-  if (hidden) r11.u64 = 0;
+  return hidden;
+}
+void HudScoreGate(PPCRegister& r11) {
+  if (!r3hd_hud::Enabled()) return;
+  static bool previous = false;
+  if (HudGateHidden("score", r11.u32, previous)) r11.u64 = 0;
+}
+void HudPlayerHealthGate(PPCRegister& r11) {
+  if (!r3hd_hud::Enabled()) return;
+  static bool previous = false;
+  if (HudGateHidden("player_health", r11.u32, previous)) r11.u64 = 0;
+}
+void HudBossHealthGate(PPCRegister& r11) {
+  if (!r3hd_hud::Enabled()) return;
+  static bool previous = false;
+  if (HudGateHidden("boss_health", r11.u32, previous)) r11.u64 = 0;
+}
+// G6-P191: strictly opt-in native 120 FPS research prototype hooks (inert when R3HD_EXP_NATIVE_120 is off).
+void Native120StepFloor(PPCRegister& f0) {
+  if (r3hd_native120::GetMode() != r3hd_native120::Mode::kSimFloor) return;
+  f0.f64 = 1000.0 / 120.0;
+}
+bool Native120SimGate() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
+  return r3hd_native120::Controller().OnSimGate(M18Base());
+}
+bool Native120TimerGate() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
+  return r3hd_native120::Controller().OnTimerGate(M18Base());
+}
+// Read the pose the viewport is about to use, after native interpolation and
+// before the render can replace the cutscene camera's global matrix.
+static void RecordFrameGenScene(const uint8_t* base) {
+  using namespace r3hd_native120;
+  static thread_local PageCache pages;
+  static thread_local char previous_level[32]{};
+  static thread_local bool previous_paused = false;
+  static thread_local uint32_t previous_cinema = 0;
+  static thread_local uint32_t previous_camera = 0;
+  static thread_local R3Matrix previous_pose{};
+  static thread_local bool previous_pose_valid = false;
+  constexpr uint32_t kCinematicCameraState = 0x82C06220 + 6996;
+
+  if (!pages.Readable(base, kLevelNameAddr, 31) ||
+      !pages.Readable(base, kPauseWordAddr, 4) ||
+      !pages.Readable(base, kCinematicCameraState, 4)) return;
+  char level[32]{};
+  std::memcpy(level, base + kLevelNameAddr, 31);
+  const bool paused = LoadBE32(base, kPauseWordAddr) != 0;
+  const uint32_t cinema = LoadBE32(base, kCinematicCameraState) != 0;
+  uint32_t reasons = 0;
+  if (std::strcmp(level, previous_level) != 0) {
+    pages.Clear();
+    std::memcpy(previous_level, level, sizeof(level));
+    reasons |= r3hd_fg::kSceneModeChange;
+  }
+  if (paused != previous_paused || cinema != previous_cinema) {
+    reasons |= r3hd_fg::kSceneModeChange;
+  }
+  previous_paused = paused;
+  previous_cinema = cinema;
+  const auto read = [&](uint32_t addr) {
+    return pages.Readable(base, addr, 4) ? LoadBE32(base, addr) : 0u;
+  };
+  const uint32_t camera = read(read(kViewportTablePtr));
+  const uint32_t matrix = camera <= 0xFFFFFFDBu ? read(camera + 0x24) : 0;
+  const bool pose_valid = pages.Readable(base, matrix, sizeof(R3Matrix));
+  if (camera != previous_camera || pose_valid != previous_pose_valid) reasons |= r3hd_fg::kCameraChange;
+  if (pose_valid) {
+    R3Matrix pose;
+    std::memcpy(pose.raw, base + matrix, sizeof(pose.raw));
+    if (previous_pose_valid && !paused && camera == previous_camera) {
+      bool snap = false;
+      float distance;
+      R3Matrix unused;
+      InterpolateMidpoint(previous_pose, pose, unused, distance, snap);
+      if (snap) reasons |= r3hd_fg::kCameraSnap;
+    }
+    previous_pose = pose;
+  }
+  previous_pose_valid = pose_valid;
+  previous_camera = camera;
+  R3HDFGRecordScene(reasons);
+}
+
+void Native120PreRender() {
+  if (r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) {
+    auto& ctrl = r3hd_native120::Controller();
+    ctrl.OnPreRender(M18Base());
+    if (!ctrl.IsOddFrame() && !ctrl.CanInterpThisFrame() && r3hd_native120::IsSkelProbeEnabled()) {
+      r3hd_native120::GetSkelProbe().Reset();
+    }
+  }
+  if (R3HDFGTrackScene()) RecordFrameGenScene(M18Base());
+}
+void Native120PostRender() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return;
+  r3hd_native120::Controller().OnPostRender(M18Base());
+}
+bool Native120PostGpuGate() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
+  return r3hd_native120::Controller().OnPostGpuGate(M18Base());
+}
+bool Native120HudUpdateGate() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
+  return r3hd_native120::Controller().IsOddFrame();
+}
+bool Native120MenuUpdateGate() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
+  return r3hd_native120::Controller().IsOddFrame();
+}
+bool Native120MenuAnimGate() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
+  return r3hd_native120::Controller().IsOddFrame();
+}
+bool Native120InputEdgeGate() {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
+  return r3hd_native120::Controller().IsOddFrame();
+}
+void Native120RandSeedProbe(PPCRegister& r3) {
+  if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return;
+  r3hd_native120::Controller().OnRandCall(r3.u32);
+}
+void Native120SkelColorPre(PPCRegister& r30) {
+  if (!r3hd_native120::IsSkelProbeEnabled()) return;
+  auto& ctrl = r3hd_native120::Controller();
+  r3hd_native120::GetSkelProbe().OnUpload(
+      M18Base(), r30.u32, 0, ctrl.IsRenderOnlyPhase(), ctrl.CurrentAlpha(),
+      ctrl.TargetFps(), ctrl.CanInterpThisFrame());
+}
+void Native120SkelShadowPre(PPCRegister& r29) {
+  if (!r3hd_native120::IsSkelProbeEnabled()) return;
+  auto& ctrl = r3hd_native120::Controller();
+  r3hd_native120::GetSkelProbe().OnUpload(
+      M18Base(), r29.u32, 1, ctrl.IsRenderOnlyPhase(), ctrl.CurrentAlpha(),
+      ctrl.TargetFps(), ctrl.CanInterpThisFrame());
 }
 #endif
 #if !defined(_WIN32)
@@ -525,6 +679,7 @@ void M2Enter(const char* name, PPCContext& ctx) {
     }
   }
 }
+void M2InstallEarlyCrashHandler() {}
 void M2InstallCrashHandler() {
   REXLOG_INFO("M2 crash_report unavailable on Linux: the vectored exception handler and the M8 crash report are Windows-only");
 }
@@ -538,4 +693,17 @@ void M11GpuWaitStep(PPCRegister&) {
   static const bool logged = [] { REXLOG_INFO("M11 gpu_wait timed sleep unavailable on Linux: the guest spin loop runs unmodified"); return true; }();
   (void)logged;
 }
+void Native120StepFloor(PPCRegister&) {}
+bool Native120SimGate() { return false; }
+bool Native120TimerGate() { return false; }
+void Native120PreRender() {}
+void Native120PostRender() {}
+bool Native120PostGpuGate() { return false; }
+bool Native120HudUpdateGate() { return false; }
+bool Native120MenuUpdateGate() { return false; }
+bool Native120MenuAnimGate() { return false; }
+bool Native120InputEdgeGate() { return false; }
+void Native120RandSeedProbe(PPCRegister&) {}
+void Native120SkelColorPre(PPCRegister&) {}
+void Native120SkelShadowPre(PPCRegister&) {}
 #endif

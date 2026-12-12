@@ -70,6 +70,14 @@ struct Setting {
   std::vector<std::pair<std::string, std::string>> needs;
   bool slider = false;
   int min = 0, max = 0;
+  // G6-P199 (D-421): a VALUE_SLIDER row: a slider over the values (the frame rate limit); a NARROW row: while
+  // narrow_key has narrow_value only values narrow_from .. narrow_to are offered (a stored value outside is kept).
+  bool value_slider = false;
+  std::string narrow_key, narrow_value, narrow_from, narrow_to;
+  // G6-P199 (D-424): a FORCED row: while forced_when_key has forced_when_value and forced_within_key's value is one
+  // of forced_from .. forced_to, the setting shows forced_value, disabled, with forced_note (V-Sync while Frame
+  // Generation is above 120 FPS); the person's own value is kept.
+  std::string forced_value, forced_when_key, forced_when_value, forced_within_key, forced_from, forced_to, forced_note;
 };
 struct Model {
   bool ok = false;
@@ -111,17 +119,42 @@ inline Model ParseModel(const std::string& text) {
       s.key = at(1); s.group = at(2); s.scope = at(3); s.category = at(4); s.label = at(5); s.help = at(6);
       s.note = at(7); s.current = at(10);
       m.settings.push_back(s);
-    } else if (k == "VALUE" || k == "REQUIRES" || k == "SLIDER") {
+    } else if (k == "VALUE" || k == "REQUIRES" || k == "SLIDER" || k == "VALUE_SLIDER" || k == "NARROW" || k == "FORCED") {
       for (auto& s : m.settings) {
         if (s.key != at(1)) continue;
         if (k == "VALUE") s.values.push_back({at(2), at(3)});
         else if (k == "REQUIRES") s.needs.push_back({at(2), at(3)});
+        else if (k == "VALUE_SLIDER") s.value_slider = s.values.size() >= 3;
+        else if (k == "NARROW") { s.narrow_key = at(2); s.narrow_value = at(3); s.narrow_from = at(4); s.narrow_to = at(5); }
+        else if (k == "FORCED") {
+          s.forced_value = at(2); s.forced_when_key = at(3); s.forced_when_value = at(4); s.forced_within_key = at(5);
+          s.forced_from = at(6); s.forced_to = at(7); s.forced_note = at(8);
+        }
         else { s.slider = true; s.min = std::atoi(at(2).c_str()); s.max = std::atoi(at(3).c_str()); }
       }
     }
   }
   m.ok = header && end && !m.settings.empty();
   return m;
+}
+
+// G6-P199 (D-424): whether a FORCED row applies to these values (the rule of r3hd_settings.forced): V-Sync is shown
+// off and disabled while Frame Generation is on and the frame rate limit is 121 ... 360.
+inline bool ForcedApplies(const Model& m, const std::map<std::string, std::string>& values, const Setting& s) {
+  if (s.forced_value.empty()) return false;
+  auto when = values.find(s.forced_when_key), within = values.find(s.forced_within_key);
+  if (when == values.end() || when->second != s.forced_when_value || within == values.end()) return false;
+  for (const auto& o : m.settings) {
+    if (o.key != s.forced_within_key) continue;
+    size_t from = o.values.size(), to = o.values.size(), at = o.values.size();
+    for (size_t j = 0; j < o.values.size(); ++j) {
+      if (o.values[j].value == s.forced_from) from = j;
+      if (o.values[j].value == s.forced_to) to = j;
+      if (o.values[j].value == within->second) at = j;
+    }
+    return from <= at && at <= to && to < o.values.size();
+  }
+  return false;
 }
 
 // "k=v;k=v" (play.ps1's resolved values of this launch).
@@ -477,6 +510,29 @@ inline bool BeginSettingRows(const char* id, float label_column) {
   ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
   return true;
 }
+// G6-P199 (D-421): a slider over labels[first .. last] (the frame rate limit: 60 ... 360, Unlimited), the chosen
+// label shown on the bar. ImGui steps an active slider by 1 % of its range per D-pad or arrow press (3 FPS here), so
+// those presses are applied as exact single steps (Shift: 10); a mouse drag is ImGui's own. index stays in range.
+inline bool ValueSlider(const char* id, const std::vector<std::string>& labels, size_t first, size_t last,
+                        size_t& index) {
+  const int hi = int(last - first);
+  int pos = std::clamp(int(index) - int(first), 0, hi);
+  const int before = pos;
+  std::string format;
+  for (char c : labels[first + pos]) { format += c; if (c == '%') format += '%'; }
+  bool changed = ImGui::SliderInt(id, &pos, 0, hi, format.c_str(),
+                                  ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+  if (ImGui::IsItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    int step = 0;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) step = -1;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow)) step = 1;
+    if (ImGui::GetIO().KeyShift) step *= 10;
+    pos = std::clamp(before + step, 0, hi);
+    changed = pos != before;
+  }
+  if (changed) index = first + size_t(pos);
+  return changed;
+}
 inline void EndSettingRows() {
   ImGui::EndTable();
   ImGui::PopStyleVar();
@@ -701,6 +757,7 @@ class Panel final : public rex::ui::ImGuiDialog {
     if (s.scope != "preference") return false;
     return engine_.usable() || IsLive(s.key);
   }
+  bool Forced(const Setting& s) const { return ForcedApplies(model_, pending_, s); }
   bool Satisfied(const Setting& s) const {
     for (const auto& [other, value] : s.needs) {
       auto it = pending_.find(other);
@@ -912,6 +969,7 @@ class Panel final : public rex::ui::ImGuiDialog {
     ImGui::PushID(s.key.c_str());
     const bool editable = Editable(s) && !loading_ && !saving_ && !confirm_;
     const bool allowed = Satisfied(s);
+    const bool forced = Forced(s);  // G6-P199 (D-424): shown as the forced value, disabled; the pending value is kept
     std::string& value = pending_[s.key];
     // The truth about when it acts: live, next start, or Settings only; and what this session runs.
     std::string when;
@@ -922,12 +980,28 @@ class Panel final : public rex::ui::ImGuiDialog {
     auto running = session_.find(s.key);
     if (s.scope == "preference" && !IsLive(s.key) && running != session_.end() && running->second != value)
       when += "  " + Fill(T("This session: {value}"), "value", s.slider ? running->second + " %" : ValueLabel(s, running->second));
+    if (forced) when = T(s.forced_note);
     DrawSettingRow(T(s.label), when, s.help.empty() ? std::string() : T(s.help), [&] {
-      ImGui::BeginDisabled(!editable || !allowed);
+      ImGui::BeginDisabled(!editable || !allowed || forced);
       if (s.slider) {
         int v = std::clamp(std::atoi(value.c_str()), s.min, s.max);
         if (ImGui::SliderInt("##v", &v, s.min, s.max, "%d %%", ImGuiSliderFlags_AlwaysClamp)) value = std::to_string(v);
-      } else if (ImGui::BeginCombo("##v", ValueLabel(s, value).c_str())) {
+      } else if (s.value_slider) {  // G6-P199 (D-421): no 302-entry list; the offered range follows a NARROW row
+        std::vector<std::string> labels;
+        size_t index = 0, first = 0, last = s.values.size() - 1;
+        for (size_t j = 0; j < s.values.size(); ++j) {
+          labels.push_back(T(s.values[j].label));
+          if (s.values[j].value == value) index = j;
+          if (!s.narrow_key.empty() && pending_[s.narrow_key] == s.narrow_value) {
+            if (s.values[j].value == s.narrow_from) first = j;
+            if (s.values[j].value == s.narrow_to) last = j;
+          }
+        }
+        // A stored value outside the offered range (60, Unlimited with frame generation) is shown as the first
+        // offered one, 120: what the game runs (frame_rate_plan), kept until the person moves the slider.
+        if (index < first || index > last) index = first;
+        if (ValueSlider("##v", labels, first, last, index)) value = s.values[index].value;
+      } else if (ImGui::BeginCombo("##v", ValueLabel(s, forced ? s.forced_value : value).c_str())) {
         for (const auto& x : s.values) {
           if (ImGui::Selectable(T(x.label).c_str(), x.value == value)) value = x.value;
           if (x.value == value) ImGui::SetItemDefaultFocus();

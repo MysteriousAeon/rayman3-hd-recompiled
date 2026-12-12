@@ -47,7 +47,7 @@ address = 0x821C354C
 name = "SkyClearTest"
 registers = ["r7"]
 
-# Issue #6 / D-301 (E-359, E-360): the opt-in F5 score / Combo Meter toggle, registry hud_toggle (off by default).
+# Issue #6 / D-301 (E-359, E-360): the opt-in F5 HUD toggle, registry hud_toggle (off by default).
 # 0x821A0158 is the comparison of the word 0x82837E9C, loaded into r11, in the score / Combo draw entry 0x821A0128;
 # zero takes the title's own branch 0x821A015C -> 0x821A0584 past the draw. While the HUD is hidden the hook sets
 # only the temporary r11 to 0; the word and all guest memory stay untouched. No return / jump flag.
@@ -55,3 +55,116 @@ registers = ["r7"]
 address = 0x821A0158
 name = "HudScoreGate"
 registers = ["r11"]
+
+# G6-P189: extend the same opt-in F5 HUD toggle to Rayman's health bar (0x821E4F10, alpha word 0x82B38338 populated
+# by 0x821E4E58 from 0x82191600 ID 4606). 0x821E4F3C is `cmplwi cr6, r11, 0`; zero takes the title's own branch
+# 0x821E4F4C -> 0x821E5C10 past the draw. While hidden only temporary r11 becomes 0; all guest state stays untouched.
+[[midasm_hook]]
+address = 0x821E4F3C
+name = "HudPlayerHealthGate"
+registers = ["r11"]
+
+# G6-P189: extend the same opt-in F5 HUD toggle to boss health bars (0x821E5C20, alpha word 0x82B3833C populated
+# by 0x821E4EB8 from 0x82191600 ID 5606). 0x821E5C40 is `cmplwi cr6, r11, 0`; zero takes the title's own branch
+# 0x821E5C48 -> 0x821E65D8 past the draw. While hidden only temporary r11 becomes 0; all guest state stays untouched.
+[[midasm_hook]]
+address = 0x821E5C40
+name = "HudBossHealthGate"
+registers = ["r11"]
+
+# G6-P191: strictly opt-in native 120 FPS research prototype (R3HD_EXP_NATIVE_120=sim_floor|decoupled, default off;
+# mutually exclusive with R3HD_EXP_FRAMEGEN=1). Inert when disabled.
+# 0x8210D374 is right after `fmuls f0, f13, f0` (min_ms = nominal_frame_len * 1000.0) in step filter sub_8210D348;
+# in sim_floor mode only, lowers f0 to 1000/120 ms while keeping 82C06220+0xBC at 1/60 s.
+[[midasm_hook]]
+address = 0x8210D374
+name = "Native120StepFloor"
+registers = ["f0"]
+
+# G6-P191 decoupled mode (60 Hz simulation + 120 Hz native guest rendering) in main loop sub_820FF708:
+# 0x820FF738 precedes *0x82836CEC (sub_8210FA88 simulation tick) + sub_82246F60; odd frames skip to 0x820FF750.
+[[midasm_hook]]
+address = 0x820FF738
+name = "Native120SimGate"
+jump_address_on_true = 0x820FF750
+
+# 0x820FF7A8 precedes sub_8210D5B8 (engine timer update) + sub_822E2740; odd frames skip to 0x820FF7B0.
+[[midasm_hook]]
+address = 0x820FF7A8
+name = "Native120TimerGate"
+jump_address_on_true = 0x820FF7B0
+
+# 0x820FF7CC precedes both viewport render loops (*0x82836CF0 = sub_8210DF38); even frames apply midpoint matrices.
+[[midasm_hook]]
+address = 0x820FF7CC
+name = "Native120PreRender"
+
+# 0x820FF86C follows both viewport render loops; even frames immediately restore exact curr_matrices.
+[[midasm_hook]]
+address = 0x820FF86C
+name = "Native120PostRender"
+
+# 0x820FF898 follows sub_8211D578 (final scene composite, subtitles, HUD, and post-processing) and
+# precedes input polling (*0x82836CE8) and post-frame housekeeping; odd frames restore odd-frame
+# zeroed dt fields and jump straight to epilogue 0x820FF8DC so both even and odd frames run full
+# compositing while input stays at 60 Hz.
+[[midasm_hook]]
+address = 0x820FF898
+name = "Native120PostGpuGate"
+jump_address_on_true = 0x820FF8DC
+
+# G6-P191 Timing Architecture (D-407): narrow update/draw separation inside odd-frame render paths.
+# 0x8210DC28 is `bl 0x82196290` (VP 0 2D HUD/Combo/CPA script update+draw) inside sub_8210DB90;
+# odd frames redirect to 0x8210DC30 (`bl 0x821947e0`, the engine's built-in VP 1..3 pure-draw path).
+[[midasm_hook]]
+address = 0x8210DC28
+name = "Native120HudUpdateGate"
+jump_address_on_true = 0x8210DC30
+
+# 0x821396BC precedes `bl 0x82133bf8` (hardcoded +/-3 menu pulse counter) and `bl 0x8210a578`
+# (menu input consumption & state machine) at the top of sub_821396A8; odd frames jump to
+# 0x821396C4 where pure frontend menu drawing begins.
+[[midasm_hook]]
+address = 0x821396BC
+name = "Native120MenuUpdateGate"
+jump_address_on_true = 0x821396C4
+
+# 0x82139744 follows `addi r30, r11, 24828` in sub_821396A8 and precedes the 4 pure menu transition
+# animation updaters (sub_82138930 slide-in, sub_82138AA0 slide-out, sub_82138530 fade, sub_82138438 pop);
+# odd frames skip to 0x821397EC (sub_82139458 pure page draw) so menu transitions run at 60 Hz.
+[[midasm_hook]]
+address = 0x82139744
+name = "Native120MenuAnimGate"
+jump_address_on_true = 0x821397EC
+
+# 0x82297C58 is `IsActionJustPressed` (checks *(action+16) == 1); because input polling runs at 60 Hz
+# on even frames, odd frames return 0 (0x82297C70) so no UI/dialog/Bink caller can double-consume an edge.
+[[midasm_hook]]
+address = 0x82297C58
+name = "Native120InputEdgeGate"
+jump_address_on_true = 0x82297C70
+
+# G6-P197 (D-419): CRT rand() (sub_826BA5C0, MSVC LCG seed = seed * 214013 + 2531011 at ptd+20) right after
+# _getptd returns (r3 = per-thread data). Records the main guest thread's seed address so render-only
+# passes replay the simulation frame's random draws instead of consuming the shared stream. Returns at
+# once unless native decoupled rendering is active; never writes registers.
+[[midasm_hook]]
+address = 0x826BA5D0
+name = "Native120RandSeedProbe"
+registers = ["r3"]
+
+# G6-P192: Strictly opt-in read-only skeletal bone-palette (matDeformation[96]) verification probes.
+# Inert by default (returns immediately unless R3HD_EXP_NATIVE_120=decoupled AND
+# R3HD_EXP_NATIVE_120_SKEL_PROBE=1). Never mutates guest memory; measures actual GPU-uploaded bone
+# cadence (60 Hz vs 120 Hz interpolated ratios) at the only two matDeformation[96] upload sites.
+# 0x8220B618 is `bl 0x8231a608` uploading matDeformation[96] (r30+880 -> c6) in sub_8220B4E8 (color pass).
+[[midasm_hook]]
+address = 0x8220B618
+name = "Native120SkelColorPre"
+registers = ["r30"]
+
+# 0x8220E754 is `bl 0x8231a608` uploading matDeformation[96] (r29+880 -> c4) in sub_8220E6B0 (shadow pass).
+[[midasm_hook]]
+address = 0x8220E754
+name = "Native120SkelShadowPre"
+registers = ["r29"]

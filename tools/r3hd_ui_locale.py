@@ -33,6 +33,7 @@ def model_keys():
         if s['category'] == 'mandatory':
             continue
         out.update([s['label'], s.get('help', ''), *s.get('value_labels', {}).values()])
+        out.add((s.get('forced_when') or {}).get('note', ''))  # G6-P199 (D-424)
     for v in km['layouts'].values():
         out.update((v['name'], v['text']))
     out.update(g['name'] for g in km['groups'])

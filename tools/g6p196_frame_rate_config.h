@@ -1,0 +1,132 @@
+// G6-P196 (D-416): shared, pure resolver for the generalized 2x frame-generation output selection.
+//
+// Installed as include/rex/g6p196_frame_rate_config.h. Used by the guest vblank selector
+// (g6p191_native120_vblank.h), the native high-FPS host hooks (m2_host/r3hd_native120.h) and the
+// D3D12 frame generator (g6p182_framegen.h) so the three agree on one source/output decision.
+//
+// Experimental syntax (no Settings exposure):
+//   R3HD_EXP_FRAMEGEN=hybrid R3HD_EXP_FRAMEGEN_OUTPUT_FPS=<121..360>
+//       Native source renders at exactly OUTPUT/2 FPS (half-integer for odd outputs, e.g. 165 -> 82.5)
+//       and the presenter inserts one generated midpoint per source pair.
+//   Optional R3HD_EXP_NATIVE_FPS=<n> with OUTPUT_FPS must satisfy 2*n == OUTPUT, else everything is
+//   refused (original 60 Hz, frame generation off).
+//   R3HD_EXP_NATIVE_120 must be unset/off/0/decoupled with OUTPUT_FPS (interpolating render path).
+//
+// Unchanged legacy selections (OUTPUT_FPS unset):
+//   R3HD_EXP_FRAMEGEN=1                                  published 60 -> 120 path.
+//   R3HD_EXP_FRAMEGEN=hybrid R3HD_EXP_NATIVE_FPS=120     G6-P195 120 -> 240 hybrid.
+//   R3HD_EXP_NATIVE_FPS=<61..360|unlimited>              native-only.
+//
+// OUTPUT_FPS=120 is not a hybrid target: its source would be the original 60 Hz renderer, which is
+// the published path (R3HD_EXP_FRAMEGEN=1, optionally with OUTPUT_FPS=120). Any other OUTPUT_FPS
+// combined with R3HD_EXP_FRAMEGEN=1, or OUTPUT_FPS without a frame-generation selection, is refused.
+// Unlimited-source frame generation is not supported.
+#pragma once
+
+#include <cctype>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+namespace r3hd_rate {
+
+inline constexpr uint32_t kMinHybridOutputFps = 121;
+inline constexpr uint32_t kMaxHybridOutputFps = 360;
+
+enum class HybridOutput : int {
+  kNotRequested = 0,  // OUTPUT_FPS unset: legacy selection rules apply unchanged.
+  kHybrid = 1,        // generalized hybrid accepted.
+  kPublished120 = 2,  // R3HD_EXP_FRAMEGEN=1 with OUTPUT_FPS=120 (published path, native off).
+  kRefused = 3,       // invalid or conflicting: frame generation and native rendering stay off.
+};
+
+struct HybridSelection {
+  HybridOutput kind = HybridOutput::kNotRequested;
+  uint32_t output_fps = 0;  // exact output Present target
+  uint32_t source_x2 = 0;   // native source rate in half-FPS units (== output_fps)
+  const char* reason = "";
+
+  bool Active() const { return kind == HybridOutput::kHybrid; }
+  double SourceHz() const { return source_x2 ? double(source_x2) * 0.5 : 0.0; }
+  double SourcePeriodUs() const { return source_x2 ? 2000000.0 / double(source_x2) : 0.0; }
+  double OutputPeriodUs() const { return output_fps ? 1000000.0 / double(output_fps) : 0.0; }
+};
+
+inline bool ParseStrictUint(const char* s, uint32_t& out) {
+  if (!s || !*s) return false;
+  uint64_t v = 0;
+  for (const char* p = s; *p; ++p) {
+    if (!std::isdigit(static_cast<unsigned char>(*p))) return false;
+    v = v * 10u + uint64_t(*p - '0');
+    if (v > 100000u) return false;
+  }
+  out = uint32_t(v);
+  return true;
+}
+
+inline bool IsUnset(const char* s) {
+  return !s || !*s || std::strcmp(s, "0") == 0 || std::strcmp(s, "off") == 0 ||
+         std::strcmp(s, "OFF") == 0;
+}
+
+// Pure: decides the generalized selection from the four environment strings.
+inline HybridSelection SelectHybridOutput(const char* fg, const char* output, const char* native_fps,
+                                          const char* native_mode) {
+  HybridSelection s{};
+  if (!output || !*output) return s;  // legacy rules
+  uint32_t out = 0;
+  if (!ParseStrictUint(output, out)) {
+    s.kind = HybridOutput::kRefused;
+    s.reason = "output_not_integer";
+    return s;
+  }
+  s.output_fps = out;
+  const bool fg_published = fg && std::strcmp(fg, "1") == 0;
+  const bool fg_hybrid = fg && std::strcmp(fg, "hybrid") == 0;
+  if (fg_published) {
+    if (out == 120 && IsUnset(native_fps)) {
+      s.kind = HybridOutput::kPublished120;
+      s.reason = "published_60_to_120";
+    } else {
+      s.kind = HybridOutput::kRefused;
+      s.reason = "published_path_is_120_only";
+    }
+    return s;
+  }
+  if (!fg_hybrid) {
+    s.kind = HybridOutput::kRefused;
+    s.reason = "output_without_framegen";
+    return s;
+  }
+  if (out < kMinHybridOutputFps || out > kMaxHybridOutputFps) {
+    s.kind = HybridOutput::kRefused;
+    s.reason = out == 120 ? "output_120_uses_published_path" : "output_out_of_range";
+    return s;
+  }
+  if (!(IsUnset(native_mode) || std::strcmp(native_mode, "decoupled") == 0)) {
+    s.kind = HybridOutput::kRefused;
+    s.reason = "native_mode_conflict";
+    return s;
+  }
+  if (native_fps && *native_fps) {
+    uint32_t n = 0;
+    if (!ParseStrictUint(native_fps, n) || n * 2u != out) {
+      s.kind = HybridOutput::kRefused;
+      s.reason = "native_fps_conflict";
+      return s;
+    }
+  }
+  s.kind = HybridOutput::kHybrid;
+  s.source_x2 = out;
+  s.reason = "hybrid";
+  return s;
+}
+
+inline HybridSelection SelectHybridOutputFromEnv() {
+  return SelectHybridOutput(std::getenv("R3HD_EXP_FRAMEGEN"),
+                            std::getenv("R3HD_EXP_FRAMEGEN_OUTPUT_FPS"),
+                            std::getenv("R3HD_EXP_NATIVE_FPS"),
+                            std::getenv("R3HD_EXP_NATIVE_120"));
+}
+
+}  // namespace r3hd_rate

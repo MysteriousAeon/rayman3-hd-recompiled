@@ -18,8 +18,15 @@
     "Renders the Teensie King crown as a solid cutout so rear faces no longer show through the front.": {"en": "Renders the Teensie King crown as a solid cutout so rear faces no longer show through the front.", "tr": "Büyük Minimus'un tacında arka yüzeylerin önden görünmesini önler."},
     "V-Sync": {"en": "V-Sync", "tr": "V-Sync (Dikey Eşitleme)"},
     "Prevents screen tearing; can add slight input delay. Graphics driver settings may override it. Windows only.": {"en": "Prevents screen tearing; can add slight input delay. Graphics driver settings may override it. Windows only.", "tr": "Ekran yırtılmasını önler ancak giriş gecikmesini biraz artırabilir. Ekran kartı sürücüsü ayarları bu seçeneği geçersiz kılabilir. Yalnızca Windows'ta kullanılabilir."},
-    "120 Hz Frame Generation (Experimental)": {"en": "120 Hz Frame Generation (Experimental)", "tr": "120 Hz Kare Üretimi (Deneysel)"},
-    "Generates intermediate display frames for 120 Hz presentation while gameplay simulation stays at 60 Hz. Adds ~8.5 ms display latency and may show minor artifacts on fast motion or moving HUD elements. Windows D3D12 only; applies next launch.": {"en": "Generates intermediate display frames for 120 Hz presentation while gameplay simulation stays at 60 Hz. Adds ~8.5 ms display latency and may show minor artifacts on fast motion or moving HUD elements. Windows D3D12 only; applies next launch.", "tr": "Oyun simülasyonu 60 Hz'de kalırken 120 Hz görüntüleme için ara kareler üretir. Yaklaşık 8,5 ms görüntü gecikmesi ekler; hızlı hareketlerde veya hareketli HUD öğelerinde küçük görsel bozulmalar görülebilir. Yalnızca Windows D3D12; bir sonraki başlatmada uygulanır."},
+    "V-Sync is off while Frame Generation is above 120 FPS: generated frames are shown only with V-Sync off. Your V-Sync choice returns at 120 FPS or with Frame Generation off.": {"en": "V-Sync is off while Frame Generation is above 120 FPS: generated frames are shown only with V-Sync off. Your V-Sync choice returns at 120 FPS or with Frame Generation off.", "tr": "Kare Üretimi 120 FPS'in üzerindeyken V-Sync kapalıdır: üretilen kareler yalnızca V-Sync kapalıyken gösterilir. V-Sync seçiminiz 120 FPS'te veya Kare Üretimi kapalıyken geri gelir."},
+    "Frame Rate Limit": {"en": "Frame Rate Limit", "tr": "Kare Hızı Sınırı"},
+    "A maximum, not a guarantee. Gameplay keeps its original speed while the game reaches 60 FPS; higher limits load the GPU more.": {"en": "A maximum, not a guarantee. Gameplay keeps its original speed while the game reaches 60 FPS; higher limits load the GPU more.", "tr": "Bir üst sınırdır, garanti değildir. Oyun 60 FPS'e ulaştığı sürece oynanış özgün hızında kalır; yüksek sınırlar ekran kartını daha çok yorar."},
+    "60 FPS (Original)": {"en": "60 FPS (Original)", "tr": "60 FPS (Özgün)"},
+    "Unlimited": {"en": "Unlimited", "tr": "Sınırsız"},
+    "Enter a whole number from {from} to {to}.": {"en": "Enter a whole number from {from} to {to}.", "tr": "{from} ile {to} arasında bir tam sayı girin."},
+    "Enter a whole number from {from} to {to}, or {other}.": {"en": "Enter a whole number from {from} to {to}, or {other}.", "tr": "{from} ile {to} arasında bir tam sayı ya da {other} girin."},
+    "Frame Generation (Experimental)": {"en": "Frame Generation (Experimental)", "tr": "Kare Üretimi (Deneysel)"},
+    "Inserts a generated frame between rendered frames, for a Frame Rate Limit of 120 to 360 FPS: the game renders half of it (165 FPS renders 82.5) while gameplay simulation stays at 60 Hz. At 120 FPS this is the 120 Hz Frame Generation of earlier versions. Adds display latency, may show artifacts on fast motion or moving HUD elements, and pauses when the GPU lacks headroom. Above 120 FPS it turns V-Sync off; your V-Sync choice returns at 120 FPS or with it off. Windows D3D12 only; applies next launch.": {"en": "Inserts a generated frame between rendered frames, for a Frame Rate Limit of 120 to 360 FPS: the game renders half of it (165 FPS renders 82.5) while gameplay simulation stays at 60 Hz. At 120 FPS this is the 120 Hz Frame Generation of earlier versions. Adds display latency, may show artifacts on fast motion or moving HUD elements, and pauses when the GPU lacks headroom. Above 120 FPS it turns V-Sync off; your V-Sync choice returns at 120 FPS or with it off. Windows D3D12 only; applies next launch.", "tr": "120 ile 360 FPS arasındaki bir Kare Hızı Sınırı için çizilen kareler arasına üretilmiş bir kare ekler: oynanış simülasyonu 60 Hz'de kalırken oyun bu sınırın yarısını çizer (165 FPS için 82,5). 120 FPS'te bu, önceki sürümlerin 120 Hz Kare Üretimi'dir. Görüntü gecikmesi ekler, hızlı harekette veya hareket eden arayüz öğelerinde bozulmalar gösterebilir ve ekran kartında yeterli pay olmadığında duraklar. 120 FPS'in üzerinde V-Sync'i kapatır; V-Sync seçiminiz 120 FPS'te veya Kare Üretimi kapalıyken geri gelir. Yalnızca Windows D3D12; bir sonraki başlatmada uygulanır."},
     "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch; unknown or ambiguous controllers use Xbox. Restart after changing controllers.": {"en": "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch; unknown or ambiguous controllers use Xbox. Restart after changing controllers.", "tr": "Oyun içinde hangi kumanda düğme simgelerinin gösterileceğini seçin. Otomatik, başlangıçta birincil veya tek kumandayı tanır; bilinmeyen veya belirsiz kumandalarda Xbox kullanılır. Kumanda değiştirdikten sonra oyunu yeniden başlatın."},
     "Controller button prompts": {"en": "Controller button prompts", "tr": "Oyun kumandası düğme simgeleri"},
     "Controller": {"en": "Controller", "tr": "Oyun kumandası"},
@@ -228,13 +235,13 @@
       "en": "Also outside cutscenes. The game's Subtitles option still applies.",
       "tr": "Ara sahneler dışında da altyazı gösterir. Oyunun Altyazılar seçeneği yine geçerlidir."
     },
-    "Score HUD toggle (F5)": {
-      "en": "Score HUD toggle (F5)",
-      "tr": "Skor göstergesi kısayolu (F5)"
+    "HUD Toggle (F5)": {
+      "en": "HUD Toggle (F5)",
+      "tr": "HUD Aç/Kapat (F5)"
     },
-    "F5 hides or shows the score and Combo Meter. Other HUD stays.": {
-      "en": "F5 hides or shows the score and Combo Meter. Other HUD stays.",
-      "tr": "F5 skoru ve Kombo Göstergesi'ni gizler/gösterir. Diğer HUD kalır."
+    "Press F5 to hide or show the score, Combo Meter, and player and boss health bars.": {
+      "en": "Press F5 to hide or show the score, Combo Meter, and player and boss health bars.",
+      "tr": "Skoru, Kombo Göstergesini ve oyuncu ile boss can barlarını gizlemek veya göstermek için F5'e basın."
     },
     "Settings language": {
       "en": "Settings language",

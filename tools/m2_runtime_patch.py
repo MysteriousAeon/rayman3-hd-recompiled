@@ -4,6 +4,12 @@ import hashlib, subprocess, shutil, re
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT/'external/rexglue-sdk'
 assert subprocess.check_output(['git', '-C', str(SDK), 'rev-parse', 'HEAD'], text=True).strip() == 'c94f5ebdcb3c9d1a460ca48e04f9758448f8d518'
+# G6-P199: the chain's later patches edit graphics_system.cpp inside one another's inserted text (G6-P198's Unlimited
+# vblank branch sits in the M16 deadline-wait block), so a replay on an already-built tree cannot find M16's text.
+# Like the command processors below, the file starts every build from the pin; the chain then rebuilds it exactly as
+# it does for a fresh clone.
+(SDK/'src/graphics/graphics_system.cpp').write_bytes(
+    subprocess.check_output(['git', '-C', str(SDK), 'show', 'HEAD:src/graphics/graphics_system.cpp']))
 p = SDK/'include/rex/hook.h'
 original = subprocess.check_output(['git', '-C', str(SDK), 'show', 'HEAD:include/rex/hook.h']).decode()
 text = original.replace('#include <rex/logging.h>', '#include <rex/logging.h>\n#include <rex/m2_import_trace.h>')

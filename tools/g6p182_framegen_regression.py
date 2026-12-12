@@ -93,6 +93,17 @@ def main():
     if pub_path.is_file():
         check((ROOT / "tools/experiments/g6p182_synthesis/synthesis_probe.cpp").is_file(), "synthesis_probe.cpp exists")
         check((ROOT / "tools/experiments/g6p182_synthesis/synthesis_shaders.h").is_file(), "synthesis_shaders.h exists")
+    # G6-P196 continuation: hybrid cadence-loss diagnostics stay bounded, hybrid-only and reported.
+    patch_src = (ROOT / "tools/g6p182_framegen_patch.py").read_text(encoding="utf-8")
+    scene_hdr = (ROOT / "tools/g6p195_scene_history.h").read_text(encoding="utf-8")
+    check("kMaxCadenceEvents = 48" in hdr_text and "cadence_events_logged_ >= kMaxCadenceEvents" in hdr_text,
+          "cadence-loss event lines capped per process")
+    check('LogCadenceEvent("supersede"' in hdr_text and 'consecutive ? "interval" : "gap"' in hdr_text
+          and "if (hybrid && was_locked && !cadence_ok)" in hdr_text, "supersede and lock-loss events logged for hybrid only")
+    check('extern "C" void R3HDFGLogCadenceEvent(' in scene_hdr and "R3HD_FG cadence_event kind={}" in patch_src,
+          "cadence_event logger declared and installed")
+    check("orig_late_p99_us={}" in patch_src and "present_call_max_us={}" in patch_src and "mid_orig_p99_us={}" in patch_src,
+          "stats line reports original lateness, Present call and midpoint->original tails")
     check((ROOT / "tools/g6p183_framegen_test.cpp").is_file(), "g6p183_framegen_test.cpp exists")
     check((ROOT / "tools/g6p184_framegen_shaders_src.py").is_file(), "g6p184_framegen_shaders_src.py exists")
     check((ROOT / "tools/g6p184_shader_build.py").is_file(), "g6p184_shader_build.py exists")

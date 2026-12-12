@@ -280,6 +280,20 @@ struct Setting {
   bool slider = false;  // D-108: model SLIDER row: a trackbar over the values (min ... max), its value beside it
   bool profileRadios = false;
   bool leftColumn = false;  // G6-P49 (D-303): model LEFT_COLUMN: a check box at the end of the left column
+  // G6-P199 (D-421): model NARROW: while narrowKey has narrowValue only values[narrowFrom .. narrowTo] are offered;
+  // a stored value outside them is kept (shown as the first offered value until the person picks one).
+  std::wstring narrowKey, narrowValue;
+  size_t narrowFrom = 0, narrowTo = 0;
+  std::vector<size_t> listed;  // the values[] indices the drop-down (or value slider) offers now, in order
+  // G6-P199 (D-421): model VALUE_SLIDER: a trackbar over the offered values (the frame rate limit: 60 ... 360, then
+  // Unlimited as the last position), an entry box beside it for an exact value, and the unit after it.
+  bool valueSlider = false;
+  HWND entry = nullptr;
+  // G6-P199 (D-424): model FORCED: while forcedWhenKey has forcedWhenValue and forcedWithinKey's value is one of
+  // forcedFrom .. forcedTo, this check box shows forcedValue, disabled, with forcedNote (V-Sync while Frame Generation
+  // is above 120 FPS). g.chosen keeps the person's own value; it shows again when the rule stops applying.
+  std::wstring forcedValue, forcedWhenKey, forcedWhenValue, forcedWithinKey, forcedFrom, forcedTo, forcedNote;
+  bool wasForced = false;
   bool Prompts() const { return profileRadios; }
   bool Toggle() const { return !slider && values.size() == 2 && (scope == L"preset" || group == L"corrections" ||
       (values[0].value == L"off" && values[1].value == L"on")); }
@@ -385,6 +399,27 @@ bool LoadModel(const Paths& p, Model& m, std::wstring& error) {
     } else if (k == L"SLIDER") {
       for (auto& s : m.settings)
         if (s.key == at(1)) s.slider = true;
+    } else if (k == L"VALUE_SLIDER") {  // G6-P199 (D-421)
+      for (auto& s : m.settings)
+        if (s.key == at(1) && s.values.size() >= 3) s.valueSlider = true;
+    } else if (k == L"NARROW") {  // G6-P199 (D-421): key other value from to
+      for (auto& s : m.settings)
+        if (s.key == at(1)) {
+          size_t from = s.values.size(), to = s.values.size();
+          for (size_t j = 0; j < s.values.size(); ++j) {
+            if (s.values[j].value == at(4)) from = j;
+            if (s.values[j].value == at(5)) to = j;
+          }
+          if (from <= to && to < s.values.size()) {
+            s.narrowKey = at(2); s.narrowValue = at(3); s.narrowFrom = from; s.narrowTo = to;
+          }
+        }
+    } else if (k == L"FORCED") {  // G6-P199 (D-424): key value other other_value other2 from to note
+      for (auto& s : m.settings)
+        if (s.key == at(1) && s.values.size() == 2) {
+          s.forcedValue = at(2); s.forcedWhenKey = at(3); s.forcedWhenValue = at(4); s.forcedWithinKey = at(5);
+          s.forcedFrom = at(6); s.forcedTo = at(7); s.forcedNote = at(8);
+        }
     } else if (k == L"KEYBOARD") { m.keyboardState = at(1); m.keyboardLayout = at(2); m.keyboardWarning = at(3); }
     else if (k == L"KEYLAYOUT") m.layouts.push_back({at(1), at(2), at(3), {}});
     else if (k == L"KEYGROUP") m.keyGroups.push_back({at(1), at(2)});
@@ -634,7 +669,7 @@ enum : int { kIdSave = 10, kIdPlay = 11, kIdFolder = 12, kIdControls = 13, kIdPa
               kIdLayout = 16, kIdRestoreKeys = 17, kIdLanguage = 18, kIdMods = 19, kIdModList = 20, kIdModZip = 21,
               kIdModFolder = 22, kIdLevelEditor = 90, kIdLevelEditor3D = 91, kIdModToggle = 23, kIdModUp = 24, kIdModDown = 25, kIdModRemove = 26,
               kIdRestorePad = 27, kIdKeyTab = 28, kIdPadTab = 29, kIdCorrections = 30, kIdPrompt = 31, kIdRadio = 100, kIdSetting = 200, kIdKey = 400,
-              kIdPad = 600 };
+              kIdPad = 600, kIdValueEntry = 80 };
 enum : UINT_PTR { kTimerPadPoll = 1, kTimerPadStatus = 2 };  // D-116
 enum class Page { Settings, Controls, Advanced, Mods, Corrections };  // D-161: Corrections, its own page
 
@@ -676,6 +711,10 @@ struct Ui {
   // D-116: every page's controls are children of this window, which covers the band between the header and the button
   // row: a scrolled page is cut off at its edges by the window manager itself.
   HWND host = nullptr, makeParent = nullptr;
+  // G6-P199 (D-421): hover help for a setting whose help is not drawn under it (a check box preference, the
+  // left-column drop-down); key -> the text, for the UI test's dump.
+  HWND tooltip = nullptr;
+  std::vector<std::pair<std::wstring, std::wstring>> tips;
   std::map<std::wstring, HWND> padGroupTitles;
   std::vector<HWND> keyPage, padPage;  // the two tabs' controls (both also in controlsPage)
   HWND advancedTitle = nullptr, advancedText = nullptr, languageTitle = nullptr, languageBox = nullptr;
@@ -792,6 +831,125 @@ std::wstring ShortAction(const std::wstring& action) {
   return cut == std::wstring::npos ? a : a.substr(0, cut);
 }
 
+// ------------------------------------------------------------------------------------------- value slider --
+// G6-P199 (D-421): the value slider (the frame rate limit). Its trackbar's positions are the offered values in order
+// (60 ... 360, then Unlimited; frame generation on: 120 ... 360); the entry box beside it shows the chosen value
+// ("237", "Unlimited") and takes an exact one. The bar, the box and the saved choice always agree: a stored value
+// that is not offered now (60 or Unlimited with frame generation) is shown as the first offered value (120: what the
+// game runs, frame_rate_plan) and kept until the person changes it.
+void Show();
+void Changed();
+void PlaceForcedTips();  // G6-P199 (D-424)
+void SetStatus(const std::wstring& s, bool error);
+
+bool Numeric(const std::wstring& v) { return !v.empty() && std::all_of(v.begin(), v.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; }); }
+// The box's text for values[j]: its number, or its label when it has none (Unlimited).
+std::wstring EntryText(const Setting& s, size_t j) { return Numeric(s.values[j].value) ? s.values[j].value : T(s.values[j].label); }
+// The unit after the box: the label after its number, without a note in brackets ("60 FPS (Original)" -> "FPS").
+std::wstring UnitText(const Setting& s, size_t j) {
+  const std::wstring& v = s.values[j].value;
+  std::wstring l = T(s.values[j].label);
+  if (!Numeric(v) || l.compare(0, v.size(), v) != 0) return L"";
+  l = l.substr(v.size());
+  size_t a = l.find_first_not_of(L' '), b = l.find(L" (");
+  return a == std::wstring::npos ? L"" : l.substr(a, b == std::wstring::npos ? std::wstring::npos : b - a);
+}
+// The listed position shown for the chosen value (0, the first offered value, when it is not offered now).
+size_t ShownPosition(const Setting& s) {
+  const std::wstring& v = g.chosen[s.key];
+  for (size_t k = 0; k < s.listed.size(); ++k) if (s.values[s.listed[k]].value == v) return k;
+  return 0;
+}
+void ChooseListed(Setting& s, size_t k) {
+  if (k >= s.listed.size()) return;
+  if (g.chosen[s.key] != s.values[s.listed[k]].value) { g.chosen[s.key] = s.values[s.listed[k]].value; Changed(); }
+  else Show();
+}
+std::wstring Lower(std::wstring t) { for (auto& c : t) c = (wchar_t)towlower(c); return t; }
+// The entry box's text chosen (Enter, the focus leaving it after an edit): a whole number becomes that value, or the
+// nearest end of the offered numbers when it is outside them; a value's label or key (Unlimited) where it is offered;
+// "237 FPS" is read as 237. Anything else is refused: the status line says what the box takes, the box shows the
+// value again. The box never keeps text that is not the chosen value.
+void CommitEntry(size_t i) {
+  Setting& s = g.model.settings[i];
+  if (!s.entry || !IsWindowEnabled(s.entry)) return;
+  wchar_t buf[64] = {};
+  GetWindowTextW(s.entry, buf, 64);
+  std::wstring t = buf;
+  t.erase(0, std::min(t.size(), t.find_first_not_of(L" \t")));
+  while (!t.empty() && (t.back() == L' ' || t.back() == L'\t')) t.pop_back();
+  SendMessageW(s.entry, EM_SETMODIFY, FALSE, 0);
+  long first = -1, last = -1;  // the offered numbers' ends
+  for (size_t k = 0; k < s.listed.size(); ++k)
+    if (Numeric(s.values[s.listed[k]].value)) { if (first < 0) first = (long)k; last = (long)k; }
+  std::wstring number = t;
+  for (size_t k = 0; k < s.listed.size(); ++k) {  // "237 FPS": the number before the unit
+    std::wstring unit = Lower(UnitText(s, s.listed[k]));
+    std::wstring low = Lower(number);
+    if (!unit.empty() && low.size() > unit.size() && low.compare(low.size() - unit.size(), unit.size(), unit) == 0) {
+      number = number.substr(0, number.size() - unit.size());
+      while (!number.empty() && number.back() == L' ') number.pop_back();
+      break;
+    }
+  }
+  if (Numeric(number) && number.size() <= 6 && first >= 0) {
+    long n = wcstol(number.c_str(), nullptr, 10);
+    long lo = wcstol(s.values[s.listed[first]].value.c_str(), nullptr, 10);
+    long hi = wcstol(s.values[s.listed[last]].value.c_str(), nullptr, 10);
+    n = std::clamp(n, lo, hi);
+    for (size_t k = 0; k < s.listed.size(); ++k)
+      if (s.values[s.listed[k]].value == std::to_wstring(n)) { ChooseListed(s, k); return; }
+  }
+  for (size_t k = 0; k < s.listed.size() && !t.empty(); ++k)
+    if (!Numeric(s.values[s.listed[k]].value) &&
+        (Lower(t) == Lower(s.values[s.listed[k]].value) || Lower(t) == Lower(T(s.values[s.listed[k]].label)))) {
+      ChooseListed(s, k);
+      return;
+    }
+  Show();
+  if (first < 0) return;
+  std::wstring other;
+  for (size_t k = 0; k < s.listed.size(); ++k) if (!Numeric(s.values[s.listed[k]].value)) other = T(s.values[s.listed[k]].label);
+  SetStatus(other.empty() ? F(L"Enter a whole number from {from} to {to}.",
+                              {{L"from", s.values[s.listed[first]].value}, {L"to", s.values[s.listed[last]].value}})
+                          : F(L"Enter a whole number from {from} to {to}, or {other}.",
+                              {{L"from", s.values[s.listed[first]].value}, {L"to", s.values[s.listed[last]].value},
+                               {L"other", other}}), true);
+}
+// The entry box: Enter chooses its text (not the window's default button), Escape shows the value again, Up / Down
+// step one value like the bar's arrow keys; the focus leaving it after an edit chooses its text.
+LRESULT CALLBACK ValueEntryProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) {
+  switch (msg) {
+    case WM_GETDLGCODE:
+      if (wp == VK_RETURN || wp == VK_ESCAPE) return DefSubclassProc(h, msg, wp, lp) | DLGC_WANTALLKEYS;
+      break;
+    case WM_KEYDOWN:
+      if (wp == VK_RETURN) { CommitEntry((size_t)ref); SendMessageW(h, EM_SETSEL, 0, -1); return 0; }
+      if (wp == VK_ESCAPE) { SendMessageW(h, EM_SETMODIFY, FALSE, 0); Show(); SendMessageW(h, EM_SETSEL, 0, -1); return 0; }
+      if (wp == VK_UP || wp == VK_DOWN) {
+        Setting& s = g.model.settings[(size_t)ref];
+        if (SendMessageW(h, EM_GETMODIFY, 0, 0)) CommitEntry((size_t)ref);
+        size_t k = ShownPosition(s);
+        if (wp == VK_UP && k + 1 < s.listed.size()) ++k;
+        else if (wp == VK_DOWN && k > 0) --k;
+        ChooseListed(s, k);
+        SendMessageW(h, EM_SETSEL, 0, -1);
+        return 0;
+      }
+      break;
+    case WM_CHAR:
+      if (wp == L'\r' || wp == 27) return 0;  // no beep: handled at the key-down
+      break;
+    case WM_KILLFOCUS:
+      if (SendMessageW(h, EM_GETMODIFY, 0, 0)) CommitEntry((size_t)ref);
+      break;
+    case WM_NCDESTROY:
+      RemoveWindowSubclass(h, ValueEntryProc, 1);
+      break;
+  }
+  return DefSubclassProc(h, msg, wp, lp);
+}
+
 void BuildControls() {
   g.titleText = Make(L"STATIC", L"Rayman 3 HD Recompiled", SS_LEFT | SS_NOPREFIX);
   g.versionText = Make(L"STATIC", L"", SS_RIGHT | SS_NOPREFIX);
@@ -838,13 +996,42 @@ void BuildControls() {
   // G6-P49 (D-303): a LEFT_COLUMN check box (the score HUD key) is drawn at the end of the left column, under the button prompts: the
   // right column has no room left at 150 % on a 1080p screen (G6-P45), the left one has. Made here, so Tab reaches it
   // in reading order (the left column, then the right). Its group, key and saving are unchanged; its help is shown.
+  // G6-P199 (D-421): then a LEFT_COLUMN value (the frame rate limit) as a slider row like the mouse sensitivity's:
+  // label, bar, an entry box for an exact value and its unit; then a LEFT_COLUMN check box of another group (frame
+  // generation, which sets the limit's range) under it. There is no room for their help under them at 150 % on a
+  // 1080p screen (D-161): theirs is the hover help.
+  for (int pass = 0; pass < 3; ++pass)  // the score HUD key, the value, its check box: Tab follows the reading order
   for (size_t i = 0; i < g.model.settings.size(); ++i) {
     Setting& s = g.model.settings[i];
-    if (!s.leftColumn || !s.Moved()) continue;
+    if (!s.leftColumn || s.slider || (s.Toggle() ? (s.Moved() ? 0 : 2) : 1) != pass) continue;
     s.shown = L"left_column";
-    s.control = Make(L"BUTTON", SettingLabel(s), BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, kIdSetting + (int)i);
-    if (!s.help.empty()) s.helpText = Text(s.help, true);
-    for (HWND h : {s.control, s.helpText}) if (h) g.settingsPage.push_back(h);
+    if (s.Toggle()) {
+      s.control = Make(L"BUTTON", SettingLabel(s), BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, kIdSetting + (int)i);
+      // G6-P199 (D-421): its help is the hover help too (its label names the key): the column now also holds the
+      // frame rate limit and frame generation, and Turkish must still fit 1920 x 1032 at 144 DPI (D-161).
+    } else if (s.valueSlider) {
+      s.title = Make(L"STATIC", SettingLabel(s), SS_LEFT | SS_NOPREFIX);  // before the bar: its accessible name
+      s.control = Make(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | TBS_DOWNISLEFT | WS_TABSTOP | WS_GROUP,
+                       kIdSetting + (int)i);
+      SendMessageW(s.control, TBM_SETLINESIZE, 0, 1);    // arrow keys: exactly one value (1 FPS)
+      SendMessageW(s.control, TBM_SETPAGESIZE, 0, 10);   // Page Up / Page Down: ten
+      s.entry = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP |
+                                ES_AUTOHSCROLL | ES_CENTER, 0, 0, 10, 10, g.makeParent ? g.makeParent : g.hwnd,
+                                (HMENU)(INT_PTR)kIdValueEntry, GetModuleHandleW(nullptr), nullptr);
+      SendMessageW(s.entry, EM_SETLIMITTEXT, 24, 0);
+      SetWindowSubclass(s.entry, ValueEntryProc, 1, (DWORD_PTR)i);
+      s.valueText = Make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX);  // the unit ("FPS")
+      s.listed.clear();
+      for (size_t j = 0; j < s.values.size(); ++j) s.listed.push_back(j);
+      SendMessageW(s.control, TBM_SETRANGE, TRUE, MAKELPARAM(0, (int)s.values.size() - 1));
+    } else {
+      s.title = Make(L"STATIC", SettingLabel(s), SS_LEFT | SS_NOPREFIX);  // before its box: the box's accessible name
+      s.control = Make(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP, kIdSetting + (int)i);
+      for (const auto& v : s.values) SendMessageW(s.control, CB_ADDSTRING, 0, (LPARAM)T(v.label).c_str());
+      s.listed.clear();
+      for (size_t j = 0; j < s.values.size(); ++j) s.listed.push_back(j);
+    }
+    for (HWND h : {s.title, s.control, s.entry, s.valueText, s.helpText}) if (h) g.settingsPage.push_back(h);
   }
   // D-151: controls are made, and so tabbed, in reading order: the corrections (D-161: their own page, which shows
   // the profile that sets them), then the Settings page's groups.
@@ -884,11 +1071,47 @@ void BuildControls() {
         s.title = Make(L"STATIC", SettingLabel(s), SS_LEFT | SS_NOPREFIX);  // before its box: the box's accessible name
         s.control = Make(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP, id);
         for (const auto& v : s.values) SendMessageW(s.control, CB_ADDSTRING, 0, (LPARAM)T(v.label).c_str());
+        s.listed.clear();
+        for (size_t j = 0; j < s.values.size(); ++j) s.listed.push_back(j);
       }
       firstInGroup = false;
       // D-090: a correction check box that is a preference (gameplay subtitles) is clear from its label alone
       if (!s.help.empty() && !(s.Toggle() && s.scope == L"preference")) s.helpText = Text(s.help, true);
       for (HWND h : {s.title, s.control, s.valueText, s.helpText}) if (h) pageList.push_back(h);
+    }
+  }
+  // G6-P199 (D-421): hover help for every setting whose help is not drawn under it. The tool tip is a pop-up owned by
+  // the window (not one of its children), so it is made again with the controls.
+  if (g.tooltip) DestroyWindow(g.tooltip);
+  g.tips.clear();
+  g.tips.reserve(2 * g.model.settings.size());  // never reallocated: the tool tip holds the texts' pointers
+  g.tooltip = CreateWindowExW(0, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
+                              CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, g.hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+  if (g.tooltip) {
+    SendMessageW(g.tooltip, TTM_SETMAXTIPWIDTH, 0, S(360));
+    SendMessageW(g.tooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 30000);
+    for (auto& s : g.model.settings) {
+      if (s.help.empty() || s.helpText || !s.control || s.Prompts()) continue;
+      g.tips.emplace_back(s.key, T(s.help));
+      for (HWND h : {s.control, s.title, s.entry}) {
+        if (!h) continue;
+        TTTOOLINFOW ti{sizeof ti};
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = g.hwnd;
+        ti.uId = (UINT_PTR)h;
+        ti.lpszText = (LPWSTR)g.tips.back().second.c_str();
+        SendMessageW(g.tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+      }
+    }
+    for (auto& s : g.model.settings) {  // G6-P199 (D-424): the forced note over a disabled check box
+      if (s.forcedValue.empty() || !s.control) continue;
+      g.tips.emplace_back(s.key + L".forced", T(s.forcedNote));
+      TTTOOLINFOW ti{sizeof ti};
+      ti.uFlags = TTF_SUBCLASS;
+      ti.hwnd = GetParent(s.control);
+      ti.uId = (UINT_PTR)s.control ^ 0x5A5A;
+      ti.lpszText = (LPWSTR)g.tips.back().second.c_str();
+      SendMessageW(g.tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
     }
   }
   // M32 (D-069): the Controls page. D-116: two tabs (push-like radio buttons). Keyboard: a layout, then one row per
@@ -1323,15 +1546,37 @@ int Layout() {
     put(g.profileHint, x, ly, col, ph);
     ly += ph;
     for (auto& setting : g.model.settings) if (setting.Prompts()) {
-      ly += S(18);
+      ly += S(8);  // G6-P199 (D-421): tighter (was 18), so the left column's frame rate limit still fits 150 % on a 1080p screen
       int h = Measure(setting.title, g.bold, col);
       put(setting.title, x, ly, col, h); ly += h + S(8);
       h = Measure(setting.helpText, g.body, col);
       put(setting.helpText, x, ly, col, h); ly += h + S(6);
       for (HWND h : promptRadios) { put(h, x, ly, col, rowH); ly += rowH; }
     }
-    for (auto& s : g.model.settings) if (s.Shown() == L"left_column" && s.control) {  // G6-P49 (D-303)
-      ly += S(12);
+    for (int pass = 0; pass < 3; ++pass)  // the score HUD key, the value, its check box (as they were made)
+    for (auto& s : g.model.settings)
+      if (s.Shown() == L"left_column" && s.control && (s.Toggle() ? (s.Moved() ? 0 : 2) : 1) == pass) {
+      if (s.valueSlider) {  // G6-P199 (D-421): label, bar, entry box, unit in one row, as the mouse sensitivity's
+        ly += S(6);
+        int lw = S(150), lh = Measure(s.title, g.body, lw);
+        int ew = S(64), uw = S(30), bw = col - lw - S(8) - S(6) - ew - S(4) - uw;
+        put(s.title, x, ly + std::max(0, (rowH - lh) / 2), lw, lh);
+        put(s.control, x + lw + S(8), ly, bw, rowH);
+        put(s.entry, x + lw + S(8) + bw + S(6), ly + S(1), ew, rowH - S(2));
+        int uh = Measure(s.valueText, g.body, uw);
+        put(s.valueText, x + lw + S(8) + bw + S(6) + ew + S(4), ly + std::max(0, (rowH - uh) / 2), uw, uh);
+        ly += std::max(rowH, lh);
+        continue;
+      }
+      if (s.title) {  // G6-P199 (D-421): a drop-down, as in the right column (its help is the hover help)
+        ly += S(4);
+        int lw = S(150), lh = Measure(s.title, g.body, lw);
+        put(s.title, x, ly + std::max(0, (rowH - lh) / 2), lw, lh);
+        put(s.control, x + lw + S(8), ly, col - lw - S(8), rowH + S(200));  // the height includes the list
+        ly += std::max(rowH, lh);
+        continue;
+      }
+      ly += pass == 2 ? S(2) : S(12);  // G6-P49 (D-303); G6-P199: the value's check box sits close under it
       int ch = std::max(Measure(s.control, g.body, col - S(22)), rowH - S(8));
       put(s.control, x, ly, col, ch);
       ly += ch;
@@ -1517,6 +1762,7 @@ void Fit(bool recentre = false) {
     SetScrollInfo(g.hwnd, SB_VERT, &si, TRUE);
   }
   Layout();  // again: the button row's place depends on the client height just set
+  PlaceForcedTips();
   g.fitting = false;
 }
 
@@ -1529,7 +1775,61 @@ void SetScroll(int y) {
   g.scrollY = y;
   SetScrollPos(g.hwnd, SB_VERT, y, TRUE);
   Layout();
+  PlaceForcedTips();
   InvalidateRect(g.hwnd, nullptr, TRUE);
+}
+
+// G6-P199 (D-424): whether a FORCED row applies to the choices now (the same rule as r3hd_settings.forced).
+bool Forced(const Setting& s) {
+  if (s.forcedValue.empty() || g.chosen[s.forcedWhenKey] != s.forcedWhenValue) return false;
+  for (const auto& o : g.model.settings) {
+    if (o.key != s.forcedWithinKey) continue;
+    size_t from = o.values.size(), to = o.values.size(), at = o.values.size();
+    for (size_t j = 0; j < o.values.size(); ++j) {
+      if (o.values[j].value == s.forcedFrom) from = j;
+      if (o.values[j].value == s.forcedTo) to = j;
+      if (o.values[j].value == g.chosen[o.key]) at = j;
+    }
+    return from <= at && at <= to && to < o.values.size();
+  }
+  return false;
+}
+
+// G6-P199 (D-424): a disabled check box gets no mouse messages (its parent does), so the forced note is a second
+// tool on the parent over the check box's rectangle; it shows only while the box is disabled.
+void PlaceForcedTips() {
+  if (!g.tooltip) return;
+  for (auto& s : g.model.settings) {
+    if (s.forcedValue.empty() || !s.control) continue;
+    HWND parent = GetParent(s.control);
+    RECT r{};
+    if (IsWindowVisible(s.control)) {
+      GetWindowRect(s.control, &r);
+      MapWindowPoints(nullptr, parent, (POINT*)&r, 2);
+    }
+    TTTOOLINFOW ti{sizeof ti};
+    ti.hwnd = parent;
+    ti.uId = (UINT_PTR)s.control ^ 0x5A5A;  // distinct from the check box's own TTF_IDISHWND tool
+    ti.rect = r;
+    SendMessageW(g.tooltip, TTM_NEWTOOLRECTW, 0, (LPARAM)&ti);
+  }
+}
+
+// G6-P199 (D-421): the values a drop-down offers now (all of them, or a NARROW row's range while its other setting
+// has its value). Refills the drop-down only when that changes.
+void FillList(Setting& s) {
+  std::vector<size_t> want;
+  const bool narrowed = !s.narrowKey.empty() && g.chosen[s.narrowKey] == s.narrowValue;
+  for (size_t j = narrowed ? s.narrowFrom : 0; j <= (narrowed ? s.narrowTo : s.values.size() - 1) && j < s.values.size(); ++j)
+    want.push_back(j);
+  if (want == s.listed) return;
+  if (s.valueSlider) {
+    SendMessageW(s.control, TBM_SETRANGE, TRUE, MAKELPARAM(0, (int)want.size() - 1));
+  } else {
+    SendMessageW(s.control, CB_RESETCONTENT, 0, 0);
+    for (size_t j : want) SendMessageW(s.control, CB_ADDSTRING, 0, (LPARAM)T(s.values[j].label).c_str());
+  }
+  s.listed = want;
 }
 
 // Shows g.chosen in the controls; corrections are editable only in Custom.
@@ -1550,16 +1850,35 @@ void Show() {
       for (size_t j = 0; j < s.values.size(); ++j) if (s.values[j].value == v) idx = (int)j;
       if ((int)SendMessageW(s.control, TBM_GETPOS, 0, 0) != idx) SendMessageW(s.control, TBM_SETPOS, TRUE, idx);
       SetWindowTextW(s.valueText, F(L"{n}%", {{L"n", v}}).c_str());
+    } else if (s.valueSlider) {  // G6-P199 (D-421)
+      bool applies = s.requiresKey.empty() || g.chosen[s.requiresKey] == s.requiresValue;
+      BOOL on = (s.scope == L"preference" || g.profile == 2) && applies;
+      for (HWND h : {s.control, s.entry, s.valueText}) EnableWindow(h, on);
+      FillList(s);
+      size_t k = ShownPosition(s);
+      if ((size_t)SendMessageW(s.control, TBM_GETPOS, 0, 0) != k) SendMessageW(s.control, TBM_SETPOS, TRUE, (LPARAM)k);
+      std::wstring text = EntryText(s, s.listed[k]), unit = UnitText(s, s.listed[k]);
+      wchar_t now[64] = {};
+      GetWindowTextW(s.entry, now, 64);
+      // Not while the person is typing in the box (an edit not yet chosen).
+      if (text != now && !(GetFocus() == s.entry && SendMessageW(s.entry, EM_GETMODIFY, 0, 0)))
+        SetWindowTextW(s.entry, text.c_str());
+      GetWindowTextW(s.valueText, now, 64);
+      if (unit != now) SetWindowTextW(s.valueText, unit.c_str());
     } else if (s.Toggle()) {
-      SendMessageW(s.control, BM_SETCHECK, v == s.values[1].value ? BST_CHECKED : BST_UNCHECKED, 0);
-      EnableWindow(s.control, g.profile == 2 || s.scope == L"preference");  // D-090: a preference in any profile
+      const bool forced = Forced(s);  // G6-P199 (D-424): shown as the forced value, disabled; g.chosen is kept
+      s.wasForced = forced;
+      const std::wstring& shown = forced ? s.forcedValue : v;
+      SendMessageW(s.control, BM_SETCHECK, shown == s.values[1].value ? BST_CHECKED : BST_UNCHECKED, 0);
+      EnableWindow(s.control, !forced && (g.profile == 2 || s.scope == L"preference"));  // D-090: a preference in any profile
     } else {
       // A preset setting changes only in Custom; M31: a setting that requires another one's value (the window size
       // needs the window mode) is shown disabled otherwise and keeps its value.
       bool applies = s.requiresKey.empty() || g.chosen[s.requiresKey] == s.requiresValue;
       EnableWindow(s.control, (s.scope == L"preference" || g.profile == 2) && applies);
+      FillList(s);  // G6-P199 (D-421): the offered values follow a NARROW row
       int idx = 0;
-      for (size_t j = 0; j < s.values.size(); ++j) if (s.values[j].value == v) idx = (int)j;
+      for (size_t j = 0; j < s.listed.size(); ++j) if (s.values[s.listed[j]].value == v) idx = (int)j;
       SendMessageW(s.control, CB_SETCURSEL, idx, 0);
     }
   }
@@ -2282,7 +2601,17 @@ void Populate() {
 
 void Changed() {
   g.dirty = true;
+  std::vector<bool> before;
+  for (const auto& s : g.model.settings) before.push_back(s.wasForced);
   Show();
+  // G6-P199 (D-424): say why V-Sync just became unavailable when the person's own choice differs from the forced one.
+  for (size_t i = 0; i < g.model.settings.size(); ++i) {
+    const Setting& s = g.model.settings[i];
+    if (s.wasForced && !before[i] && g.chosen[s.key] != s.forcedValue) {
+      SetStatus(T(L"Unsaved changes.") + L" " + T(s.forcedNote));
+      return;
+    }
+  }
   SetStatus(T(L"Unsaved changes."));
 }
 
@@ -2635,7 +2964,7 @@ void OnCommand(int id, int code) {
       Changed();
     } else if (!s->Toggle() && code == CBN_SELCHANGE) {
       int idx = (int)SendMessageW(s->control, CB_GETCURSEL, 0, 0);
-      if (idx >= 0 && idx < (int)s->values.size()) { g.chosen[s->key] = s->values[idx].value; Changed(); }
+      if (idx >= 0 && idx < (int)s->listed.size()) { g.chosen[s->key] = s->values[s->listed[idx]].value; Changed(); }
     }
     return;
   }
@@ -2737,6 +3066,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_COMMAND: OnCommand(LOWORD(wp), HIWORD(wp)); return 0;
     case WM_HSCROLL:  // D-108: a slider moved (keyboard, mouse or the UI test's set)
+      if (lp) if (Setting* s = Find(GetDlgCtrlID((HWND)lp))) if (s->valueSlider) {  // G6-P199 (D-421)
+        int idx = (int)SendMessageW(s->control, TBM_GETPOS, 0, 0);
+        if (idx >= 0 && idx < (int)s->listed.size() && g.chosen[s->key] != s->values[s->listed[idx]].value) {
+          g.chosen[s->key] = s->values[s->listed[idx]].value;
+          Changed();
+        }
+        return 0;
+      }
       if (lp) if (Setting* s = Find(GetDlgCtrlID((HWND)lp))) if (s->slider) {
         int idx = (int)SendMessageW(s->control, TBM_GETPOS, 0, 0);
         if (idx >= 0 && idx < (int)s->values.size() && g.chosen[s->key] != s->values[idx].value) {
@@ -3038,6 +3375,49 @@ std::wstring StateDump() {
   s += L"play_enabled=" + std::to_wstring(IsWindowEnabled(g.playButton) != 0) + L"\n";
   for (const auto& st : g.model.settings)
     s += L"setting." + st.key + L"=" + g.chosen[st.key] + L" enabled=" + std::to_wstring(IsWindowEnabled(st.control) != 0) + L"\n";
+  for (const auto& st : g.model.settings) {  // G6-P199 (D-421): a drop-down as it shows: offered range and selection
+    if (st.narrowKey.empty() || st.listed.empty()) continue;
+    wchar_t shownText[256] = {};
+    if (st.valueSlider) {  // the value at the bar's position
+      size_t pos = (size_t)SendMessageW(st.control, TBM_GETPOS, 0, 0);
+      if (pos < st.listed.size()) wcsncpy_s(shownText, T(st.values[st.listed[pos]].label).c_str(), _TRUNCATE);
+    } else {
+      int sel = (int)SendMessageW(st.control, CB_GETCURSEL, 0, 0);
+      if (sel >= 0) SendMessageW(st.control, CB_GETLBTEXT, sel, (LPARAM)shownText);
+    }
+    s += L"list." + st.key + L"=first=" + st.values[st.listed.front()].value + L" last=" +
+         st.values[st.listed.back()].value + L" count=" + std::to_wstring(st.listed.size()) + L" shown=" + shownText + L"\n";
+  }
+  for (const auto& st : g.model.settings) {  // G6-P199 (D-421): a value slider as it shows: bar, box, unit
+    if (!st.valueSlider) continue;
+    wchar_t box[64] = {}, unit[64] = {};
+    GetWindowTextW(st.entry, box, 64);
+    GetWindowTextW(st.valueText, unit, 64);
+    s += L"valueslider." + st.key + L"=pos=" + std::to_wstring(SendMessageW(st.control, TBM_GETPOS, 0, 0)) + L" min=" +
+         std::to_wstring(SendMessageW(st.control, TBM_GETRANGEMIN, 0, 0)) + L" max=" +
+         std::to_wstring(SendMessageW(st.control, TBM_GETRANGEMAX, 0, 0)) + L" enabled=" +
+         std::to_wstring(IsWindowEnabled(st.control) != 0) + L"," + std::to_wstring(IsWindowEnabled(st.entry) != 0) +
+         L" focus=" + (GetFocus() == st.entry ? L"entry" : GetFocus() == st.control ? L"bar" : L"other") +
+         L" box=" + box + L" unit=" + unit + L"\n";
+  }
+  for (const auto& st : g.model.settings) {  // G6-P199 (D-424): a forced check box as it shows
+    if (st.forcedValue.empty()) continue;
+    TTTOOLINFOW ti{sizeof ti};
+    ti.hwnd = GetParent(st.control);
+    ti.uId = (UINT_PTR)st.control ^ 0x5A5A;
+    bool tool = g.tooltip && SendMessageW(g.tooltip, TTM_GETTOOLINFOW, 0, (LPARAM)&ti);
+    RECT box{};
+    GetWindowRect(st.control, &box);
+    MapWindowPoints(nullptr, ti.hwnd, (POINT*)&box, 2);
+    s += L"forced." + st.key + L"=forced=" + std::to_wstring(Forced(st)) + L" chosen=" + g.chosen[st.key] +
+         L" checked=" + std::to_wstring(SendMessageW(st.control, BM_GETCHECK, 0, 0) == BST_CHECKED) + L" enabled=" +
+         std::to_wstring(IsWindowEnabled(st.control) != 0) + L" tip_rect=" +
+         std::to_wstring(tool && EqualRect(&ti.rect, &box)) + L"\n";
+  }
+  for (const auto& [key, text] : g.tips) {  // G6-P199 (D-421): the hover help registered, per setting
+    int tools = g.tooltip ? (int)SendMessageW(g.tooltip, TTM_GETTOOLCOUNT, 0, 0) : 0;
+    s += L"tooltip." + key + L"=tools=" + std::to_wstring(tools) + L" " + text + L"\n";
+  }
   wchar_t buf[4096];
   for (const auto& st : g.model.settings) {  // D-108: a slider as it shows: bar position, label and value text
     if (!st.slider) continue;
@@ -3087,6 +3467,7 @@ std::wstring StateDump() {
       std::wstring name;
       for (int i = 0; i < 3; ++i) if (h == g.radios[i]) name = L"profile";
       for (const auto& st : g.model.settings) if (h == st.control) name = st.key;
+      for (const auto& st : g.model.settings) if (st.entry && h == st.entry) name = st.key + L"_entry";
       if (!name.empty() && name != last) { order += (order.empty() ? L"" : L",") + name; last = name; }
       h = GetNextDlgTabItem(g.host, h, FALSE);
       if (h == first) break;
@@ -3303,14 +3684,26 @@ int RunUiTest(HINSTANCE inst, const std::wstring& script, const std::wstring& ou
               SendMessageW(s.control, TBM_SETPOS, TRUE, (LPARAM)j);
               SendMessageW(g.hwnd, WM_HSCROLL, MAKEWPARAM(TB_ENDTRACK, 0), (LPARAM)s.control);
             }
+        } else if (s.valueSlider) {  // G6-P199 (D-421): the bar moved to that value, as a drag ends
+          bool offered = false;
+          for (size_t k = 0; k < s.listed.size(); ++k)
+            if (s.values[s.listed[k]].value == a2) {
+              offered = true;
+              SendMessageW(s.control, TBM_SETPOS, TRUE, (LPARAM)k);
+              SendMessageW(g.hwnd, WM_HSCROLL, MAKEWPARAM(TB_ENDTRACK, 0), (LPARAM)s.control);
+            }
+          if (!offered) { g.log.push_back(L"value not offered: " + a1 + L"=" + a2); ++failures; }
         } else if (s.Toggle()) {
           if (g.chosen[s.key] != a2) SendMessageW(s.control, BM_CLICK, 0, 0);
         } else {
-          for (size_t j = 0; j < s.values.size(); ++j)
-            if (s.values[j].value == a2) {
+          bool offered = false;  // G6-P199 (D-421): only what the drop-down offers now can be chosen
+          for (size_t j = 0; j < s.listed.size(); ++j)
+            if (s.values[s.listed[j]].value == a2) {
+              offered = true;
               SendMessageW(s.control, CB_SETCURSEL, j, 0);
               SendMessageW(g.hwnd, WM_COMMAND, MAKEWPARAM(kIdSetting + i, CBN_SELCHANGE), (LPARAM)s.control);
             }
+          if (!offered) { g.log.push_back(L"value not offered: " + a1 + L"=" + a2); ++failures; }
         }
       }
       if (!found) { g.log.push_back(L"no setting " + a1); ++failures; }
@@ -3423,8 +3816,22 @@ int RunUiTest(HINSTANCE inst, const std::wstring& script, const std::wstring& ou
       HWND target = a1 == L"save" ? g.saveButton : nullptr;
       for (const auto& pa : g.model.padActions) if (a1 == L"pad:" + pa.id) target = pa.button;
       for (const auto& in : g.model.keyInputs) if (a1 == L"key:" + in.id) target = in.button[0];
+      for (const auto& st : g.model.settings) {  // G6-P199 (D-421): setting:KEY (its control), entry:KEY (its box)
+        if (a1 == L"setting:" + st.key) target = st.control;
+        if (a1 == L"entry:" + st.key && st.entry) target = st.entry;
+      }
       if (!target) { g.log.push_back(L"no control " + a1); ++failures; }
       else SetFocus(target);
+    } else if (cmd == L"type") {  // G6-P199 (D-421): KEY TEXT: the setting's entry box takes the focus and this text, as
+      bool found = false;         // typed (not yet chosen: a press of Enter or Tab follows)
+      for (const auto& st : g.model.settings)
+        if (st.key == a1 && st.entry) {
+          found = true;
+          SetFocus(st.entry);
+          SetWindowTextW(st.entry, a2.c_str());
+          SendMessageW(st.entry, EM_SETMODIFY, TRUE, 0);
+        }
+      if (!found) { g.log.push_back(L"no entry box " + a1); ++failures; }
     } else if (cmd == L"press") {  // M32: a key-down with this scan code (hex, E0xx = extended) to the focused control
       std::wstring code = a1;
       bool ext = code.size() == 4;

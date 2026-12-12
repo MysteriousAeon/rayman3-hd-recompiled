@@ -235,13 +235,22 @@ class Static(unittest.TestCase):
         uses = [ln.strip() for ln in ps1.splitlines() if "$VSync" in ln]
         self.assertEqual(uses, [
             "[ValidateSet('off', 'on')][string]$VSync = 'off',",
-            'Write-Host "v-sync     : $VSync"',
+            "$storedVSync = $VSync",  # G6-P199 (D-424): the stored choice, kept for the record
+            "$VSync = [string]$resolved.effective.display_vsync",  # only the resolver's forced_when rule changes it
+            next(u for u in uses if u.startswith('Write-Host ("v-sync     : $VSync"')),
             next(u for u in uses if u.startswith("[ordered]@{ session = $stamp;")),
             "$env:R3HD_DISPLAY_VSYNC = $VSync",
             "display_vsync = $VSync",
             "display_vsync = $VSync",  # D-322 (G6-P73): the launcher-only session.json of a refused start
         ])
         self.assertFalse(any("--vsync" in u for u in uses))
+        # G6-P199 (D-424): a normal launch takes the effective V-Sync only when the forced rule applies; a research or
+        # diagnostic launch (inherited rate variables) keeps the V-Sync it was given.
+        guard = "if ($rateSource -eq 'settings' -and $resolved.forced -and $resolved.forced.PSObject.Properties['display_vsync']) {"
+        self.assertEqual(ps1.count(guard), 1)
+        self.assertLess(ps1.index("$rateSource = $("), ps1.index(guard))
+        self.assertLess(ps1.index(guard), ps1.index("$env:R3HD_DISPLAY_VSYNC = $VSync"))
+        self.assertIn("display_vsync_preference = $storedVSync", ps1)
 
     def test_panel_is_restart_required(self):
         panel = read(TOOLS / "m2_host/r3hd_pc_settings.h")
@@ -261,8 +270,8 @@ class Static(unittest.TestCase):
         # D-346: the AudioSystem client-lifetime fix (audio_system.h/cpp only) follows;
         # D-362: the Grand Minimus crown blend_byte overlay (host_path_file.cpp and one D3D12 mode line) follows;
         # D-370: native 3:2 (1.5x) D3D12 renderer (g6p89_scale32_patch.py) follows;
-        # D-396: experimental opt-in 120 Hz D3D12 frame synthesis (g6p182_framegen_patch.py) is last.
-        self.assertEqual(chain[-11:], ["python tools\\r3hd_display_vsync_patch.py || exit /b 1",
+        # D-396 adds frame synthesis, followed by G6-P190 diagnostics and G6-P191 native timing.
+        self.assertEqual(chain[-13:], ["python tools\\r3hd_display_vsync_patch.py || exit /b 1",
                                       "python tools\\r3hd_lockon_runtime_patch.py || exit /b 1",
                                       "python tools\\r3hd_pad_motors_patch.py || exit /b 1",
                                       "python tools\\g6p152_sdl_order_runtime_patch.py || exit /b 1",
@@ -272,7 +281,9 @@ class Static(unittest.TestCase):
                                       "python tools\\g6p109_audio_client_lifetime_patch.py || exit /b 1",
                                       "python tools\\g6p127_crown_blend_patch.py || exit /b 1",
                                       "python tools\\g6p89_scale32_patch.py || exit /b 1",
-                                      "python tools\\g6p182_framegen_patch.py || exit /b 1"])
+                                      "python tools\\g6p182_framegen_patch.py || exit /b 1",
+                                      "python tools\\g6p190_diag_runtime_patch.py || exit /b 1",
+                                      "python tools\\g6p191_native120_patch.py || exit /b 1"])
         self.assertLess(bat.index("r3hd_display_vsync_patch.py"), bat.index("cmake -S external"))
         self.assertIn("call tools\\build_display_vsync_test.bat || exit /b 1\n"
                       "call tools\\build_lockon_test.bat || exit /b 1\n"
@@ -286,7 +297,8 @@ class Static(unittest.TestCase):
                       "python tools\\g6p127_crown_blend_regression.py || exit /b 1\n"
                       "python tools\\g6p89_scale32_regression.py || exit /b 1\n"
                       "python tools\\g6p141_scale32_acceptance.py || exit /b 1\n"
-                      "python tools\\g6p182_framegen_regression.py || exit /b 1\necho M8_BUILD_OK",  # D-370, D-371, D-396
+                      "python tools\\g6p182_framegen_regression.py || exit /b 1\n"
+                      "python tools\\g6p190_crash_diagnostics_regression.py || exit /b 1\necho M8_BUILD_OK",
                       bat.replace("\r\n", "\n"))
 
     def test_header_has_no_dxgi_dependency(self):
@@ -301,7 +313,8 @@ class Static(unittest.TestCase):
         self.assertEqual(cpp.count("->Present("), 1)
         self.assertIn("paint_context_.swap_chain->Present(UINT(r3hd_args.sync_interval), UINT(r3hd_args.flags));", cpp)
         self.assertNotIn("0, DXGI_PRESENT_RESTART |", cpp)  # the literal pinned call now comes from Choose()
-        self.assertEqual(cpp.count("is_vsync_implicit_out = r3hdvsync::Enabled() || r3hd_fg::Enabled();  // D-220 / G6-P182"), 2)
+        self.assertEqual(cpp.count("is_vsync_implicit_out = r3hdvsync::Enabled() || r3hd_fg::Enabled()"
+                                   " || r3hd_fg::HybridEnabled();"), 2)
         self.assertNotIn("is_vsync_implicit_out = false;", cpp)
         self.assertEqual(cpp.count("ResizeBuffers("), 1)
         self.assertIn("r3hdvsync::SwapChainFlags(paint_context_.r3hd_latency_flag,", cpp)

@@ -27,6 +27,14 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def require_isolation(what):
+    """D-425: this acceptance starts Tk / pythonw / setup GUI processes; a withdrawn Tk root still activates
+    itself, so it must never run on the person's input desktop. Run it under tools/r3hd_isolated_run.py."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import r3hd_isolated_run
+    r3hd_isolated_run.require_isolated_desktop(what)
 TOOLS = ROOT / "tools"
 ISCC = ROOT / "external" / "innosetup" / "ISCC.exe"
 ISS = TOOLS / "installer" / "r3hd_setup.iss"
@@ -311,6 +319,7 @@ def payload_negative(stage: Path, out: Path):
 
 
 def main(argv):
+    require_isolation("G6-P31 package acceptance")
     mode = argv[0] if argv else ""
     if mode == "payload-neg" and len(argv) == 3:
         stage, out = Path(argv[1]).resolve(), Path(argv[2]).resolve()

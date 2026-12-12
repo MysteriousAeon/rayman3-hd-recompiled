@@ -163,6 +163,101 @@ int main() {
           "closed-loop lead compensator centers Mid->Orig interval on 8333 us");
   }
 
+  // Hybrid is a separate opt-in and must use interpolated, capped Native120 sources.
+  {
+    using r3hd_fg::SelectHybrid;
+    CHECK(SelectHybrid("hybrid", "120", nullptr), "explicit hybrid uses Native120");
+    CHECK(SelectHybrid("hybrid", "120", "decoupled"), "explicit decoupled mode works");
+    CHECK(!SelectHybrid("1", "120", nullptr), "legacy conflict cannot opt in");
+    CHECK(!SelectHybrid("hybrid", nullptr, nullptr), "missing native target cannot opt in");
+    CHECK(!SelectHybrid("hybrid", "unlimited", nullptr), "unlimited sources refused");
+    CHECK(!SelectHybrid("hybrid", "240", nullptr), "untested source rate refused");
+    CHECK(!SelectHybrid("hybrid", "120", "sim_floor"), "accelerated simulation refused");
+    CHECK(!SelectHybrid("hybrid", "120", "decoupled_nointerp"), "uninterpolated sources refused");
+  }
+
+  {
+    GuardState g(r3hd_fg::kHybridSourceHz);
+    CHECK(g.ComputeHalfDelayUs() == 4167, "120 Hz source schedules the real frame half a period later");
+    for (int i = 1; i < GuardState::kCadenceLockFrames; ++i) {
+      CHECK(!g.RecordGuestCadence(true, true, 8333), "lock requires sustained 120 Hz source cadence");
+    }
+    CHECK(g.RecordGuestCadence(true, true, 8334), "120 Hz source lock acquired");
+    CHECK(!g.RecordGuestCadence(false, true, 8333), "mailbox sequence gap invalidates lock");
+    for (int i = 0; i < 12; ++i) {
+      CHECK(!g.RecordGuestCadence(true, true, 33333), "30 Hz cinematic frames pass through");
+      CHECK(!g.RecordGuestCadence(true, true, 16667), "60 Hz sources cannot re-lock hybrid");
+    }
+    g.RecordGpuSample(3200.0);
+    CHECK(g.budget_overrun_strikes_ == 1, "hybrid enforces copy/compute budget from the first sample");
+    for (uint32_t i = 0; i < GuardState::kCooldownStrike1; ++i) g.CheckBudgetAndTick();
+    CHECK(g.CheckBudgetAndTick(), "bounded cooldown allows a recovery probe");
+    g.RecordGpuSample(1350.0);
+    CHECK(g.CheckBudgetAndTick(), "low-cost samples sustain admission");
+    g.ResetForResolutionChange();
+    CHECK(!g.RecordGuestCadence(true, false, 8333), "workspace reset requires fresh history");
+  }
+
+  {
+    r3hd_fg::RenderSceneHistory scene;
+    CHECK(scene.TakeForSwap() == 0, "unmarked swap has no rendered scene");
+    scene.Record(0);
+    const uint32_t starting_scene = scene.TakeForSwap();
+    CHECK(starting_scene != 0, "first rendered image seeds history");
+    for (int i = 0; i < 20; ++i) {
+      scene.Record(0);
+      CHECK(r3hd_fg::CompatibleScenes(starting_scene, scene.TakeForSwap()), "continuous camera keeps history");
+    }
+    scene.Record(r3hd_fg::kCameraSnap);
+    const uint32_t after_cut = scene.TakeForSwap();
+    CHECK(!r3hd_fg::CompatibleScenes(starting_scene, after_cut), "continuous-cadence cut rejects midpoint");
+    scene.Record(0);
+    CHECK(r3hd_fg::CompatibleScenes(after_cut, scene.TakeForSwap()), "first new pair can recover");
+    CHECK(!r3hd_fg::CompatibleScenes(after_cut, scene.TakeForSwap()), "Bink cannot reuse the render marker");
+    CHECK(!r3hd_fg::CompatibleScenes(0, 0), "unmarked images never form a pair");
+    scene.Record(r3hd_fg::kSceneModeChange);
+    scene.TakeForSwap();
+    scene.Record(0);
+    CHECK(!r3hd_fg::CompatibleScenes(after_cut, scene.TakeForSwap()), "dropped boundary image carries forward the cut");
+  }
+
+  // G6-P196: generalized hybrid source selection and period-derived guard timing.
+  {
+    using r3hd_fg::SelectHybridSourceX2;
+    CHECK(SelectHybridSourceX2(nullptr, nullptr, nullptr, nullptr) == 0, "G6P196 default off");
+    CHECK(SelectHybridSourceX2("hybrid", nullptr, "120", nullptr) == 240, "G6P196 legacy 120->240 pair");
+    CHECK(SelectHybridSourceX2("hybrid", "144", nullptr, nullptr) == 144, "G6P196 72->144");
+    CHECK(SelectHybridSourceX2("hybrid", "180", "90", nullptr) == 180, "G6P196 90->180 with matching fps");
+    CHECK(SelectHybridSourceX2("hybrid", "165", nullptr, nullptr) == 165, "G6P196 fractional 82.5->165");
+    CHECK(SelectHybridSourceX2("hybrid", "237", nullptr, "decoupled") == 237, "G6P196 fractional 118.5->237");
+    CHECK(SelectHybridSourceX2("hybrid", "360", nullptr, nullptr) == 360, "G6P196 180->360");
+    CHECK(SelectHybridSourceX2("hybrid", "361", nullptr, nullptr) == 0, "G6P196 above range refused");
+    CHECK(SelectHybridSourceX2("hybrid", "120", nullptr, nullptr) == 0, "G6P196 120 stays on published path");
+    CHECK(SelectHybridSourceX2("hybrid", "180", "120", nullptr) == 0, "G6P196 conflicting fps refused");
+    CHECK(SelectHybridSourceX2("hybrid", "180", nullptr, "1") == 0, "G6P196 non-decoupled mode refused");
+    CHECK(SelectHybridSourceX2("hybrid", "16x", nullptr, nullptr) == 0, "G6P196 malformed output refused");
+    CHECK(SelectHybridSourceX2("1", "180", nullptr, nullptr) == 0, "G6P196 published FG cannot take output");
+
+    GuardState g120(120.0);
+    CHECK(g120.hybrid_, "G6P196 120 Hz source is hybrid");
+    CHECK(std::llabs(g120.ComputeHalfDelayUs() - 4167) <= 1, "G6P196 120 Hz half delay 4167 us");
+    CHECK(g120.MaxSourceAgeUs() == 2500.0, "G6P196 120 Hz source age keeps validated 2.5 ms");
+    GuardState g825(82.5);
+    CHECK(std::llabs(g825.ComputeHalfDelayUs() - 6061) <= 1, "G6P196 82.5 Hz half delay 6061 us");
+    CHECK(g825.MaxSourceAgeUs() == 2500.0, "G6P196 82.5 Hz source age capped at 2.5 ms");
+    GuardState g180(180.0);
+    CHECK(std::fabs(g180.MaxSourceAgeUs() - 1666.67) < 0.1, "G6P196 180 Hz source age 30% of period");
+    CHECK(std::llabs(g180.ComputeHalfDelayUs() - 2778) <= 1, "G6P196 180 Hz half delay 2778 us");
+    // A slightly slow admitted source widens the half target but never past 0.625 period.
+    GuardState gs(120.0);
+    for (int i = 0; i < 64; ++i) gs.RecordGuestCadence(true, true, 10000);
+    CHECK(gs.cadence_streak_ == GuardState::kCadenceLockFrames, "G6P196 1.2-period source locks cadence");
+    CHECK(gs.HybridHalfTargetUs() <= 8333.4 * 0.625 && gs.HybridHalfTargetUs() > 4167.0,
+          "G6P196 half target follows source but stays bounded");
+    CHECK(!gs.RecordGuestCadence(true, true, 11000), "G6P196 1.32-period interval breaks lock");
+    CHECK(gs.cadence_streak_ == 0, "G6P196 lock reset");
+  }
+
   std::printf("G6P183_FRAMEGEN_UNIT_TEST %s checks=%d failures=%d\n",
               g_fails == 0 ? "PASS" : "FAIL", g_checks, g_fails);
   return g_fails == 0 ? 0 : 1;

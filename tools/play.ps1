@@ -150,6 +150,19 @@ param(
     [ValidateSet('off', 'on')][string]$VSync = 'off',
     # D-396 / D-397: Experimental 120 Hz D3D12 midpoint frame generation (Windows D3D12 only; 60 Hz guest simulation unchanged).
     [ValidateSet('off', 'on')][string]$FrameGen = 'off',
+    # G6-P199 (D-421): the output frame rate limit, 60 (original) ... 360 or unlimited (Frame Generation off only).
+    # With -FrameGen on it is the Frame Generation output (120 ... 360; below 120 and unlimited run as 120).
+    # tools\r3hd_settings.py frame_rate_plan decides the runtime mode and every R3HD_EXP_* rate variable.
+    [ValidatePattern('^([6-9][0-9]|[12][0-9][0-9]|3[0-5][0-9]|360|unlimited)$')][string]$FrameRateLimit = '60',
+    # G6-P199 (D-421): diagnostic and research launches only. Keeps the inherited R3HD_EXP_* rate variables
+    # (R3HD_EXP_NATIVE_FPS, R3HD_EXP_NATIVE_120, ...) instead of the frame rate settings; without it a normal launch
+    # sets or clears every one of them, so a stale variable never changes what the game runs.
+    [switch]$DiagnosticRateEnvironment,
+    # Local research launch override. The Settings registry still accepts off/on.
+    [switch]$ExperimentalHybridFrameGen,
+    # G6-P196 (D-416): explicit 2x output target for the hybrid path (121..360; source = output / 2, half-integer
+    # sources for odd outputs). 0 keeps the G6-P195 Native120 -> 240 selection.
+    [ValidateRange(0, 360)][int]$ExperimentalFrameGenOutputFps = 0,
     [ValidateSet('original', 'delayed')][string]$ComboClose = 'original',
     # M44 (D-081, experimental): 'original' shows a voiced line's subtitle during gameplay only as the Xbox 360 HD
     # release does (in cinematic mode, or for the title's own short list of lines); 'all' lets the title's own
@@ -524,14 +537,67 @@ function Get-LogCensus([string]$Session) {
     $masks = New-Object 'System.Collections.Generic.SortedSet[string]'
     $tail = New-Object 'System.Collections.Generic.Queue[string]'
     $drawScale = $null
+    $gpuAdapter = $null
+    $gpuDriver = $null
+    $gpuSelection = $null
+    $swapchain = $null
+    $lastStage = $null
+    $fgRuntime = $null
+    $errFirst = New-Object 'System.Collections.Generic.List[string]'
+    $errLast = New-Object 'System.Collections.Generic.Queue[string]'
     foreach ($file in (Get-LogFiles $Session)) {
         foreach ($line in [System.IO.File]::ReadLines($file)) {
             $census.lines++
             if ($line.Contains('] [warning] ')) { $census.warning++ }
-            elseif ($line.Contains('] [error] ')) { $census.error++ }
-            elseif ($line.Contains('] [critical] ')) { $census.critical++ }
+            elseif ($line.Contains('] [error] ') -or $line.Contains('] [critical] ')) {
+                if ($line.Contains('] [error] ')) { $census.error++ } else { $census.critical++ }
+                if ($errFirst.Count -lt 4) { $errFirst.Add($line) }
+                else { $errLast.Enqueue($line); if ($errLast.Count -gt 4) { [void]$errLast.Dequeue() } }
+            }
             if ($line.Contains(' stub=true count=1 ')) { $census.stub_imports++ }
             if ($line.Contains('M6 license ') -and $line -match ' mask=([0-9A-Fa-f]{8})') { [void]$masks.Add($Matches[1].ToUpperInvariant()) }
+            # G6-P190: capture already-logged GPU adapter, driver, swapchain, startup stage, and FrameGen runtime state.
+            if ($line.Contains('DXGI adapter: ') -and $line -match 'DXGI adapter:\s+(.+)$') {
+                $gpuAdapter = $Matches[1].Trim()
+                if (-not $lastStage -or $lastStage -eq 'host_start') { $lastStage = 'd3d12_adapter' }
+            } elseif ($line.Contains('R3HD_GPU select ') -and $line -match 'R3HD_GPU select\s+(.+)$') {
+                # G6-P199 (D-422): which adapter policy chose the GPU (high_performance, or why the OS order was kept).
+                $gpuSelection = $Matches[1].Trim()
+            } elseif ($line.Contains('DXGI driver: ') -and $line -match 'DXGI driver:\s+(\d+\.\d+\.\d+\.\d+)\b') {
+                $gpuDriver = $Matches[1]
+            } elseif ($line.Contains('M3 host_swapchain_create ') -and $line -match '\bsize=(\d+x\d+)\b') {
+                $swapchain = $Matches[1]
+                if ($lastStage -in @($null, 'host_start', 'd3d12_adapter')) { $lastStage = 'swapchain_created' }
+            } elseif ($line.Contains('M2 host_start')) {
+                if (-not $lastStage) { $lastStage = 'host_start' }
+            } elseif ($line.Contains('M2 xex_loaded')) {
+                if ($lastStage -notin @('runtime_initialized', 'launch_prepared', 'presenting', 'orderly_exit')) { $lastStage = 'xex_loaded' }
+            } elseif ($line.Contains('M2 runtime_initialized')) {
+                if ($lastStage -notin @('launch_prepared', 'presenting', 'orderly_exit')) { $lastStage = 'runtime_initialized' }
+            } elseif ($line.Contains('M2 launch_prepared')) {
+                if ($lastStage -notin @('presenting', 'orderly_exit')) { $lastStage = 'launch_prepared' }
+            } elseif ($line.Contains('M3 host_present count=1 ')) {
+                if ($lastStage -ne 'orderly_exit') { $lastStage = 'presenting' }
+            } elseif ($line.Contains('] Title terminated; hard-exiting process.') -or $line.Contains('] Execution complete')) {
+                $lastStage = 'orderly_exit'
+            }
+            if ($line.Contains('R3HD_FG ')) {
+                if (-not $fgRuntime) { $fgRuntime = [ordered]@{ active = $false } }
+                if ($line -match 'R3HD_FG active=1 mode=([A-Za-z0-9_]+) swapchain=(\d+x\d+)') {
+                    $fgRuntime.active = $true; $fgRuntime.mode = $Matches[1]; $fgRuntime.swapchain = $Matches[2]
+                } elseif ($line.Contains('R3HD_FG vsync_refresh_limited=1')) {
+                    $fgRuntime.vsync_refresh_limited = $true
+                } elseif ($line -match 'R3HD_FG shutdown total_orig=(\d+) total_mid=(\d+) skip_budget=(\d+) skip_cadence=(\d+) superseded=(\d+) vsync_lim=(\d+) budget_lock=(\d+)') {
+                    $fgRuntime.orig = [int]$Matches[1]; $fgRuntime.mid = [int]$Matches[2]
+                    $fgRuntime.skip_budget = [int]$Matches[3]; $fgRuntime.skip_cadence = [int]$Matches[4]
+                    $fgRuntime.vsync_lim = [int]$Matches[6]; $fgRuntime.budget_lock = [int]$Matches[7]
+                    $fgRuntime.shutdown = $true
+                } elseif ($line -match 'R3HD_FG stats window=\d+ orig=(\d+) mid=(\d+) skip_budget=(\d+) skip_cadence=(\d+) superseded=(\d+).*?vsync_lim=(\d+) budget_lock=(\d+)') {
+                    $fgRuntime.orig = [int]$Matches[1]; $fgRuntime.mid = [int]$Matches[2]
+                    $fgRuntime.skip_budget = [int]$Matches[3]; $fgRuntime.skip_cadence = [int]$Matches[4]
+                    $fgRuntime.vsync_lim = [int]$Matches[6]; $fgRuntime.budget_lock = [int]$Matches[7]
+                }
+            }
             # G6-P96 / G6-P141: M15 draw_scale records the actual renderer scale after device capability clamping (early in the log).
             if ($line.Contains('M15 draw_scale ') -and $line -match '\bM15 draw_scale x=(\d{1,2}) y=(\d{1,2}) as_requested=(true|false)\b') {
                 $dx = 0; $dy = 0
@@ -550,6 +616,18 @@ function Get-LogCensus([string]$Session) {
     }
     $census.guest_license_masks = @($masks)
     if ($drawScale) { $census.draw_scale = $drawScale }
+    if ($gpuAdapter) { $census.gpu_adapter = $gpuAdapter }
+    if ($gpuDriver) { $census.gpu_driver = $gpuDriver }
+    if ($gpuSelection) { $census.gpu_selection = $gpuSelection }
+    if ($swapchain) { $census.swapchain = $swapchain }
+    if ($lastStage) { $census.last_stage = $lastStage }
+    if ($fgRuntime) { $census.frame_gen_runtime = $fgRuntime }
+    if ($errFirst.Count -gt 0) {
+        $errs = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($e in $errFirst) { $errs.Add($e) }
+        foreach ($e in $errLast.ToArray()) { $errs.Add($e) }
+        $census.error_lines = @($errs)
+    }
     # M11: first-chance host exceptions seen by the vectored handler (m2_faults.log). Thread naming (406D1388)
     # and the guest-raise transport (E0473458) are routine; any other code is listed, because fail-fast codes
     # such as C0000374 never reach the last-chance crash record. Symbolise with tools/m11_symbolize.py.
@@ -625,7 +703,7 @@ $controller = $null
 # -SettingsFile its preset values are the parameter defaults above (m27_settings_regression.py keeps them equal).
 if ($true) {
     $settingParams = [ordered]@{ Revisit = 'revisit'; Pacing = 'pacing'; Display = 'display'; Cursor = 'cursor'; SaveClock = 'save_clock'; GameLanguage = 'game_language';
-        RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; WindowSize = 'window_size'; ComboClose = 'combo_close';
+        RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; FrameRateLimit = 'frame_rate_limit'; WindowSize = 'window_size'; ComboClose = 'combo_close';
         Diagnostics = 'diagnostics'; GameplaySubtitles = 'gameplay_subtitles'; HudToggle = 'hud_toggle'; DiscordPresence = 'discord_presence'; DualSenseLight = 'dualsense_light'; DualSenseTrigger = 'dualsense_trigger';
         DualSenseTriggerStrength = 'dualsense_trigger_strength'; DualSenseSpeaker = 'dualsense_speaker'; DualSenseSpeakerVolume = 'dualsense_speaker_volume'; MouseCamera = 'mouse_camera'; MouseSensitivity = 'mouse_sensitivity'; MouseButtons = 'mouse_buttons'; ButtonPrompts = 'controller_prompts' }
     $resolverArgs = @((Join-Path $PSScriptRoot 'r3hd_settings.py'), 'resolve')
@@ -648,6 +726,56 @@ if ($true) {
     $presetWarnings = @($resolved.warnings)
     $keyboard = $resolved.keyboard
     $controller = $resolved.controller
+    $ratePlan = $resolved.frame_rate
+}
+$effectiveFrameGen = $FrameGen
+# G6-P199 (D-421): the frame rate settings decide the rate variables unless a research or diagnostic launch asks to
+# keep the inherited ones (-ExperimentalHybridFrameGen, -DiagnosticRateEnvironment): those keep the earlier behaviour.
+$rateSource = $(if ($ExperimentalHybridFrameGen -or $DiagnosticRateEnvironment) { 'diagnostic_environment' } else { 'settings' })
+$rateEnvNames = @('R3HD_EXP_FRAMEGEN', 'R3HD_EXP_FRAMEGEN_OUTPUT_FPS', 'R3HD_EXP_NATIVE_FPS', 'R3HD_EXP_NATIVE_120',
+    'R3HD_EXP_NATIVE_120_SKEL')
+# Research and A/B switches that change native or frame generation behaviour; cleared in a normal launch.
+$rateDiagNames = @('R3HD_EXP_NATIVE_120_ALPHA', 'R3HD_EXP_NATIVE_120_SKEL_PROBE', 'R3HD_EXP_NATIVE_RAND_REPLAY',
+    'R3HD_EXP_NATIVE_ZERO_CLOCK', 'R3HD_EXP_NATIVE_UNLIMITED_VBLANK_SPIN', 'R3HD_EXP_NATIVE_VBLANK_PULLIN',
+    'R3HD_EXP_NATIVE_WRITE_CENSUS', 'R3HD_EXP_NATIVE_CENSUS_WRITEWATCH', 'R3HD_EXP_NATIVE_CENSUS_WATCH',
+    'R3HD_EXP_NATIVE_CENSUS_DUMP', 'R3HD_EXP_FRAMEGEN_HIDDEN_TEST')
+if (-not $ratePlan) { throw 'Settings resolver gave no frame rate plan (tools\r3hd_settings.py frame_rate_plan).' }
+$rateMode = $(if ($rateSource -eq 'settings') { [string]$ratePlan.mode } else { 'diagnostic_environment' })
+# G6-P199 (D-424): generalized Frame Generation (above 120 FPS) shows its generated frames only with V-Sync off, so a
+# normal launch applies the resolver's effective V-Sync (the stored choice is kept in settings.json). A research or
+# diagnostic launch keeps the V-Sync it was given, as before.
+$storedVSync = $VSync
+$vsyncForced = $false
+if ($rateSource -eq 'settings' -and $resolved.forced -and $resolved.forced.PSObject.Properties['display_vsync']) {
+    $VSync = [string]$resolved.effective.display_vsync
+    $vsyncForced = $true
+}
+# The exact rate variables a normal launch gives the game (a $null value removes an inherited one). -DryRun prints this
+# table and the launch applies the same table, so a dry run shows what the game receives.
+$rateEnv = [ordered]@{}
+if ($rateSource -eq 'settings') {
+    foreach ($name in $rateDiagNames) { $rateEnv[$name] = $null }
+    foreach ($name in $rateEnvNames) {
+        $value = [string]$ratePlan.env.$name
+        $rateEnv[$name] = $(if ($value) { $value } else { $null })
+    }
+}
+if ($rateSource -eq 'settings' -and $ratePlan.mode -in @('fg', 'fg_legacy120')) { $effectiveFrameGen = 'on' }
+if ($ExperimentalFrameGenOutputFps -ne 0 -and -not $ExperimentalHybridFrameGen) {
+    throw '-ExperimentalFrameGenOutputFps requires -ExperimentalHybridFrameGen.'
+}
+if ($ExperimentalHybridFrameGen) {
+    $hybridModeOk = -not $env:R3HD_EXP_NATIVE_120 -or $env:R3HD_EXP_NATIVE_120 -cin @('0', 'off', 'decoupled')
+    if ($ExperimentalFrameGenOutputFps -ne 0) {
+        $hybridNativeOk = -not $env:R3HD_EXP_NATIVE_FPS -or
+            ($env:R3HD_EXP_NATIVE_FPS -match '^[0-9]+$' -and 2 * [int]$env:R3HD_EXP_NATIVE_FPS -eq $ExperimentalFrameGenOutputFps)
+        if ($FrameGen -ne 'off' -or $ExperimentalFrameGenOutputFps -lt 121 -or -not $hybridNativeOk -or -not $hybridModeOk) {
+            throw '-ExperimentalFrameGenOutputFps needs FrameGen off, 121..360, a matching or unset R3HD_EXP_NATIVE_FPS and the decoupled research mode.'
+        }
+    } elseif ($FrameGen -ne 'off' -or $env:R3HD_EXP_NATIVE_FPS -cne '120' -or -not $hybridModeOk) {
+        throw '-ExperimentalHybridFrameGen requires FrameGen off and the decoupled Native120 research configuration.'
+    }
+    $effectiveFrameGen = 'hybrid'
 }
 # M32: the keyboard map's runtime arguments. A keybind_* setting named in -ExtraArgs replaces the map's for that input
 # (explicit wins); a combination with a modifier there ("Shift+Up") needs the runtime's exact modifier matching.
@@ -828,8 +956,10 @@ if ($DryRun) {
     Write-Host "beam color : $BeamColor"
     Write-Host "lockon far : $LockonColor"
     Write-Host "crown cut  : $CrownCutout"
-    Write-Host "v-sync     : $VSync"
-    Write-Host "frame gen  : $FrameGen"
+    Write-Host ("v-sync     : $VSync" + $(if ($vsyncForced -and $storedVSync -ne $VSync) { " (stored $storedVSync; off while Frame Generation is above 120 FPS)" } else { '' }))
+    Write-Host ("rate env   : " + $(if ($rateSource -eq 'settings') { (@($rateEnv.Keys | ForEach-Object { "$_=$(if ($null -eq $rateEnv[$_]) { '(unset)' } else { $rateEnv[$_] })" }) -join ' ') } else { 'inherited (-DiagnosticRateEnvironment / research switch)' }))
+    Write-Host ("frame rate : limit=$FrameRateLimit mode=$rateMode" + $(if ($rateSource -eq 'settings') { " output=$($ratePlan.output_fps) source=$($ratePlan.source_fps)" } else { ' (inherited R3HD_EXP_* rate variables)' }))
+    Write-Host ("frame gen  : $effectiveFrameGen" + $(if ($ExperimentalHybridFrameGen) { " output_fps=$(if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 })" } else { '' }))
     Write-Host "gameplay sub: $GameplaySubtitles"
     Write-Host "hud toggle  : $HudToggle"
     Write-Host "dualsense  : light=$DualSenseLight trigger=$DualSenseTrigger strength=$DualSenseTriggerStrength speaker=$DualSenseSpeaker speaker_volume=$DualSenseSpeakerVolume"
@@ -858,15 +988,16 @@ New-Item -ItemType Directory -Path $session, $user, $cache -Force | Out-Null
 # Written before the launch so the selected licence mode is on record even if this script is interrupted.
 # G6-P177 (D-393): supervisor_pid is this script's own process, so the RecompLauncher Settings relay can follow the
 # exact session supervisor of this home (r3hd_portable.py recomplauncher_settings) instead of any r3hd.exe.
-[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; display_vsync = $VSync; frame_gen = $FrameGen; combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
+[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; display_vsync = $VSync; display_vsync_preference = $storedVSync; frame_gen = $effectiveFrameGen; frame_rate_limit = $FrameRateLimit; frame_rate_mode = $rateMode; frame_rate_output_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.output_fps } else { $null }); frame_rate_source_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.source_fps } else { $null }); frame_gen_output_fps = $(if ($ExperimentalHybridFrameGen) { if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 } } else { $null }); combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $session 'launch.json') -Encoding UTF8
 $testOnly = 'R3HD_NONINTRUSIVE', 'R3HD_TEST_SECONDS', 'R3HD_INPUT_SCHEDULE', 'R3HD_INPUT_FOLLOW', 'R3HD_M5_CAPTURE',
     'R3HD_FRAME_REQUEST', 'R3HD_AUDIO_CAPTURE', 'R3HD_AUDIO_AFTER', 'R3HD_M5_VB_RESIDENCY_CACHE', 'R3HD_PLAY', 'R3HD_TRIAL',
-    'R3HD_FRAME_TRACE', 'R3HD_VBLANK_SPIN_US', 'R3HD_TEST_WORLD_END', 'R3HD_TEST_COMBO_CLOSE', 'R3HD_TEST_COMBO_PLAYTEST', 'R3HD_TEST_COMBO_CAPTURE', 'R3HD_TEST_SKY_CLEAR', 'R3HD_TEST_CROWN_BLEND', 'R3HD_TEST_G6P89_SCALE_3_2',
+    'R3HD_FRAME_TRACE', 'R3HD_VBLANK_SPIN_US', 'R3HD_TEST_WORLD_END', 'R3HD_TEST_COMBO_CLOSE', 'R3HD_TEST_COMBO_PLAYTEST', 'R3HD_TEST_COMBO_CAPTURE', 'R3HD_TEST_SKY_CLEAR', 'R3HD_TEST_CROWN_BLEND', 'R3HD_TEST_G6P89_SCALE_3_2', 'R3HD_HUD_INPUT_TEST',
     'R3HD_SAVE_FAULT', 'R3HD_SAVE_COMMIT', 'R3HD_CURSOR', 'R3HD_TIMEZONE',
     'R3HD_M22_DRAW_TRACE', 'R3HD_M22_AUDIO', 'R3HD_AUDIO_AUDIBLE', 'R3HD_M24_EVENTS', 'R3HD_DIAGNOSTICS', 'R3HD_KEYMAP_TEST', 'R3HD_PADMAP_TEST', 'R3HD_PAD_MAP', 'R3HD_DISCORD', 'R3HD_DS_LIGHT', 'R3HD_DS_TRIGGER', 'R3HD_DS_TRIGGER_STRENGTH', 'R3HD_DS_SPEAKER', 'R3HD_DS_SPEAKER_VOLUME', 'R3HD_ACH_TEXT',
     'R3HD_PCSET_TEST', 'R3HD_PCSET_HOME', 'R3HD_PCSET_PYTHON', 'R3HD_PCSET_TOOLS', 'R3HD_PCSET_SESSION', 'R3HD_PCSET_SETTINGS_APP', 'R3HD_BUTTON_PROMPTS', 'R3HD_BUTTON_PROMPTS_PLAN', 'R3HD_BUTTON_PROMPTS_TEST', 'R3HD_BUTTON_PROMPTS_EFFECTIVE',
-    'R3HD_EXP_FRAMEGEN_CAPTURE_DIR', 'R3HD_EXP_FRAMEGEN_MODE', 'R3HD_FG_SPIN_US'
+    'R3HD_EXP_FRAMEGEN_CAPTURE_DIR', 'R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT', 'R3HD_EXP_FRAMEGEN_MODE', 'R3HD_FG_SPIN_US',
+    'R3HD_EXP_NATIVE_120_CAPTURE_DIR', 'R3HD_EXP_NATIVE_120_CAPTURE_START', 'R3HD_EXP_NATIVE_120_CAPTURE_COUNT'
 $saved = @{}
 foreach ($name in $testOnly) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null) }
 $env:R3HD_PLAY = '1'
@@ -925,8 +1056,16 @@ $savedCrownCutout = $env:R3HD_CROWN_CUTOUT
 $env:R3HD_CROWN_CUTOUT = $CrownCutout
 $savedDisplayVSync = $env:R3HD_DISPLAY_VSYNC
 $env:R3HD_DISPLAY_VSYNC = $VSync
-$savedExpFrameGen = $env:R3HD_EXP_FRAMEGEN
-$env:R3HD_EXP_FRAMEGEN = $(if ($FrameGen -eq 'on') { '1' } else { $null })
+$savedRateEnv = @{}
+foreach ($name in $rateEnvNames + $rateDiagNames) { $savedRateEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
+if ($rateSource -eq 'settings') {
+    # G6-P199 (D-421): every rate variable comes from the plan's table (see $rateEnv); research switches are cleared.
+    foreach ($name in $rateEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $rateEnv[$name]) }
+} else {
+    $env:R3HD_EXP_FRAMEGEN = $(if ($FrameGen -eq 'on') { '1' } else { $null })
+    if ($ExperimentalHybridFrameGen) { $env:R3HD_EXP_FRAMEGEN = 'hybrid' }
+    $env:R3HD_EXP_FRAMEGEN_OUTPUT_FPS = $(if ($ExperimentalHybridFrameGen -and $ExperimentalFrameGenOutputFps -ne 0) { [string]$ExperimentalFrameGenOutputFps } else { $null })
+}
 $savedComboClose = $env:R3HD_COMBO_CLOSE
 $env:R3HD_COMBO_CLOSE = $ComboClose
 $savedGameplaySubs = $env:R3HD_GAMEPLAY_SUBTITLES
@@ -1026,7 +1165,7 @@ try {
     $env:R3HD_LOCKON_COLOR = $savedLockonColor
     $env:R3HD_CROWN_CUTOUT = $savedCrownCutout
     $env:R3HD_DISPLAY_VSYNC = $savedDisplayVSync
-    $env:R3HD_EXP_FRAMEGEN = $savedExpFrameGen
+    foreach ($name in $savedRateEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedRateEnv[$name]) }
     $env:R3HD_COMBO_CLOSE = $savedComboClose
     $env:R3HD_GAMEPLAY_SUBTITLES = $savedGameplaySubs
     $env:R3HD_HUD_TOGGLE = $savedHudToggle
@@ -1061,7 +1200,9 @@ if ($startError) {
         pacing = $Pacing
         game_language = $GameLanguage
         display_vsync = $VSync
-        frame_gen = $FrameGen
+        frame_gen = $effectiveFrameGen
+        frame_rate_limit = $FrameRateLimit
+        frame_rate_mode = $rateMode
         mods = $modsText
         dev_overlay = $devText
         attempted = $started.ToString('o')
@@ -1108,7 +1249,9 @@ if ($startError) {
         lockon_far_color = $LockonColor
         crown_cutout = $CrownCutout
         display_vsync = $VSync
-        frame_gen = $FrameGen
+        frame_gen = $effectiveFrameGen
+        frame_rate_limit = $FrameRateLimit
+        frame_rate_mode = $rateMode
         combo_close = $ComboClose
         gameplay_subtitles = $GameplaySubtitles
         hud_toggle = $HudToggle

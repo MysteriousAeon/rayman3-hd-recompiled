@@ -69,7 +69,7 @@ def resolver_checks():
           prefs == {"display", "window_size", "render_scale", "cursor", "save_clock", "diagnostics",
                       "gameplay_subtitles", "game_language", "ui_language", "discord_presence", "dualsense_light",
                       "dualsense_trigger", "dualsense_trigger_strength", "dualsense_speaker", "dualsense_speaker_volume", "mouse_camera", "mouse_sensitivity",
-                      "mouse_buttons", "controller_prompts", "display_vsync", "frame_gen", "hud_toggle"})  # independent Settings preferences (D-138: mouse; D-220: V-Sync; D-301: HUD toggle; D-397: framegen)
+                      "mouse_buttons", "controller_prompts", "display_vsync", "frame_gen", "frame_rate_limit", "hud_toggle"})  # independent Settings preferences (D-138: mouse; D-220: V-Sync; D-301: HUD toggle; D-397: framegen; D-421: frame rate limit)
     check("registry: the corrections stay preset settings; HD+ = layer_coords separate, texture_orient corrected (M43)",
           rs.scope(S["layer_coords"]) == rs.scope(S["texture_orient"]) == "preset"
           and S["layer_coords"]["hdplus"] == "separate" and S["texture_orient"]["hdplus"] == "corrected")
@@ -263,7 +263,7 @@ def static_checks():
     pallow = json.loads((ROOT / "config" / "release" / "payload_allowlist.json").read_text(encoding="utf-8"))
     check("payload: the launcher is staged to app/r3hd_launcher.exe with the launcher_native role",
           defn["launcher"]["dest"] == engine.LAUNCHER == "app/r3hd_launcher.exe"
-          and pallow["binaries"].get("app/r3hd_launcher.exe") == "launcher_native" and defn["version"].startswith(("0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0", "0.35.0", "0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0")))
+          and pallow["binaries"].get("app/r3hd_launcher.exe") == "launcher_native" and defn["version"].startswith(("0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0", "0.35.0", "0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0", "1.6.0")))
     bat = (TOOLS / "build_milestone8.bat").read_text(encoding="utf-8")
     check("build: launcher built before the regressions, this regression in the build",
           "call tools\\launcher\\build_launcher.bat || exit /b 1" in bat and "python tools\\m30_launcher_regression.py || exit /b 1" in bat
@@ -444,7 +444,8 @@ def launcher_checks(keep, skip_runtime=False):
                       "profile, the button prompts (below it, left column), the score HUD key (under them), Display, then "
                       "gameplay subtitles (moved under Display), then Mouse; no correction is on it",
                       d["c1"].get("setting.red_correction") == "bypass enabled=1"
-                      and order[:4] == ["profile", "controller_prompts", "hud_toggle", "display"]
+                      and order[:7] == ["profile", "controller_prompts", "hud_toggle", "frame_rate_limit", "frame_rate_limit_entry", "frame_gen",
+                                     "display"]  # D-421
                       and d["c1"].get("setting.hud_toggle") == "off enabled=1" and "render_scale" in order and "gameplay_subtitles" in order
                       and "mouse_camera" in order and not {"combo_close", "red_correction", "sky_clear", "lit_uv_scroll", "power_swirl", "beam_color",
                                     "lockon_far_color", "crown_cutout"} & set(order)

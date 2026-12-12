@@ -12,7 +12,9 @@
 #include "r3hd_discord.h"
 #include "r3hd_pc_settings.h"
 #include "r3hd_hud_toggle.h"
+#include <fstream>
 #include <limits>
+#include <thread>
 void R3hdSwirlInitialize();
 #ifdef R3HD_PRIVATE_CAPTURE
 #include "trailer_capture_input.h"
@@ -24,6 +26,7 @@ class R3hdApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+    M2InstallEarlyCrashHandler();
     return std::unique_ptr<R3hdApp>(new R3hdApp(ctx, "r3hd", PPCImageConfig));
   }
   void OnPostInitLogging() override { M2InstallCrashHandler(); REXLOG_INFO("M2 host_start"); R3hdSwirlInitialize(); M9SelectLicenseMode(); }
@@ -149,6 +152,7 @@ class R3hdApp : public rex::ReXApp {
       r3hd_hud::state.Focus(window()->HasFocus());
       window()->AddListener(hud_input_.get());
       window()->AddInputListener(hud_input_.get(), std::numeric_limits<size_t>::max());
+      StartHudInputTest();
     }
 #ifdef R3HD_PRIVATE_CAPTURE
     if (window()) {
@@ -183,6 +187,10 @@ class R3hdApp : public rex::ReXApp {
     capture_input_.reset();
     trailer_capture::state.Focus(false);
 #endif
+    if (hud_test_.joinable()) {
+      hud_test_.request_stop();
+      hud_test_.join();
+    }
     if (window() && hud_input_) {
       window()->RemoveInputListener(hud_input_.get());
       window()->RemoveListener(hud_input_.get());
@@ -243,6 +251,41 @@ class R3hdApp : public rex::ReXApp {
 #endif
   r3hd::DiscordPresence discord_;
   std::shared_ptr<r3hd_hud::Input> hud_input_;  // D-301: null unless hud_toggle is on
+  std::jthread hud_test_;
+  // G6-P189: hidden-test-only F5/focus bridge (R3HD_NONINTRUSIVE + R3HD_HUD_INPUT_TEST). Calls the exact
+  // production r3hd_hud::Input callbacks on the UI thread; never dispatches OS input or changes desktop focus.
+  void StartHudInputTest() {
+    const char* path = std::getenv("R3HD_HUD_INPUT_TEST");
+    if (!path || !std::getenv("R3HD_NONINTRUSIVE") || !hud_input_) return;
+    std::weak_ptr<r3hd_hud::Input> weak = hud_input_;
+    hud_test_ = std::jthread([this, weak, path = std::string(path)](std::stop_token stop) {
+      unsigned last = 0;
+      while (!stop.stop_requested()) {
+        std::ifstream in(path);
+        unsigned seq = 0; int value = 0; std::string op;
+        if ((in >> seq >> op >> value) && seq > last) {
+          last = seq;
+          app_context().CallInUIThread([this, weak, seq, op, value] {
+            auto input = weak.lock();
+            if (!input) return;
+            bool handled = false;
+            if (op == "focus") {
+              rex::ui::UISetupEvent e(window(), false);
+              if (value) input->OnGotFocus(e); else input->OnLostFocus(e);
+            } else if (op == "down" || op == "up") {
+              rex::ui::KeyEvent e(window(), rex::ui::VirtualKey::kF5, 1, value != 0,
+                                  false, false, false, false);
+              if (op == "up") input->OnKeyUp(e); else input->OnKeyDown(e);
+              handled = e.is_handled();
+            }
+            REXLOG_INFO("R3HD hud_input_test seq={} op={} value={} handled={} hidden={}",
+                        seq, op, value, handled, r3hd_hud::state.Hidden());
+          });
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+    });
+  }
   rex::ui::ImGuiDrawer* pcset_drawer_ = nullptr;
   r3hd_pcset::Panel* pcset_ = nullptr;  // D-139: deletes itself when it closes (ImGuiDialog)
   r3hd_pcset::Host pcset_host_;

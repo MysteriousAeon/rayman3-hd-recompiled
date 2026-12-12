@@ -24,7 +24,10 @@ from r3hd_portable_lgpl_regression import pe_fixture
 
 # G6-P162 retained schema (2026-11-26) and the live revision retrieved for G6-P170 (2026-12-05).
 SDK_SHA256S = {"934a222fad604a6bd3e76929a72e62f40e58290a735c4ffda1b94c26b9fd5dbd",
-               "f4278dd536a746367b8346be8aa5f5654ca6b6eb261383e1577d5747b5b03d34"}
+               "f4278dd536a746367b8346be8aa5f5654ca6b6eb261383e1577d5747b5b03d34",
+               # G6-P200: live 2026-12-12; vs f4278dd5 only description text and two optional properties
+               # (games[].console, retroachievements); the manifest validates unchanged
+               "2aa7108f445df95a85c143f6dac6a1bd1eeea22589dfefd1d5865dfa6cc66144"}
 XEX = b"Synthetic executable content, used only for the intake hashes."
 SCRIPT = "app/tools/play.ps1"
 TEST_FLAGS = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0

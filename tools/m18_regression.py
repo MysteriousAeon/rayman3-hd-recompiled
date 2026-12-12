@@ -32,12 +32,27 @@ def read(path: Path) -> str:
 # --- hook configuration --------------------------------------------------------------------------------------------
 compat = tomllib.loads(read(ROOT / "config/rexglue/r3hd_compat.toml"))["midasm_hook"]
 by_name = {hook["name"]: hook for hook in compat}
-check(sorted(by_name) == ["ComboCountdownTest", "ComboTimedCloseTest", "HudScoreGate", "M18RevisitRedirect", "M18TestWorldEnd",
-                         "SkyClearTest"],
-      "the file holds the two M18 hooks, the two private Combo experiments, the private sky clear diagnostic and the "
-      "D-301 score HUD toggle only")
+expected_hooks = {
+    "ComboCountdownTest", "ComboTimedCloseTest", "HudBossHealthGate", "HudPlayerHealthGate",
+    "HudScoreGate", "M18RevisitRedirect", "M18TestWorldEnd", "SkyClearTest",
+    # Native high-FPS research branch, D-405 through D-410.
+    "Native120StepFloor", "Native120SimGate", "Native120TimerGate", "Native120PreRender",
+    "Native120PostRender", "Native120PostGpuGate", "Native120HudUpdateGate",
+    "Native120MenuUpdateGate", "Native120MenuAnimGate", "Native120InputEdgeGate",
+    "Native120SkelColorPre", "Native120SkelShadowPre",
+    # G6-P197 (D-419): CRT rand() seed probe for render-only random-stream replay.
+    "Native120RandSeedProbe",
+}
+check(set(by_name) == expected_hooks and len(compat) == len(expected_hooks),
+      "compatibility hook allowlist is exact and has no duplicate names")
 check(by_name.get("HudScoreGate") == dict(address=0x821A0158, name="HudScoreGate", registers=["r11"]),
       "score HUD toggle (D-301, E-359): site 821A0158, r11 only, no return / jump flag")
+check(by_name.get("HudPlayerHealthGate") == dict(address=0x821E4F3C, name="HudPlayerHealthGate", registers=["r11"]),
+      "player health bar HUD toggle (G6-P189): site 821E4F3C, r11 only, no return / jump flag")
+check(by_name.get("HudBossHealthGate") == dict(address=0x821E5C40, name="HudBossHealthGate", registers=["r11"]),
+      "boss health bar HUD toggle (G6-P189): site 821E5C40, r11 only, no return / jump flag")
+check(by_name.get("Native120RandSeedProbe") == dict(address=0x826BA5D0, name="Native120RandSeedProbe",
+      registers=["r3"]), "rand seed probe (G6-P197): after _getptd in sub_826BA5C0, r3 only, no return / jump flag")
 check(by_name.get("SkyClearTest") == dict(address=0x821C354C, name="SkyClearTest", registers=["r7"]),
       "sky clear diagnostic (E-350): site 821C354C, r7 only, no return / jump flag")
 check(by_name.get("ComboCountdownTest") == dict(address=0x8219F2D8, name="ComboCountdownTest",
@@ -68,6 +83,9 @@ if image.is_file():
           "82102CC4 is a register move out of r3, the first use of the requested name")
     check(word(0x821C3548) == 0x38E00000 and word(0x821C354C) >> 26 == 32 and (word(0x821C354C) >> 21) & 31 == 3
           and word(0x821C3550) == 0x38C0001F, "821C354C follows li r7, 0 in the scene clear and does not touch r7")
+    check(word(0x821A0158) == 0x2F0B0000, "821A0158 is cmpwi cr6, r11, 0 in score/Combo draw entry")
+    check(word(0x821E4F3C) == 0x2B0B0000, "821E4F3C is cmplwi cr6, r11, 0 in player health bar draw entry")
+    check(word(0x821E5C40) == 0x2B0B0000, "821E5C40 is cmplwi cr6, r11, 0 in boss health bar draw entry")
 
 # --- generated code (skipped before the first codegen) -------------------------------------------------------------
 generated = W / "generated" / "default"
@@ -91,12 +109,18 @@ if sources:
         _, text, at = calls["M18TestWorldEnd("][0]
         check(text[at:at + 120].startswith("\tM18TestWorldEnd(ctx.r3);") and "ctx.r30.u64 = ctx.r3.u64;" in text[at:at + 120],
               "the test trigger runs before the name in r3 is first used")
-    hud = [(path, m.start()) for path in sources for m in re.finditer(r"^\tHudScoreGate\(ctx\.r11\);", read(path), re.M)]
-    check(len(hud) == 1, "the score HUD toggle is called from exactly one place")
-    if len(hud) == 1:
-        text = read(hud[0][0])
-        check("DEFINE_REX_FUNC(sub_821A0128)" in text[max(0, hud[0][1] - 4000):hud[0][1]],
-              "the score HUD toggle runs in the score / Combo draw entry sub_821A0128")
+    for hook_name, func_name, desc in (
+        ("HudScoreGate", "sub_821A0128", "score / Combo draw entry"),
+        ("HudPlayerHealthGate", "sub_821E4F10", "player health bar draw entry"),
+        ("HudBossHealthGate", "sub_821E5C20", "boss health bar draw entry"),
+    ):
+        hits = [(path, m.start()) for path in sources
+                for m in re.finditer(rf"^\t{hook_name}\(ctx\.r11\);", read(path), re.M)]
+        check(len(hits) == 1, f"{hook_name} is called from exactly one place")
+        if len(hits) == 1:
+            text = read(hits[0][0])
+            check(f"DEFINE_REX_FUNC({func_name})" in text[max(0, hits[0][1] - 4000):hits[0][1]],
+                  f"{hook_name} runs in the {desc} {func_name}")
     sky = [(path, m.start()) for path in sources for m in re.finditer(r"^	SkyClearTest\(ctx\.r7\);", read(path), re.M)]
     check(len(sky) == 1, "the sky clear diagnostic is called from exactly one place")
     if len(sky) == 1:
@@ -134,17 +158,22 @@ check("const PPCContext saved = *ctx;" in redirect_body and "*ctx = saved;" in r
 check(all(word not in section for word in ("0x82836F64", "0x82875F4C", "M18Store(kM18EndOfGame")),
       "highest world, end-of-game flag and the world mask are never written")
 check("achievement" not in section.lower(), "achievements are not touched")
-sky_body = section[section.index("void SkyClearTest("):section.index("void HudScoreGate(")]
-hud_body = section[section.index("void HudScoreGate("):]
-hud_body = hud_body[:hud_body.index("\n}\n") + 3]
-check(hud_body.index("if (!r3hd_hud::Enabled()) return;") < hud_body.index("M18"),
-      "score HUD toggle: off returns before reading anything")
-check("M18Store(" not in hud_body and "memcpy(M18Base()" not in hud_body
-      and re.findall(r"M18Load\((\w+)\)", hud_body) == ["0x82875F2C", "0x82876194"]
-      and re.findall(r"M18String\((\w+),", hud_body) == ["0x82C06221"],
-      "score HUD toggle reads the level name, pause and cinematic words and writes no guest memory")
-check(re.findall(r"r11\.\w+ = ", hud_body) == ["r11.u64 = "] and "if (hidden) r11.u64 = 0;" in hud_body,
-      "score HUD toggle changes only the temporary r11, and only to 0 while hidden")
+sky_body = section[section.index("void SkyClearTest("):section.index("static bool HudGateHidden(")]
+hud_section = section[section.index("static bool HudGateHidden("):]
+hud_helper = hud_section[:hud_section.index("\n}\n") + 3]
+check("M18Store(" not in hud_section and "memcpy(M18Base()" not in hud_section
+      and re.findall(r"M18Load\((\w+)\)", hud_helper) == ["0x82875F2C", "0x82876194"]
+      and re.findall(r"M18String\((\w+),", hud_helper) == ["0x82C06221"],
+      "HUD toggle helper reads the level name, pause and cinematic words and writes no guest memory")
+for gate_name, comp in (("HudScoreGate", "score"), ("HudPlayerHealthGate", "player_health"),
+                        ("HudBossHealthGate", "boss_health")):
+    g_start = hud_section.index(f"void {gate_name}(")
+    g_body = hud_section[g_start:hud_section.index("\n}\n", g_start) + 3]
+    check(g_body.index("if (!r3hd_hud::Enabled()) return;") < g_body.index("HudGateHidden"),
+          f"{gate_name}: off returns before reading anything")
+    check(re.findall(r"r11\.\w+ = ", g_body) == ["r11.u64 = "]
+          and f'if (HudGateHidden("{comp}", r11.u32, previous)) r11.u64 = 0;' in g_body,
+          f"{gate_name} changes only temporary r11 to 0 while hidden")
 state = read(ROOT / "tools/m2_host/r3hd_hud_state.h")
 check('EnabledValue(std::getenv("R3HD_HUD_TOGGLE"))' in state and '!std::strcmp(v, "f5")' in state,
       "score HUD toggle is off unless R3HD_HUD_TOGGLE=f5")

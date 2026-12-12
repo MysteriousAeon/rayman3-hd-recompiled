@@ -96,12 +96,32 @@
       "vanilla": "off",
       "hdplus": "off",
       "launcher": "VSync",
-      "decision": "D-220",
+      "forced_when": {"value": "off", "when": {"frame_gen": "on"}, "within": {"frame_rate_limit": {"from": "121", "to": "360"}},
+                      "note": "V-Sync is off while Frame Generation is above 120 FPS: generated frames are shown only with V-Sync off. Your V-Sync choice returns at 120 FPS or with Frame Generation off."},
+      "decision": "D-220, D-424",
       "why": "Windows only: host presentation of the D3D12 presenter (Present sync interval 1 with a bounded frame queue); the 60 Hz guest vblank and simulation step (D-046) are unchanged; never the SDK's guest-vblank `vsync` cvar (E-265); the Linux Vulkan presenter does not read it"
     },
+    "frame_rate_limit": {
+      "label": "Frame Rate Limit",
+      "help": "A maximum, not a guarantee. Gameplay keeps its original speed while the game reaches 60 FPS; higher limits load the GPU more.",
+      "group": "display",
+      "category": "enhancement",
+      "scope": "preference",
+      "numeric_values": {"min": 60, "max": 360, "unit": "FPS", "extra": ["unlimited"]},
+      "value_labels": {"60": "60 FPS (Original)", "unlimited": "Unlimited"},
+      "narrow_when": {"frame_gen": {"on": {"from": "120", "to": "360"}}},
+      "lenient_stored": true,
+      "vanilla": "60",
+      "hdplus": "60",
+      "ui": "left_column",
+      "slider": true,
+      "launcher": "FrameRateLimit",
+      "decision": "D-421",
+      "why": "Windows D3D12 only: the output frame rate. Frame Generation off: 60 = original presentation, 61..360 = native rendering capped there with camera, object and skeletal interpolation (D-416..D-420), unlimited = uncapped native rendering. Frame Generation on: 121..360 = generalized 2x frame generation from an exact output/2 native source, 120 = the published 60 -> 120 path; below 120 and unlimited run as 120 and the stored value is kept. The guest simulation stays on its 60 Hz grid (r3hd_settings.frame_rate_plan)"
+    },
     "frame_gen": {
-      "label": "120 Hz Frame Generation (Experimental)",
-      "help": "Generates intermediate display frames for 120 Hz presentation while gameplay simulation stays at 60 Hz. Adds ~8.5 ms display latency and may show minor artifacts on fast motion or moving HUD elements. Windows D3D12 only; applies next launch.",
+      "label": "Frame Generation (Experimental)",
+      "help": "Inserts a generated frame between rendered frames, for a Frame Rate Limit of 120 to 360 FPS: the game renders half of it (165 FPS renders 82.5) while gameplay simulation stays at 60 Hz. At 120 FPS this is the 120 Hz Frame Generation of earlier versions. Adds display latency, may show artifacts on fast motion or moving HUD elements, and pauses when the GPU lacks headroom. Above 120 FPS it turns V-Sync off; your V-Sync choice returns at 120 FPS or with it off. Windows D3D12 only; applies next launch.",
       "group": "display",
       "category": "enhancement",
       "scope": "preference",
@@ -110,8 +130,9 @@
       "vanilla": "off",
       "hdplus": "off",
       "launcher": "FrameGen",
-      "decision": "D-396, D-397",
-      "why": "Windows D3D12 only: opt-in experimental image-space optical-flow midpoint frame synthesis (120 Hz display cadence while guest simulation and vblank stay at 60 Hz); off by default in all presets and fresh installations"
+      "ui": "left_column",
+      "decision": "D-396, D-397, D-421, D-424",
+      "why": "Windows D3D12 only: opt-in experimental image-space optical-flow midpoint frame synthesis (2x the native source rate, D-416); the output rate is frame_rate_limit (120 = the published 60 -> 120 path); guest simulation stays at 60 Hz; off by default in all presets and fresh installations"
     },
     "combo_close": {
       "label": "Combo Meter Animation",
@@ -270,8 +291,8 @@
       "why": "the Xbox 360 HD release shows gameplay voice subtitles only in cinematic mode or for a fixed list of lines (title design, not a port defect)"
     },
     "hud_toggle": {
-      "label": "Score HUD toggle (F5)",
-      "help": "F5 hides or shows the score and Combo Meter. Other HUD stays.",
+      "label": "HUD Toggle (F5)",
+      "help": "Press F5 to hide or show the score, Combo Meter, and player and boss health bars.",
       "group": "corrections",
       "category": "enhancement",
       "scope": "preference",
@@ -281,9 +302,9 @@
       "vanilla": "off",
       "hdplus": "off",
       "launcher": "HudToggle",
-      "decision": "D-301",
-      "validation": "E-359 / E-360: the private trailer gate hid and restored the score panel and Combo row on a genuine Moor_00 save; E-530: the same gate and F5 rules in the normal build",
-      "why": "issue #6: a clean picture for screenshots and recordings; the title has no such option. Only the score / Combo draw has a verified visual-only gate"
+      "decision": "D-301, D-403",
+      "validation": "E-359 / E-360 / E-530: score and Combo Meter gate; E-679: extended to Rayman's health bar (0x821E4F3C) and boss health bars (0x821E5C40) across swamp_60, swamp_51, knaar_60 and lept_15 at 60 Hz and 120 Hz HD+",
+      "why": "issue #6 and G6-P189: a clean picture for screenshots and recordings; pure-draw temporary-register gates hide score, Combo Meter, and player and boss health bars without touching gameplay state"
     },
     "controller_prompts": {
       "label": "Controller button prompts",

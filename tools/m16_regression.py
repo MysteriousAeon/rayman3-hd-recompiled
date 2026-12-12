@@ -35,8 +35,20 @@ cp = read(SDK / "src/graphics/command_processor.cpp")
 header = read(SDK / "include/rex/m16_vblank.h")
 check(read(ROOT / "tools/m16_vblank.h") == header, "installed m16_vblank.h equals tools/m16_vblank.h")
 check(gs.count("m16vb::WaitForDeadline(") == 1, "vblank worker waits for the deadline")
-check(gs.count("m16vb::Late(") == 1, "vblank lateness is recorded")
-check(gs.count("m16vb::SignalVblank();") == 1, "vblank is signalled once")
+# G6-P196 (D-416): the capped native rational-grid worker is a second, exclusive vblank loop with its
+# own single Late/SignalVblank call site; the pinned loop keeps exactly one of each.
+g6p196_grid = int("G6P196 native_vblank grid=rational" in gs)
+check(g6p196_grid == 0 or ("r3hd_native120::RunCappedVblankLoop(" in gs and "return 0;" in gs),
+      "G6-P196 rational vblank loop replaces (never runs beside) the pinned loop")
+# G6-P198 (D-420): Unlimited native mode takes an exclusive timer-only branch ahead of the M16 precise
+# wait; the pinned interval, catch-up delivery and signalling stay shared.
+g6p198_unl = int("r3hd_native120::UnlimitedVblankSleepOnly()" in gs)
+check(g6p198_unl == 0 or (gs.count("r3hd_native120::SleepUntilVblank(") == 1
+      and gs.index("r3hd_native120::SleepUntilVblank(") < gs.index("} else if (m16vb::Precise() && REXCVAR_GET(vsync)) {")
+      < gs.index("m16vb::WaitForDeadline(")),
+      "G6-P198 Unlimited timer-only vblank wait is an exclusive branch before the M16 precise wait")
+check(gs.count("m16vb::Late(") == 1 + g6p196_grid, "vblank lateness is recorded")
+check(gs.count("m16vb::SignalVblank();") == 1 + g6p196_grid, "vblank is signalled once")
 check(gs.index("MarkVblank();\n            m16vb::SignalVblank();") > 0 if "MarkVblank();\n            m16vb::SignalVblank();" in gs
       else False, "the signal follows the interrupt delivery")
 check("if (m16vb::Precise() && REXCVAR_GET(vsync))" in gs, "deadline wait only with guest vsync and when selected")
@@ -45,7 +57,12 @@ check("last_frame_time += interval_ticks;" in gs and "uint64_t(double(guest_tick
       "the vblank schedule is the pinned one")
 check(cp.count("m16vb::RegisterWait(wait, is_memory, poll_reg_addr)") == 1, "register wait ends on a vblank")
 check("if (!m16vb::RegisterWait(wait, is_memory, poll_reg_addr)) {\n            rex::thread::Sleep(std::chrono::milliseconds(wait / 0x100));"
-      in cp, "the pinned register-wait sleep is kept as the fallback")
+      in cp or
+      ("const bool r3hd_m16_waited = m16vb::RegisterWait(wait, is_memory, poll_reg_addr);\n"
+       "          r3hd_native120::CpWaitEnd();\n"
+       "          if (!r3hd_m16_waited) {\n"
+       "            rex::thread::Sleep(std::chrono::milliseconds(wait / 0x100));" in cp),
+      "the pinned register-wait sleep is kept as the fallback")
 check("WaitForSingleObject(VblankEvent(), wait / 0x100)" in header, "the register wait keeps the packet's own time limit")
 check('std::getenv("R3HD_VBLANK")' in header and 'return !(e && !std::strcmp(e, "poll"));' in header,
       "the deadline wait is the default since M17 (D-046); R3HD_VBLANK=poll selects the pinned sleeps")

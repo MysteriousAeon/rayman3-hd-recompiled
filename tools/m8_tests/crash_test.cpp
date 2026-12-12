@@ -29,10 +29,28 @@ static int Describe(char* out, int size) {
   return std::snprintf(out, size, "last_entered_function=fixture_function lr=82001234 sp=70001000\n");
 }
 
+static int FaultingDescribe(char*, int) {
+  volatile int* target = nullptr;
+  *target = 2;
+  return 0;
+}
+
 int main(int argc, char** argv) {
   m8crash::Install(Describe);
   if (argc == 2 && !std::strcmp(argv[1], "ok")) return 0;
   if (argc == 2 && !std::strcmp(argv[1], "fault")) {
+    volatile int* target = nullptr;
+    *target = 1;
+    return 3;  // not reached
+  }
+  if (argc == 2 && !std::strcmp(argv[1], "terminate")) {
+    std::terminate();
+  }
+  if (argc == 2 && !std::strcmp(argv[1], "abort")) {
+    std::abort();
+  }
+  if (argc == 2 && !std::strcmp(argv[1], "recursive")) {
+    m8crash::Install(FaultingDescribe);
     volatile int* target = nullptr;
     *target = 1;
     return 3;  // not reached

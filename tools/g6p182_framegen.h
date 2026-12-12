@@ -1,9 +1,11 @@
-// G6-P182 / G6-P183: Experimental opt-in 120 Hz D3D12 image-space midpoint frame generator.
+// G6-P182 / G6-P195: Experimental opt-in D3D12 image-space midpoint frame generator.
 //
-// Strictly OFF by default (zero allocation, zero threads, zero behavior change when
-// R3HD_EXP_FRAMEGEN != "1"). Activated only by environment variable:
-//   R3HD_EXP_FRAMEGEN=1
-//   R3HD_EXP_FRAMEGEN_MODE=flow|blend|hold   (default: flow)
+// Off by default. R3HD_EXP_FRAMEGEN=1 selects the published-style 60 -> 120 path.
+// R3HD_EXP_FRAMEGEN=hybrid with R3HD_EXP_NATIVE_FPS=120 selects the 120 -> 240 prototype.
+// G6-P196: R3HD_EXP_FRAMEGEN=hybrid with R3HD_EXP_FRAMEGEN_OUTPUT_FPS=<121..360> selects a 2x output
+// target whose native source renders at exactly OUTPUT/2 (see g6p196_frame_rate_config.h).
+// R3HD_EXP_FRAMEGEN_MODE=flow|blend|hold applies to the published-style path only.
+// In hybrid mode the FG presenter exclusively paces the output.
 //
 // Architecture (D-379 / D-383 / D-386 / D-396):
 //   - Single swapchain & queue owner: all D3D12 work runs on the UI thread inside
@@ -22,9 +24,9 @@
 //           3. Present the real original frame F_k directly and advance history.
 //   - Fail-closed guards:
 //       * Skips synthesis on first frame, resolution change, non-consecutive sequence,
-//         cadence gap (<10 ms or >30 ms), occluded->visible Alt-Tab transition, or device loss.
-//       * Policy F GPU budget guard (6.5 ms) with bounded cooldown (120 frames) for transient
-//         spikes and strike lockout (3 strikes) until resolution change for sustained overruns.
+//         cadence gaps, occluded->visible Alt-Tab transitions, or device loss.
+//       * GPU budget uses a source-period-relative limit in hybrid mode and 10 ms in the
+//         published-style path, with finite cooldowns and re-probes after overruns.
 //       * V-Sync display-refresh guard: if V-Sync On blocks Present+wait > 11.5 ms for 4
 //         consecutive visible frames (e.g. 60 Hz monitor), fails closed cleanly to 60 FPS.
 //       * 4K (w > 2560) flow-pyramid cap: runs motion estimation at 1/4->1/8->1/16 while
@@ -63,6 +65,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "g6p195_scene_history.h"
+#include "g6p196_frame_rate_config.h"
 
 namespace r3hd_fg {
 
@@ -76,13 +80,63 @@ inline bool Enabled() {
   static const bool enabled = []() {
     char buf[16]{};
     DWORD n = GetEnvironmentVariableA("R3HD_EXP_FRAMEGEN", buf, sizeof(buf));
-    return n == 1 && buf[0] == '1';
+    // G6-P196: a conflicting R3HD_EXP_FRAMEGEN_OUTPUT_FPS refuses the published path too.
+    return n == 1 && buf[0] == '1' &&
+           r3hd_rate::SelectHybridOutputFromEnv().kind != r3hd_rate::HybridOutput::kRefused;
   }();
   return enabled;
 }
 
+inline constexpr int kHybridSourceHz = 120;
+inline constexpr uint32_t kLegacyHybridSourceX2 = 240;
+
+inline bool SelectHybrid(const char* fg, const char* fps, const char* native_mode) {
+  return fg && std::strcmp(fg, "hybrid") == 0 && fps && std::strcmp(fps, "120") == 0 &&
+         (!native_mode || !*native_mode || std::strcmp(native_mode, "off") == 0 ||
+          std::strcmp(native_mode, "0") == 0 || std::strcmp(native_mode, "decoupled") == 0);
+}
+
+// G6-P196: pure selection of the hybrid source rate in half-FPS units (0 = hybrid off). The
+// explicit output target takes precedence; without it only the G6-P195 120 -> 240 pair selects.
+inline uint32_t SelectHybridSourceX2(const char* fg, const char* output, const char* fps,
+                                     const char* native_mode) {
+  const r3hd_rate::HybridSelection h = r3hd_rate::SelectHybridOutput(fg, output, fps, native_mode);
+  if (h.kind != r3hd_rate::HybridOutput::kNotRequested) return h.Active() ? h.source_x2 : 0u;
+  return SelectHybrid(fg, fps, native_mode) ? kLegacyHybridSourceX2 : 0u;
+}
+
+inline uint32_t HybridSourceX2() {
+  static const uint32_t x2 = SelectHybridSourceX2(
+      std::getenv("R3HD_EXP_FRAMEGEN"), std::getenv("R3HD_EXP_FRAMEGEN_OUTPUT_FPS"),
+      std::getenv("R3HD_EXP_NATIVE_FPS"), std::getenv("R3HD_EXP_NATIVE_120"));
+  return x2;
+}
+
+inline bool HybridEnabled() { return HybridSourceX2() != 0; }
+
+// Source and output rates for logs and the presenter (exact: 82.5 for a 165 FPS output).
+inline double HybridSourceHz() { return double(HybridSourceX2()) * 0.5; }
+inline double HybridOutputHz() { return double(HybridSourceX2()); }
+
+inline bool HybridHiddenTest() {
+  static const bool enabled = [] {
+    const char* probe = std::getenv("R3HD_EXP_FRAMEGEN_HIDDEN_TEST");
+    const char* hidden = std::getenv("R3HD_NONINTRUSIVE");
+    return HybridEnabled() && hidden && std::strcmp(hidden, "1") == 0 &&
+           probe && std::strcmp(probe, "1") == 0;
+  }();
+  return enabled;
+}
+
+struct SourceFrame {
+  uint64_t sequence = 0;
+  std::chrono::steady_clock::time_point published{};
+  uint32_t scene = 0;
+};
+
 inline Mode SelectedMode() {
   static const Mode mode = []() {
+    if (HybridEnabled()) return Mode::kFlow;
     char buf[32]{};
     DWORD n = GetEnvironmentVariableA("R3HD_EXP_FRAMEGEN_MODE", buf, sizeof(buf));
     if (n == 0 || n >= sizeof(buf) || std::strcmp(buf, "flow") == 0) return Mode::kFlow;
@@ -140,6 +194,16 @@ struct Summary {
   uint32_t occluded_count = 0;
   uint32_t vsync_limited = 0;
   uint32_t budget_locked = 0;
+  // G6-P196 continuation: deferred-original paint lateness against its due time, Present call
+  // duration and measured midpoint->original spacing (hybrid presentation diagnostics).
+  int64_t orig_late_p50_us = 0;
+  int64_t orig_late_p99_us = 0;
+  int64_t orig_late_max_us = 0;
+  int64_t present_call_p99_us = 0;
+  int64_t present_call_max_us = 0;
+  int64_t mid_orig_p50_us = 0;
+  int64_t mid_orig_p99_us = 0;
+  int64_t mid_orig_max_us = 0;
 };
 
 // Pure-CPU testable state machine for Policy F budget cooldown/backoff, sustained 60 Hz cadence lock,
@@ -160,6 +224,23 @@ struct GuardState {
   static constexpr int64_t kCadenceMaxUs = 22000;
   static constexpr uint32_t kCadenceLockFrames = 8;
 
+  explicit GuardState(double source_hz = 60.0)
+      : hybrid_(source_hz != 60.0), source_period_us_(1000000.0 / source_hz),
+        guest_dt_ema_us_(source_period_us_) {}
+
+  // G6-P196 (D-416): hybrid deferral target. Half of the measured source interval, bounded to
+  // [0.5, 0.625] of the configured source period, so a slightly GPU-limited but admitted source
+  // (late-slot pull-in delivers 1.0..1.25 periods) keeps midpoint and original evenly spaced.
+  double HybridHalfTargetUs() const {
+    return std::clamp(guest_dt_ema_us_ * 0.5, source_period_us_ * 0.5, source_period_us_ * 0.625);
+  }
+  // Source publication must be fresh enough to show the midpoint well before the deferred
+  // original: 30% of the source period, capped at the validated 2.5 ms (120 Hz: 2.5 ms exactly).
+  double MaxSourceAgeUs() const { return (std::min)(2500.0, source_period_us_ * 0.30); }
+  double SourcePeriodUs() const { return source_period_us_; }
+
+  const bool hybrid_;
+  const double source_period_us_;
   std::array<double, 8> gpu_ring_{};
   uint32_t gpu_ring_pos_ = 0;
   uint32_t gpu_ring_cnt_ = 0;
@@ -171,7 +252,7 @@ struct GuardState {
   bool budget_locked_ = false;  // True while in extended strike-3+ backoff
 
   uint32_t cadence_streak_ = 0;
-  double guest_dt_ema_us_ = 16666.67;
+  double guest_dt_ema_us_;
   double lead_us_ = 0.0;
 
   uint32_t vsync_slow_streak_ = 0;
@@ -179,7 +260,8 @@ struct GuardState {
 
   void ResetCadenceLock() {
     cadence_streak_ = 0;
-    guest_dt_ema_us_ = 16666.67;
+    guest_dt_ema_us_ = source_period_us_;
+    if (hybrid_) lead_us_ = 0.0;
   }
 
   void ResetForResolutionChange() {
@@ -195,9 +277,11 @@ struct GuardState {
     ResetCadenceLock();
   }
 
-  // Returns true only when guest cadence is locked to sustained ~60 Hz.
+  // Require sustained source cadence before generating between adjacent frames.
   bool RecordGuestCadence(bool consecutive, bool has_prev, int64_t guest_dt_us) {
-    if (consecutive && has_prev && guest_dt_us >= kCadenceMinUs && guest_dt_us <= kCadenceMaxUs) {
+    const double min_us = hybrid_ ? source_period_us_ * 0.75 : kCadenceMinUs;
+    const double max_us = hybrid_ ? source_period_us_ * 1.25 : kCadenceMaxUs;
+    if (consecutive && has_prev && guest_dt_us >= min_us && guest_dt_us <= max_us) {
       if (cadence_streak_ < kCadenceLockFrames) ++cadence_streak_;
       guest_dt_ema_us_ = 0.875 * guest_dt_ema_us_ + 0.125 * double(guest_dt_us);
       return cadence_streak_ >= kCadenceLockFrames;
@@ -207,11 +291,19 @@ struct GuardState {
   }
 
   int64_t ComputeHalfDelayUs() const {
+    if (hybrid_) return int64_t(std::llround(HybridHalfTargetUs() - lead_us_));
     const int64_t target_half = std::clamp<int64_t>(int64_t(std::llround(guest_dt_ema_us_ * 0.5)), 7000, 8500);
     return std::clamp<int64_t>(target_half - int64_t(std::llround(lead_us_)), 6000, 8500);
   }
 
   void UpdateLeadUs(int64_t actual_mid_to_orig_us) {
+    if (hybrid_) {
+      const double target = HybridHalfTargetUs();
+      if (actual_mid_to_orig_us >= target * 0.6 && actual_mid_to_orig_us <= target * 1.4) {
+        lead_us_ = std::clamp(lead_us_ + (actual_mid_to_orig_us - target) * 0.125, 0.0, 800.0);
+      }
+      return;
+    }
     if (actual_mid_to_orig_us < 5000 || actual_mid_to_orig_us > 12000) return;
     const double target_half = std::clamp(guest_dt_ema_us_ * 0.5, 7000.0, 8500.0);
     const double err = double(actual_mid_to_orig_us) - target_half;
@@ -219,9 +311,10 @@ struct GuardState {
   }
 
   void RecordGpuSample(double us) {
-    if (warmup_samples_ < kWarmupSamples) {
+    const double limit = GpuLimitUs();
+    if (!hybrid_ && warmup_samples_ < kWarmupSamples) {
       ++warmup_samples_;
-      if (us <= kMaxSynthGpuBudgetUs) {
+      if (us <= limit) {
         gpu_ring_[gpu_ring_pos_ % 8] = us;
         gpu_ring_pos_ = (gpu_ring_pos_ + 1) % 8;
         gpu_ring_cnt_ = (std::min)(gpu_ring_cnt_ + 1u, 8u);
@@ -234,9 +327,11 @@ struct GuardState {
     double w = 0.0;
     for (uint32_t k = 0; k < gpu_ring_cnt_; ++k) w = (std::max)(w, gpu_ring_[k]);
     recent_gpu_worst_us_ = w;
-    if (us > kMaxSynthGpuBudgetUs) {
+    if (us > limit) {
       ++budget_overrun_strikes_;
       clean_midpoints_ = 0;
+      // Start the next sample window at slot zero, where the scan starts.
+      gpu_ring_pos_ = 0;
       gpu_ring_cnt_ = 0;
       recent_gpu_worst_us_ = 0.0;
       if (budget_overrun_strikes_ >= kMaxStrikes) {
@@ -263,8 +358,10 @@ struct GuardState {
       --budget_cooldown_;
       return false;
     }
-    return recent_gpu_worst_us_ <= kMaxSynthGpuBudgetUs;
+    return recent_gpu_worst_us_ <= GpuLimitUs();
   }
+
+  double GpuLimitUs() const { return hybrid_ ? source_period_us_ * 0.36 : kMaxSynthGpuBudgetUs; }
 
   // Returns true if this call newly tripped vsync_refresh_limited_.
   bool RecordPresentTiming(bool visible_ok, bool vsync_enabled, int64_t total_present_us) {
@@ -292,6 +389,20 @@ class Engine {
   static constexpr double kMaxSynthGpuBudgetUs = GuardState::kMaxSynthGpuBudgetUs;
 
   ~Engine() { Shutdown(); }
+
+  void InvalidateHistory() {
+    CancelPacer();
+    pending_orig_ = false;
+    has_prev_ = false;
+    has_last_guest_ = false;
+    has_last_mid_present_ = false;
+    guard_.ResetCadenceLock();
+  }
+
+  bool SkipRepaint(uint64_t seq) const {
+    return HybridEnabled() && !failed_ && !was_occluded_ && has_prev_ &&
+           seq == last_guest_seq_ && (!pending_orig_ || std::chrono::steady_clock::now() < pending_due_);
+  }
 
   void Shutdown() {
     StopPacer();
@@ -367,6 +478,10 @@ class Engine {
     }
     if (SUCCEEDED(hr)) {
       const auto p_now = std::chrono::steady_clock::now();
+      if (present_call_us >= 0) present_call_samples_.push_back(present_call_us);
+      last_present_call_us_ = present_call_us;
+      last_present_return_ = p_now;
+      has_last_present_return_ = true;
       if (current_present_is_mid_) {
         last_mid_present_tp_ = p_now;
         has_last_mid_present_ = true;
@@ -374,6 +489,7 @@ class Engine {
         const int64_t actual_us =
             std::chrono::duration_cast<std::chrono::microseconds>(p_now - last_mid_present_tp_).count();
         guard_.UpdateLeadUs(actual_us);
+        if (actual_us >= 0 && actual_us < 100000) mid_orig_samples_.push_back(actual_us);
       }
       current_present_is_mid_ = false;
       current_present_is_deferred_orig_ = false;
@@ -383,7 +499,10 @@ class Engine {
     }
     if (hr == DXGI_STATUS_OCCLUDED) {
       ++occluded_count_;
+      // The approved private desktop can submit work but has no display retirement.
+      if (HybridHiddenTest()) return false;
       was_occluded_ = true;
+      if (HybridEnabled()) InvalidateHistory();
       return false;
     }
     if (SUCCEEDED(hr)) {
@@ -412,11 +531,13 @@ class Engine {
   // to fall back to the caller's original guest_output_resource.
   Microsoft::WRL::ComPtr<ID3D12Resource> PreparePresent(
       ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12GraphicsCommandList* cl,
-      ID3D12Resource* guest_output, uint64_t guest_seq, uint64_t completed_paint_sub,
-      uint64_t current_paint_sub, bool execute_ui_drawers,
+      ID3D12Resource* guest_output, SourceFrame source, uint64_t completed_paint_sub,
+      uint64_t current_paint_sub, bool vsync_enabled,
       const std::function<void()>& await_gpu_idle, bool& summary_ready_out, Summary& summary_out) {
     summary_ready_out = false;
-    if (!Enabled() || failed_ || !guest_output) return nullptr;
+    const bool hybrid = HybridEnabled();
+    if ((!Enabled() && !hybrid) || failed_ || !guest_output) return nullptr;
+    const uint64_t guest_seq = source.sequence;
     const auto cpu_start = std::chrono::steady_clock::now();
 
     if (!pipelines_ready_) {
@@ -449,8 +570,7 @@ class Engine {
         failed_ = true;
         return nullptr;
       }
-      has_prev_ = false;
-      pending_orig_ = false;
+      InvalidateHistory();
       last_guest_seq_ = 0;
       query_valid_.fill(false);
       guard_.ResetForResolutionChange();
@@ -468,6 +588,8 @@ class Engine {
       CancelPacer();
       int64_t age_us = std::chrono::duration_cast<std::chrono::microseconds>(now - pending_orig_arrival_).count();
       if (age_us > 0 && age_us < 100000) frame_age_samples_.push_back(age_us);
+      const int64_t late_us = std::chrono::duration_cast<std::chrono::microseconds>(now - pending_due_).count();
+      if (late_us > -100000 && late_us < 100000) orig_late_samples_.push_back(late_us);
       std::swap(prev_idx_, curr_idx_);
       has_prev_ = true;
       ++orig_presents_;
@@ -488,22 +610,48 @@ class Engine {
 
     // Case 3: A NEW guest frame arrived!
     if (pending_orig_) {
+      if (hybrid) {
+        LogCadenceEvent("supersede", guest_seq, hybrid ? source.published : now, now,
+                        std::chrono::duration_cast<std::chrono::microseconds>(pending_due_ - now).count());
+      }
       pending_orig_ = false;
       CancelPacer();
       std::swap(prev_idx_, curr_idx_);
       has_prev_ = true;
       ++mid_superseded_;
+      if (hybrid) InvalidateHistory();
     }
 
+    const auto guest_tp = hybrid ? source.published : now;
     int64_t guest_dt_us = 0;
     if (has_last_guest_) {
-      guest_dt_us = std::chrono::duration_cast<std::chrono::microseconds>(now - last_guest_tp_).count();
+      guest_dt_us = std::chrono::duration_cast<std::chrono::microseconds>(guest_tp - last_guest_tp_).count();
     }
-    last_guest_tp_ = now;
+    last_guest_tp_ = guest_tp;
     has_last_guest_ = true;
 
     const bool consecutive = (last_guest_seq_ != 0 && guest_seq == last_guest_seq_ + 1);
     last_guest_seq_ = guest_seq;
+
+    const bool scene_ok = CompatibleScenes(last_source_scene_, source.scene);
+    const bool was_locked = guard_.cadence_streak_ >= GuardState::kCadenceLockFrames;
+    const bool cadence_ok = guard_.RecordGuestCadence(consecutive, has_prev_, guest_dt_us);
+    if (hybrid && was_locked && !cadence_ok) {
+      LogCadenceEvent(consecutive ? "interval" : "gap", guest_seq, guest_tp, now, 0, guest_dt_us);
+    }
+    if (has_prev_ && last_source_scene_ != source.scene) {
+      R3HDFGLogSceneBoundary(guest_seq, last_source_scene_, source.scene, guest_dt_us, consecutive, cadence_ok);
+    }
+    last_source_scene_ = source.scene;
+    const auto source_age_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(now - guest_tp).count();
+    const uint32_t qslot = query_cursor_ % kQuerySlots;
+    const bool budget_ok = guard_.CheckBudgetAndTick() &&
+        (!hybrid || (!vsync_enabled && !was_occluded_ && source_age_us >= 0 &&
+                     double(source_age_us) < guard_.MaxSourceAgeUs() && !query_valid_[qslot]));
+    if (hybrid && scene_ok && cadence_ok && budget_ok) {
+      cl->EndQuery(qheap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qslot * 2);
+    }
 
     // Copy immutable guest_output into history_[curr_idx_]
     ID3D12Resource* curr_tex = history_[curr_idx_].Get();
@@ -521,11 +669,7 @@ class Engine {
       cl->ResourceBarrier(2, bs_back);
     }
 
-    (void)execute_ui_drawers;
-    const bool cadence_ok = guard_.RecordGuestCadence(consecutive, has_prev_, guest_dt_us);
-    const bool budget_ok = guard_.CheckBudgetAndTick();
-
-    if (!cadence_ok || !budget_ok) {
+    if (!scene_ok || !cadence_ok || !budget_ok) {
       if (has_prev_ && !cadence_ok) ++mid_skipped_cadence_;
       if (cadence_ok && !budget_ok) ++mid_skipped_budget_;
       std::swap(prev_idx_, curr_idx_);
@@ -542,7 +686,7 @@ class Engine {
     ID3D12Resource* prev_tex = history_[prev_idx_].Get();
     const uint32_t orientation = prev_idx_;  // 0: (prev=0, curr=1), 1: (prev=1, curr=0)
 
-    uint32_t qslot = (query_cursor_++) % kQuerySlots;
+    ++query_cursor_;
     query_sub_[qslot] = current_paint_sub;
     query_valid_[qslot] = true;
 
@@ -555,7 +699,7 @@ class Engine {
       cl->ResourceBarrier(3, bs);
     }
 
-    cl->EndQuery(qheap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qslot * 2);
+    if (!hybrid) cl->EndQuery(qheap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qslot * 2);
     RecordSynthesis(cl, uint32_t(SelectedMode()), orientation);
     cl->EndQuery(qheap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qslot * 2 + 1);
     cl->ResolveQueryData(qheap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qslot * 2, 2, qbuf_.Get(),
@@ -586,7 +730,8 @@ class Engine {
     pending_orig_ = true;
     pending_orig_arrival_ = now;
     const int64_t half_delay_us = guard_.ComputeHalfDelayUs();
-    ArmPacer(now + std::chrono::microseconds(half_delay_us));
+    pending_due_ = now + std::chrono::microseconds(half_delay_us);
+    ArmPacer(pending_due_);
     ++mid_presents_;
     current_present_is_mid_ = true;
     current_present_is_deferred_orig_ = false;
@@ -679,7 +824,7 @@ class Engine {
         }
         auto now = std::chrono::steady_clock::now();
         int64_t rem_us = std::chrono::duration_cast<std::chrono::microseconds>(due - now).count();
-        if (rem_us > spin_us) {
+        if (rem_us > spin_us + (HybridEnabled() ? 500 : 0)) {
           // G6-P186 (D-043/D-046 hybrid deadline wait): sleep on the high-resolution waitable timer
           // until spin_us before the deadline, then yield to eliminate ~500 us OS timer overshoot.
           int64_t sleep_100ns = (rem_us - spin_us) * 10;
@@ -810,6 +955,17 @@ class Engine {
       std::sort(frame_age_samples_.begin(), frame_age_samples_.end());
       out.frame_age_p50_us = frame_age_samples_[frame_age_samples_.size() / 2];
     }
+    auto tails = [](std::vector<int64_t>& v, int64_t& p50, int64_t& p99, int64_t& mx) {
+      if (v.empty()) return;
+      std::sort(v.begin(), v.end());
+      p50 = v[v.size() / 2];
+      p99 = v[(v.size() * 99) / 100];
+      mx = v.back();
+    };
+    int64_t call_p50 = 0;
+    tails(orig_late_samples_, out.orig_late_p50_us, out.orig_late_p99_us, out.orig_late_max_us);
+    tails(present_call_samples_, call_p50, out.present_call_p99_us, out.present_call_max_us);
+    tails(mid_orig_samples_, out.mid_orig_p50_us, out.mid_orig_p99_us, out.mid_orig_max_us);
     if (qual_sampled_ > 0) {
       out.static_hud_pct = uint32_t((qual_static_ * 100) / qual_sampled_);
       out.fallback_pct = uint32_t((qual_fallback_ * 100) / qual_sampled_);
@@ -824,6 +980,9 @@ class Engine {
     interval_samples_.clear();
     cpu_samples_.clear();
     frame_age_samples_.clear();
+    orig_late_samples_.clear();
+    present_call_samples_.clear();
+    mid_orig_samples_.clear();
     ready = true;
   }
 
@@ -957,7 +1116,15 @@ class Engine {
     const char* dir = DiagCaptureDir();
     if (!dir || diag_pending_ || diag_captures_done_ >= 2) return;
     const uint64_t total_m = total_mid_ + mid_presents_;
-    const uint64_t target = (diag_captures_done_ == 0) ? 180u : 240u;
+    static const uint64_t first = [] {
+      char buffer[16]{};
+      const DWORD len = GetEnvironmentVariableA("R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT", buffer, sizeof(buffer));
+      if (len == 0 || len >= sizeof(buffer)) return uint64_t{180};
+      char* end = nullptr;
+      const auto value = std::strtoull(buffer, &end, 10);
+      return value >= 1 && value <= 100000 && *end == '\0' ? uint64_t(value) : uint64_t{180};
+    }();
+    const uint64_t target = first + 60u * diag_captures_done_;
     if (total_m < target) return;
 
     const UINT row_pitch = (w_ * 4u + 255u) & ~255u;
@@ -1427,6 +1594,7 @@ class Engine {
   bool pending_orig_ = false;
   bool was_occluded_ = false;
   uint64_t last_guest_seq_ = 0;
+  uint32_t last_source_scene_ = 0;
 
   Microsoft::WRL::ComPtr<ID3D12Resource> luma0_2_, luma1_2_, luma0_4_, luma1_4_, luma0_8_, luma1_8_;
   Microsoft::WRL::ComPtr<ID3D12Resource> mv_fwd_8_, mv_bwd_8_, mv_fwd_4_, mv_bwd_4_, mv_fwd_2_,
@@ -1442,7 +1610,8 @@ class Engine {
   bool has_last_guest_ = false, has_last_present_ = false, has_last_mid_present_ = false;
   bool current_present_is_mid_ = false, current_present_is_deferred_orig_ = false;
 
-  GuardState guard_{};
+  GuardState guard_{HybridEnabled() ? HybridSourceHz() : 60.0};
+  std::chrono::steady_clock::time_point pending_due_{};
 
   uint64_t window_idx_ = 0;
   uint64_t orig_presents_ = 0, mid_presents_ = 0, mid_skipped_budget_ = 0, mid_skipped_cadence_ = 0,
@@ -1452,6 +1621,27 @@ class Engine {
   uint32_t occluded_count_ = 0;
   uint64_t qual_sampled_ = 0, qual_static_ = 0, qual_fallback_ = 0, qual_err_sum_ = 0;
   std::vector<int64_t> gpu_samples_, interval_samples_, cpu_samples_, frame_age_samples_;
+  std::vector<int64_t> orig_late_samples_, present_call_samples_, mid_orig_samples_;
+  int64_t last_present_call_us_ = -1;
+  std::chrono::steady_clock::time_point last_present_return_{};
+  bool has_last_present_return_ = false;
+  uint32_t cadence_events_logged_ = 0;
+  static constexpr uint32_t kMaxCadenceEvents = 48;
+
+  // G6-P196 continuation: one line per lost hybrid lock, capped per process. due_in_us > 0 means
+  // the new source arrived before the deferred original was due; dt_us is the source interval.
+  void LogCadenceEvent(const char* kind, uint64_t seq, std::chrono::steady_clock::time_point source_tp,
+                       std::chrono::steady_clock::time_point now, int64_t due_in_us,
+                       int64_t dt_override_us = -1) {
+    if (cadence_events_logged_ >= kMaxCadenceEvents) return;
+    ++cadence_events_logged_;
+    const int64_t dt_us = dt_override_us >= 0 ? dt_override_us
+        : (has_last_guest_ ? std::chrono::duration_cast<std::chrono::microseconds>(source_tp - last_guest_tp_).count()
+                           : -1);
+    const int64_t since_present_us = has_last_present_return_
+        ? std::chrono::duration_cast<std::chrono::microseconds>(now - last_present_return_).count() : -1;
+    R3HDFGLogCadenceEvent(kind, seq, dt_us, due_in_us, last_present_call_us_, since_present_us);
+  }
 
   std::mutex pacer_mtx_;
   std::condition_variable pacer_cv_;

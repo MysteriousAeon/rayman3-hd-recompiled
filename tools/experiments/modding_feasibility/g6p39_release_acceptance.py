@@ -233,6 +233,7 @@ STAGE = None
 
 def main(argv):
     global STAGE
+    g31.require_isolation("G6-P39 release acceptance")
     mode = argv[0] if argv else ""
     if mode == "installer" and len(argv) == 4:
         stage, source, out = (Path(s).resolve() for s in argv[1:])

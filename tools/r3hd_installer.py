@@ -1513,7 +1513,9 @@ def describe_options() -> list:
                     "vanilla": s["vanilla"], "hdplus": s["hdplus"], "note": note, "decision": s["decision"],
                     "scope": presets.scope(s), "group": s.get("group", ""), "help": s.get("help", ""),
                     "value_labels": s.get("value_labels") or {v: v for v in s["values"]},
-                    "requires": dict(s.get("requires") or {}), "range": s.get("range"), "ui": s.get("ui", "shown")})
+                    "requires": dict(s.get("requires") or {}), "range": s.get("range"), "ui": s.get("ui", "shown"),
+                    "narrow_when": dict(s.get("narrow_when") or {}), "slider": bool(s.get("slider")),
+                    "forced_when": s.get("forced_when")})
     return out
 
 
@@ -1554,6 +1556,7 @@ SUPPORT_EXIT_CODES = {
     "C0000142": "a DLL failed to initialise", "C0000374": "heap corruption",
     "C0000409": "fail-fast / stack buffer overrun", "C000013A": "closed with Ctrl+C or console close",
     "80000003": "breakpoint", "E06D7363": "unhandled C++ exception", "40010004": "terminated by another process",
+    "40000015": "fatal application exit (abort / terminate)",
 }
 SUPPORT_SETTINGS = ("preset", "license_mode", "display", "window", "render_scale", "render_scale_option", "render_target", "pacing",
                     "display_vsync", "frame_gen", "diagnostics", "game_language", "controller_prompts", "mods", "dev_overlay")
@@ -1697,20 +1700,41 @@ def support_report(home: Path, session: str = "", env=None) -> Path:
         lines += ["", "[log summary]"] + [f"{k}: {log[k]}" for k in ("lines", "warning", "error", "critical",
                                                                     "stub_imports") if k in log]
         lines += _format_draw_scale_diagnostics(info, log)
+        # G6-P190: surface already-logged runtime diagnostics only when present (keeps legacy fixtures byte-identical).
+        if log.get("last_stage"):
+            lines.append(f"last_stage: {redact(_field(log['last_stage']))[:64]}")
+        if log.get("gpu_adapter"):
+            lines.append(f"gpu_adapter: {redact(_field(log['gpu_adapter']))[:160]}")
+        if log.get("gpu_driver"):
+            lines.append(f"gpu_driver: {redact(_field(log['gpu_driver']))[:64]}")
+        if log.get("gpu_selection"):  # G6-P199 (D-422)
+            lines.append(f"gpu_selection: {redact(_field(log['gpu_selection']))[:160]}")
+        if log.get("swapchain"):
+            lines.append(f"swapchain: {redact(_field(log['swapchain']))[:32]}")
+        fg = log.get("frame_gen_runtime")
+        if isinstance(fg, dict):
+            parts = [f"{k}={redact(_field(fg[k]))}" for k in (
+                "active", "mode", "swapchain", "orig", "mid", "skip_budget", "skip_cadence",
+                "vsync_lim", "budget_lock", "vsync_refresh_limited", "shutdown") if k in fg]
+            if parts:
+                lines.append("frame_gen_runtime: " + " ".join(parts)[:240])
         if log.get("host_fault_codes"):
             lines.append("host_fault_codes: " + ", ".join(map(str, log["host_fault_codes"])))
     crash = folder / "r3hd_crash.txt"
     if crash.is_file():
         lines += ["", "[crash record]"]
-        for raw in crash.read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
+        for raw in crash.read_text(encoding="utf-8", errors="replace").splitlines()[:48]:
             if raw.startswith("minidump="):
                 lines.append("minidump: not included (r3hd_crash.dmp stays on this PC; share it only if asked)")
                 continue
-            if raw.startswith("address=") and " module=" in raw:  # keep only the module's file name
+            if (raw.startswith("address=") or raw.startswith("stack ")) and " module=" in raw:  # keep only the module's file name
                 head, _, rest = raw.partition(" module=")
                 path, _, offset = rest.rpartition(" offset=")
                 raw = f"{head} module={Path(path.replace(chr(92), '/')).name or '?'} offset={offset}"
             lines.append(redact(raw))
+    err_lines = log.get("error_lines") or []
+    if err_lines:
+        lines += ["", "[log errors]"] + [redact(t)[:400] for t in err_lines[:8]]
     tail = log.get("last_lines") or []
     if tail:
         lines += ["", "[last log lines]"] + [redact(t)[:400] for t in tail[-15:]]
@@ -1734,6 +1758,10 @@ def launcher_model(home: Path, releases=None) -> str:
       PRESET key name text |
       GROUP key name | SETTING key group scope category label help note vanilla hdplus current (11 fields) |
       VALUE key value label | REQUIRES key other value (M31) | SLIDER key min max unit (D-108) |
+      NARROW key other other_value from to (G6-P199, D-421: only values from..to are offered while other = other_value) |
+      VALUE_SLIDER key (G6-P199, D-421: a slider over the key's VALUE rows with an entry box for the value) |
+      FORCED key value other other_value other2 from to note (G6-P199, D-424: shown as value, disabled, with the note,
+      while other = other_value and other2 is from..to; the stored value is kept) |
       KEYBOARD state layout warnings | KEYLAYOUT key name text | KEYGROUP key name |
       KEYINPUT id group hidden(0/1) required(0/1) pad action | KEYDEFAULT layout id key... |
       KEYBIND id key... | KEYNAME name label scans reserved_reason mouse(0/1) | KEYFALLBACK key input | KEYNOTE text |
@@ -1809,6 +1837,16 @@ def launcher_model(home: Path, releases=None) -> str:
             rows.append(("VALUE", o["key"], v, o["value_labels"].get(v, v)))
         for other, v in o["requires"].items():
             rows.append(("REQUIRES", o["key"], other, v))
+        for other, by_value in o["narrow_when"].items():  # G6-P199 (D-421): offered values follow another setting
+            for other_value, span in by_value.items():
+                rows.append(("NARROW", o["key"], other, other_value, span["from"], span["to"]))
+        if o["forced_when"]:  # G6-P199 (D-424): V-Sync off while Frame Generation is above 120 FPS
+            f = o["forced_when"]
+            (wk, wv), = f["when"].items()
+            (rk, span), = f["within"].items()
+            rows.append(("FORCED", o["key"], f["value"], wk, wv, rk, span["from"], span["to"], f["note"]))
+        if o["slider"]:  # G6-P199 (D-421): a slider over its VALUE rows, their labels in a value box
+            rows.append(("VALUE_SLIDER", o["key"]))
         if o["range"]:  # D-108: shown as a slider over its VALUE rows (min ... max)
             rows.append(("SLIDER", o["key"], o["range"]["min"], o["range"]["max"], o["range"].get("unit", "")))
     km = presets.load_keymap()
@@ -2350,7 +2388,7 @@ def selftest() -> int:
             check("D-114: a confirmed removal of the user data removes dev_overlay_config\\ with it",
                   not dev_dir.exists() and "dev_overlay_config" in r["user_data_removed"] and not h11.exists())
             check("describe-options lists the shown adjustable settings only (M31: cursor and save clock hidden)",
-                  [o["key"] for o in describe_options()] == ["display", "window_size", "render_scale", "display_vsync", "frame_gen", "combo_close", "layer_coords",
+                  [o["key"] for o in describe_options()] == ["display", "window_size", "render_scale", "display_vsync", "frame_rate_limit", "frame_gen", "combo_close", "layer_coords",
                                                              "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
                                                              "power_swirl", "beam_color", "lockon_far_color", "crown_cutout",  # D-218 / D-219 / D-221 / D-363
                                                              "gameplay_subtitles", "hud_toggle", "controller_prompts", "mouse_camera", "mouse_sensitivity",

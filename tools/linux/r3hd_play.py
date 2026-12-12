@@ -41,7 +41,7 @@ SETTING_PARAMS = {
     "Revisit": "revisit", "Pacing": "pacing", "Display": "display", "Cursor": "cursor", "SaveClock": "save_clock",
     "GameLanguage": "game_language", "RenderScale": "render_scale", "LayerCoords": "layer_coords",
     "TextureOrient": "texture_orient", "RedCorrection": "red_correction", "SkyClear": "sky_clear",
-    "LitUvScroll": "lit_uv_scroll", "PowerSwirl": "power_swirl", "BeamColor": "beam_color", "LockonColor": "lockon_far_color", "CrownCutout": "crown_cutout", "VSync": "display_vsync", "FrameGen": "frame_gen", "WindowSize": "window_size", "ComboClose": "combo_close",
+    "LitUvScroll": "lit_uv_scroll", "PowerSwirl": "power_swirl", "BeamColor": "beam_color", "LockonColor": "lockon_far_color", "CrownCutout": "crown_cutout", "VSync": "display_vsync", "FrameGen": "frame_gen", "FrameRateLimit": "frame_rate_limit", "WindowSize": "window_size", "ComboClose": "combo_close",
     "Diagnostics": "diagnostics", "GameplaySubtitles": "gameplay_subtitles", "HudToggle": "hud_toggle", "DiscordPresence": "discord_presence",
     "DualSenseLight": "dualsense_light", "DualSenseTrigger": "dualsense_trigger",
     "DualSenseTriggerStrength": "dualsense_trigger_strength", "DualSenseSpeaker": "dualsense_speaker",
@@ -65,13 +65,14 @@ GAME_LANGUAGE_ID = {"en": 1, "fr": 4, "es": 5, "it": 6, "de": 3}  # play.ps1 $ga
 TEST_ONLY = ("R3HD_NONINTRUSIVE", "R3HD_TEST_SECONDS", "R3HD_INPUT_SCHEDULE", "R3HD_INPUT_FOLLOW", "R3HD_M5_CAPTURE",
              "R3HD_FRAME_REQUEST", "R3HD_AUDIO_CAPTURE", "R3HD_AUDIO_AFTER", "R3HD_M5_VB_RESIDENCY_CACHE", "R3HD_PLAY",
              "R3HD_TRIAL", "R3HD_FRAME_TRACE", "R3HD_VBLANK_SPIN_US", "R3HD_TEST_WORLD_END", "R3HD_TEST_COMBO_CLOSE",
-             "R3HD_TEST_COMBO_PLAYTEST", "R3HD_TEST_COMBO_CAPTURE", "R3HD_TEST_SKY_CLEAR", "R3HD_TEST_CROWN_BLEND", "R3HD_TEST_G6P89_SCALE_3_2", "R3HD_SAVE_FAULT",
+             "R3HD_TEST_COMBO_PLAYTEST", "R3HD_TEST_COMBO_CAPTURE", "R3HD_TEST_SKY_CLEAR", "R3HD_TEST_CROWN_BLEND", "R3HD_TEST_G6P89_SCALE_3_2", "R3HD_HUD_INPUT_TEST", "R3HD_SAVE_FAULT",
              "R3HD_SAVE_COMMIT", "R3HD_CURSOR", "R3HD_TIMEZONE", "R3HD_M22_DRAW_TRACE", "R3HD_M22_AUDIO",
              "R3HD_AUDIO_AUDIBLE", "R3HD_M24_EVENTS", "R3HD_DIAGNOSTICS", "R3HD_KEYMAP_TEST", "R3HD_PADMAP_TEST",
              "R3HD_PAD_MAP", "R3HD_DISCORD", "R3HD_DS_LIGHT", "R3HD_DS_TRIGGER", "R3HD_DS_TRIGGER_STRENGTH",
              "R3HD_DS_SPEAKER", "R3HD_DS_SPEAKER_VOLUME", "R3HD_ACH_TEXT", "R3HD_PCSET_TEST", "R3HD_PCSET_HOME",
              "R3HD_PCSET_PYTHON", "R3HD_PCSET_TOOLS", "R3HD_PCSET_SESSION", "R3HD_PCSET_SETTINGS_APP", "R3HD_BUTTON_PROMPTS", "R3HD_BUTTON_PROMPTS_PLAN", "R3HD_BUTTON_PROMPTS_TEST", "R3HD_BUTTON_PROMPTS_EFFECTIVE",
-             "R3HD_EXP_FRAMEGEN_CAPTURE_DIR", "R3HD_EXP_FRAMEGEN_MODE", "R3HD_FG_SPIN_US")
+             "R3HD_EXP_FRAMEGEN_CAPTURE_DIR", "R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT", "R3HD_EXP_FRAMEGEN_MODE", "R3HD_FG_SPIN_US",
+             "R3HD_EXP_NATIVE_120_CAPTURE_DIR", "R3HD_EXP_NATIVE_120_CAPTURE_START", "R3HD_EXP_NATIVE_120_CAPTURE_COUNT")
 FORBIDDEN_EXTRA = ("--license_mask=", "--user_language=", "--cl=", "--bind_settings=", "--bind_debug_overlay=",
                    "--vulkan_allow_present_mode_")
 # G6-P59 (D-310): V-Sync On for the pinned Vulkan presenter (src/ui/vulkan/vulkan_presenter.cpp, SDK c94f5eb). It

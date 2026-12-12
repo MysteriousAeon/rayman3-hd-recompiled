@@ -178,6 +178,14 @@ for key, s in S.items():
         check(m is not None and [int(m.group(1)), int(m.group(2))] == [s["range"]["min"], s["range"]["max"]]
               and m.group(3) == s["vanilla"], f"play.ps1: -{s['launcher']} declared over the registry range, default vanilla")
         continue
+    if "numeric_values" in s:  # G6-P199 (D-421): a [string] parameter whose pattern takes exactly the registry values
+        m = re.search(r"\[ValidatePattern\('([^']*)'\)\]\[string\]\$" + s["launcher"] + r" = '([^']*)'", play)
+        pattern = re.compile(m.group(1)) if m else None
+        outside = ["59", "361", "0", "060", "144.5", "-60", "Unlimited", "uncapped", "", "1000"]
+        check(m is not None and m.group(2) == s["vanilla"] and all(pattern.fullmatch(v) for v in s["values"])
+              and not any(pattern.fullmatch(v) for v in outside),
+              f"play.ps1: -{s['launcher']} pattern takes exactly the registry values, default vanilla")
+        continue
     m = re.search(r"\[ValidateSet\(([^)]*)\)\]\[string\]\$" + s["launcher"] + r" = '([^']*)'", play)
     check(m is not None, f"play.ps1: -{s['launcher']} declared")
     if m:

@@ -70,8 +70,43 @@ def main():
         check(sorted(p.name for p in work.iterdir()) == ['r3hd_crash.dmp', 'r3hd_crash.txt'], 'only the two files')
         check(re.search(r'^register_memory ranges=\d+ level1=\d+ bytes=\d+$', text, re.M) is not None,
               'register memory line recorded')
+        check(re.search(r'^stack 0 module=.+ offset=[0-9A-Fa-f]+$', text, re.M) is not None,
+              'fault: host stack backtrace recorded')
         for p in work.iterdir():
             p.unlink()
+
+        # G6-P190: std::terminate() and std::abort() (SIGABRT) produce r3hd_crash.txt + minidump + stack trace
+        for mode, reason in (('terminate', 'terminate'), ('abort', 'sigabrt')):
+            res = subprocess.run([str(EXE), mode], cwd=work, env=env, timeout=30)
+            check(res.returncode & 0xFFFFFFFF == 0x40000015,
+                  f'{mode}: exit code {res.returncode & 0xFFFFFFFF:08X}')
+            text = report.read_text() if report.is_file() else ''
+            check(f'reason={reason}' in text, f'{mode}: reason recorded')
+            check('code=40000015' in text, f'{mode}: fatal app exit code recorded')
+            check('last_entered_function=fixture_function lr=82001234' in text, f'{mode}: host context recorded')
+            check('minidump=r3hd_crash.dmp written=1' in text, f'{mode}: minidump written')
+            check(dump.is_file() and dump.read_bytes()[:4] == b'MDMP', f'{mode}: minidump signature')
+            check(re.search(r'^stack 0 module=.+ offset=[0-9A-Fa-f]+$', text, re.M) is not None,
+                  f'{mode}: host stack backtrace recorded')
+            for p in work.iterdir():
+                p.unlink()
+
+        # G6-P190: unwritable diagnostic targets (directories blocking r3hd_crash.txt / .dmp) never hang or mask fault
+        blocked = work / 'blocked'
+        blocked.mkdir()
+        (blocked / 'r3hd_crash.txt').mkdir()
+        (blocked / 'r3hd_crash.dmp').mkdir()
+        unw = subprocess.run([str(EXE), 'fault'], cwd=blocked, env=env, timeout=30)
+        check(unw.returncode & 0xFFFFFFFF == 0xC0000005,
+              f'unwritable: original fault code preserved ({unw.returncode & 0xFFFFFFFF:08X})')
+
+        # G6-P190: faulting inside Describe() does not infinitely recurse or hang
+        rec = subprocess.run([str(EXE), 'recursive'], cwd=work, env=env, timeout=30)
+        check(rec.returncode & 0xFFFFFFFF == 0xC0000005,
+              f'recursive: terminates cleanly without hang ({rec.returncode & 0xFFFFFFFF:08X})')
+        for p in work.iterdir():
+            if p.is_file():
+                p.unlink()
 
         # D-311: host heap near the faulting thread's registers, two levels, bounded; never a file mapping
         heap = subprocess.run([str(EXE), 'heap'], cwd=work, env=env, timeout=30, capture_output=True, text=True)

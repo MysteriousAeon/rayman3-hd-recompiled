@@ -153,6 +153,10 @@ void RunDestroy(TestWindow& window, bool detach) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // G6-P196 (D-416): piped stdout lost every buffered line in 2 of 90 exits (status 0, all checks
+  // passed); unbuffered output printed all markers in 90 of 90 runs. Results are written as they
+  // happen so the harness never depends on process-exit stream flushing.
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   Require(argc == 2, "expected close, detach or destroy");
   Require(SDL_Init(SDL_INIT_EVENTS), "keep an independent reference to the event subsystem");
   TestContext context;

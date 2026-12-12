@@ -14,7 +14,8 @@ satisfies it honestly:
   * installer.json: the engine's own new_state record for these bin\\ files, marked test_home, whose owned list leaves
     out data (an uninstall of this home never walks into the junction).
 Then launcher-model must report INSTALL ok, FILES ok and DATA ok (`check`). HOME must be under private/work, new or
-empty. Nothing outside HOME is written; the extracted data is only read.
+empty (G6-P199, D-424: or under private/manual_playtests, an acceptance folder's home). Nothing outside HOME is
+written; the extracted data is only read.
 """
 import argparse
 import json
@@ -41,8 +42,9 @@ def model_rows(home: Path) -> dict:
 
 def make(home: Path, bin_dir: Path, data: Path, preset: str, verify: bool) -> int:
     home = home.resolve()
-    if not engine.is_within(home, ROOT / "private" / "work"):
-        raise SystemExit(f"refused: {home} is not under private/work")
+    # G6-P199 (D-424): also a private acceptance folder's home (private/manual_playtests), never anything public.
+    if not any(engine.is_within(home, ROOT / "private" / d) for d in ("work", "manual_playtests")):
+        raise SystemExit(f"refused: {home} is not under private/work or private/manual_playtests")
     if home.exists() and any(home.iterdir()):
         raise SystemExit(f"refused: {home} exists and is not empty (this tool never overwrites or deletes)")
     releases = engine.load_releases()

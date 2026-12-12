@@ -212,6 +212,7 @@ def uninstall_lifecycle(home: Path, menu: Path, out: Path, env):
     pyw = home / "app" / "python" / "pythonw.exe"
     (out / "holder.py").write_text(HOLDER, encoding="utf-8")
     ready, stop = out / "holder.ready", out / "holder.stop"
+    g31.require_isolation("the installed editor holder")
     holder = subprocess.Popen([str(pyw), "-B", str(out / "holder.py"), str(home / "app" / "tools"), str(home),
                                str(ready), str(stop)], env=env, cwd=str(home),
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -310,6 +311,7 @@ def portable(stage: Path, source: Path, out: Path, crt: Path):
 
 
 def main(argv):
+    g31.require_isolation("G6-P36 release acceptance")
     mode = argv[0] if argv else ""
     if mode == "installer" and len(argv) == 4:
         stage, source, out = (Path(s).resolve() for s in argv[1:])
