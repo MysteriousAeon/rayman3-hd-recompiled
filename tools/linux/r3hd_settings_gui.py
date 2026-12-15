@@ -38,7 +38,9 @@ PRESETS = ("vanilla", "hdplus", "custom")
 # remain under advanced in the registry; this window also presents them on Controller.
 TABS = (("display", "Display"), ("corrections", "Corrections"), ("controller", "Controller"), ("mouse", "Mouse"),
         ("advanced", "Troubleshooting"))
-LINUX_NOTES = {"discord_presence": "Windows only: no effect on Linux yet."}
+LINUX_NOTES = {
+    "discord_presence": "Windows only: no effect on Linux yet.",
+}
 # G6-P59 (D-310): registry help that says "Windows only." for a preference the Linux launcher now applies. The
 # registry (and so the Windows and Turkish text) is unchanged; only this English-only window shows the Linux wording.
 LINUX_REPLACES = {"display_vsync": ("Windows only.", "On Linux it selects Vulkan FIFO presentation. "
@@ -280,6 +282,10 @@ def mods_page(book, home, status):  # pragma: no cover - view exercised by the w
         text = "No mods are installed. Install a mod from a .zip file or a folder." if not rows else "Select a mod."
         if row:
             text = f"{row['name']} {row['version']} ({row['id']})\nState: {mod_state(row)}\n" + row.get("description", "")
+            if row.get("hires_textures"):
+                text += f"\nLarger textures: {row['hires_textures']}"
+            if row.get("hires_notes"):
+                text += "\n" + "\n".join(str(n) for n in row["hires_notes"])
             text += "\n" + " ".join(str(row.get(k) or "") for k in ("code", "detail"))
             if row.get("shadowed"):
                 text += "\nCovered by higher mods:\n" + "\n".join(row["shadowed"])
@@ -552,19 +558,39 @@ def run_settings(home):  # pragma: no cover - interactive
         ttk.Label(page, text=label).grid(row=r, column=0, sticky="w", pady=(6, 0))
         if s["slider"]:
             lo, hi, unit = s["slider"]
-            var = tk.IntVar(value=int(m.chosen[s["key"]]))
-            text = tk.StringVar(value=f"{var.get()} %" if unit == "percent" else str(var.get()))
+            has_unlimited = any(v == "unlimited" for v, _ in s["values"])
+            slider_hi = hi + 1 if has_unlimited else hi
 
-            def moved(_v, key=s["key"], var=var, text=text, unit=unit):
-                v = str(int(float(var.get())))
-                text.set(f"{v} %" if unit == "percent" else v)
+            def to_slider_int(val, _hi=hi, _has_unl=has_unlimited):
+                if _has_unl and val == "unlimited":
+                    return _hi + 1
+                return int(val)
+
+            def from_slider_int(num, _hi=hi, _has_unl=has_unlimited):
+                return "unlimited" if (_has_unl and num > _hi) else str(num)
+
+            def fmt_slider(val, _unit=unit):
+                if val == "unlimited":
+                    return "Unlimited"
+                if _unit == "percent":
+                    return f"{val} %"
+                if _unit:
+                    return f"{val} {_unit}"
+                return str(val)
+
+            var = tk.IntVar(value=to_slider_int(m.chosen[s["key"]]))
+            text = tk.StringVar(value=fmt_slider(m.chosen[s["key"]]))
+
+            def moved(_v, key=s["key"], var=var, text=text, _from=from_slider_int, _fmt=fmt_slider):
+                v = _from(int(round(float(var.get()))))
+                text.set(_fmt(v))
                 if v in [x for x, _ in m.by_key[key]["values"]] and v != m.chosen[key]:
                     m.set_value(key, v)
                     refresh(keep=key)
-            w = ttk.Scale(page, from_=lo, to=hi, variable=var, command=moved)
+            w = ttk.Scale(page, from_=lo, to=slider_hi, variable=var, command=moved)
             w.grid(row=r, column=1, sticky="we", padx=8, pady=(6, 0))
-            ttk.Label(page, textvariable=text, width=6).grid(row=r, column=2, sticky="w")
-            widgets[s["key"]] = (w, var, "slider")
+            ttk.Label(page, textvariable=text, width=10).grid(row=r, column=2, sticky="w")
+            widgets[s["key"]] = (w, var, "slider", text, to_slider_int, fmt_slider)
         else:
             labels = [lbl for _, lbl in s["values"]]
             var = tk.StringVar()
@@ -592,10 +618,13 @@ def run_settings(home):  # pragma: no cover - interactive
             simplify.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
         else:
             simplify.grid_remove()
-        for key, (w, var, kind) in widgets.items():
+        for key, entry in widgets.items():
+            w, var, kind = entry[:3]
             if key != keep:
                 if kind == "slider":
-                    var.set(int(m.chosen[key]))
+                    text_var, to_int, fmt_val = entry[3], entry[4], entry[5]
+                    var.set(to_int(m.chosen[key]))
+                    text_var.set(fmt_val(m.chosen[key]))
                 else:
                     var.set(dict(m.by_key[key]["values"]).get(m.chosen[key], m.chosen[key]))
             w.state(["!disabled"] if m.enabled(key) else ["disabled"])

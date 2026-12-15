@@ -8,6 +8,13 @@
     "The level editor could not start: ": {"en": "The level editor could not start: ", "tr": "Bölüm düzenleyici başlatılamadı: "},
     "The level editor is opening in its own window. Install its exported mod here, then play.": {"en": "The level editor is opening in its own window. Install its exported mod here, then play.", "tr": "Bölüm düzenleyici kendi penceresinde açılıyor. Dışa aktardığı modu buradan yükleyin, sonra oynayın."},
     "Xbox": {"en": "Xbox", "tr": "Xbox"},
+    "Subtitle background": {"en": "Subtitle background", "tr": "Altyazı arka planı"},
+    "Controls the dark box behind gameplay, cutscene and movie subtitles. Subtle lowers its opacity to 50%; Off removes it.": {"en": "Controls the dark box behind gameplay, cutscene and movie subtitles. Subtle lowers its opacity to 50%; Off removes it.", "tr": "Oynanış, ara sahne ve video altyazılarının arkasındaki koyu arka planı ayarlar. Yarı Saydam seçeneği opaklığı %50'ye düşürür. Kapalı seçeneği arka planı tamamen kaldırır."},
+    "On (Original)": {"en": "On (Original)", "tr": "Açık (Orijinal)"},
+    "Subtle (50%)": {"en": "Subtle (50%)", "tr": "Yarı Saydam (%50)"},
+    "1280 x 800 (16:10)": {"en": "1280 x 800 (16:10)", "tr": "1280 x 800 (16:10)"},
+    "1920 x 1200 (16:10)": {"en": "1920 x 1200 (16:10)", "tr": "1920 x 1200 (16:10)"},
+    "2560 x 1600 (16:10)": {"en": "2560 x 1600 (16:10)", "tr": "2560 x 1600 (16:10)"},
     "Restore Power-Up Spiral": {"en": "Restore Power-Up Spiral", "tr": "Güç Sarmalını Geri Getir"},
     "Restores the colored spiral around Rayman when a power-up is acquired or expires.": {"en": "Restores the colored spiral around Rayman when a power-up is acquired or expires.", "tr": "Rayman bir güç kazandığında veya gücü sona erdiğinde etrafında beliren renkli sarmalı geri getirir."},
     "Restore Power-Up Canister Colors": {"en": "Restore Power-Up Canister Colors", "tr": "Güç Kutusu Renklerini Geri Getir"},
@@ -979,6 +986,10 @@
       "en": "Active",
       "tr": "Etkin"
     },
+    "Larger textures: {count}": {
+      "en": "Larger textures: {count}",
+      "tr": "Yüksek çözünürlüklü dokular: {count}"
+    },
     "Active (partly covered by a mod above it)": {
       "en": "Active (partly covered by a mod above it)",
       "tr": "Etkin (üstteki mod bazı değişiklikleri geçersiz kılıyor)"
@@ -1822,6 +1833,34 @@
     "The settings were changed elsewhere (for example in the game) after this window opened. Close Settings and open it again.": {
       "en": "The settings were changed elsewhere (for example in the game) after this window opened. Close Settings and open it again.",
       "tr": "Bu pencere açıldıktan sonra ayarlar başka bir yerde (örneğin oyunda) değiştirildi. Ayarlar'ı kapatıp yeniden açın."
+    },
+    "Sticks and camera": {
+      "en": "Sticks and camera",
+      "tr": "Analog çubuklar ve kamera"
+    },
+    "Camera Sensitivity": {
+      "en": "Camera Sensitivity",
+      "tr": "Kamera Hassasiyeti"
+    },
+    "Left Stick Deadzone": {
+      "en": "Left Stick Deadzone",
+      "tr": "Sol Analog Ölü Bölgesi"
+    },
+    "Right Stick Deadzone": {
+      "en": "Right Stick Deadzone",
+      "tr": "Sağ Analog Ölü Bölgesi"
+    },
+    "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged. Applies the next time the game starts.": {
+      "en": "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged. Applies the next time the game starts.",
+      "tr": "Oynanış sırasında sağ analog çubukla kameranın dönüş hızını ayarlar. %100, oyunun orijinal ve en yüksek dönüş hızıdır. Daha düşük değerlerde kamera daha yavaş döner. Menüleri ve Bakış Modunu etkilemez. Değişiklikler oyun yeniden başlatıldığında uygulanır."
+    },
+    "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full. Applies the next time the game starts.": {
+      "en": "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full. Applies the next time the game starts.",
+      "tr": "Oyunun tepki vermesi için sol analog çubuğun ne kadar hareket ettirilmesi gerektiğini belirler. Orijinal değer %30'dur. Çubukta kayma varsa artırın, daha erken tepki almak için azaltın. Maksimum giriş değeri değişmez. Değişiklikler oyun yeniden başlatıldığında uygulanır."
+    },
+    "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too. Applies the next time the game starts.": {
+      "en": "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too. Applies the next time the game starts.",
+      "tr": "Oyunun tepki vermesi için sağ analog çubuğun ne kadar hareket ettirilmesi gerektiğini belirler. Orijinal değer %30'dur. Kamera, varsayılan olarak çubuğun hareket aralığının yaklaşık üçte ikisi aşıldığında dönmeye başlar. Bu ayar söz konusu eşiği de değiştirir. Değişiklikler oyun yeniden başlatıldığında uygulanır."
     }
   }
 }

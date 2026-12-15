@@ -168,3 +168,38 @@ registers = ["r30"]
 address = 0x8220E754
 name = "Native120SkelShadowPre"
 registers = ["r29"]
+
+# G6-P210 (D-437): Native 16:10 Vert+ 3D projection and vertical frustum culling.
+# 0x821C0EFC is the convergence label in the camera projection builder where f7 holds yScale
+# immediately before `stfs f7, 136(r31)` and `fmr f11, f7` (frustum culling planes).
+# Inert (1.0f, f7 untouched) on 16:9 surfaces, with R3HD_ASPECT_RATIO=16:9, and during Bink playback.
+[[midasm_hook]]
+address = 0x821C0EFC
+name = "Aspect1610ProjectionY"
+registers = ["f7"]
+
+# G6-P211 (D-438, Issue #18): Optional subtitle background customization (R3HD_SUBTITLE_BACKGROUND=original|subtle|off).
+# Targets ONLY the two Subtitle_dark_frame.tga (0x8287603C) render sites; temporary registers only, zero guest memory writes.
+# 0x8218C268 is `cmplwi cr6, r11, 0` in sub_8218C0E0 (gameplay & real-time cinematic subtitles); r11=0 skips to 0x8218C308.
+[[midasm_hook]]
+address = 0x8218C268
+name = "SubtitleBgGameplayGate"
+registers = ["r11"]
+
+# 0x8218C2C0 is `bl 0x821EC988` (SetQuadAlpha, f1=255.0) in sub_8218C0E0; scales f1 to 50% in subtle mode.
+[[midasm_hook]]
+address = 0x8218C2C0
+name = "SubtitleBgGameplayAlpha"
+registers = ["f1"]
+
+# 0x8222CF84 is `cmplwi cr6, r3, 0` in sub_8222CF00 (Bink VS.sub subtitles); r3=0 skips to 0x8222CFEC.
+[[midasm_hook]]
+address = 0x8222CF84
+name = "SubtitleBgBinkGate"
+registers = ["r3"]
+
+# 0x8222CFA0 is `bl 0x821EC988` (SetQuadAlpha, f1=255.0) in sub_8222CF00; scales f1 to 50% in subtle mode.
+[[midasm_hook]]
+address = 0x8222CFA0
+name = "SubtitleBgBinkAlpha"
+registers = ["f1"]

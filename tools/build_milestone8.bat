@@ -87,6 +87,8 @@ python tools\r3hd_pad_motors_patch.py migrate || exit /b 1
 python tools\r3hd_dualsense_patch.py || exit /b 1
 python tools\r3hd_padmap_patch.py || exit /b 1
 python tools\r3hd_mouse_patch.py || exit /b 1
+rem G6-P205 (D-432): controller stick deadzones and camera sensitivity (after the mouse: it reads its gameplay facts).
+python tools\r3hd_padtune_patch.py || exit /b 1
 python tools\r3hd_pcset_patch.py || exit /b 1
 python tools\r3hd_thread_teardown_patch.py || exit /b 1
 python tools\r3hd_vulkan_parity_patch.py || exit /b 1
@@ -117,6 +119,16 @@ rem G6-P190: log DXGI UMD graphics driver version once at D3D12 init.
 python tools\g6p190_diag_runtime_patch.py || exit /b 1
 rem G6-P191: strictly opt-in native 120 FPS vblank cadence prototype (inert unless R3HD_EXP_NATIVE_120 is set; mutually exclusive with R3HD_EXP_FRAMEGEN=1).
 python tools\g6p191_native120_patch.py || exit /b 1
+rem G6-P202 (D-428): mod-supplied larger textures in the D3D12 texture cache (inert without R3HD_TEXTURE_REPLACE).
+python tools\g6p202_texture_replace_patch.py || exit /b 1
+rem G6-P206 (D-433): Vulkan Present pacer, GPU adapter diagnostics/preference, and Vulkan high-res texture replacement.
+python tools\g6p206_vulkan_modern_patch.py || exit /b 1
+rem G6-P208 (D-435): native 3:2 (1.5x, 1920x1080) Vulkan renderer (off unless R3HD_RENDER_SCALE_3_2=1).
+python tools\g6p208_vulkan_scale32_patch.py || exit /b 1
+rem G6-P209 (D-436): optional Vulkan image-based Frame Generation (inert unless R3HD_EXP_FRAMEGEN is set).
+python tools\g6p209_framegen_vulkan_patch.py || exit /b 1
+rem G6-P210 (D-437): native 16:10 aspect ratio support (auto on 16:10 surfaces; inert on 16:9 and during Bink).
+python tools\g6p210_aspect_patch.py || exit /b 1
 rem M29 (D-066): the binaries carry no absolute path of the build machine. Source paths (__FILE__, debug info) are
 rem written relative to the repository and the PDB reference is the file name only. A repository path with a space
 rem cannot be one compiler argument inside CMAKE_*_FLAGS, so there the map is left out (the binaries then keep it).
@@ -244,6 +256,7 @@ call tools\build_r3hd_release_tests.bat || exit /b 1
 python tools\release_discord_settings_test.py || exit /b 1
 python tools\release_dualsense_settings_test.py || exit /b 1
 python tools\r3hd_padmap_regression.py || exit /b 1
+python tools\r3hd_padtune_regression.py || exit /b 1
 python tools\r3hd_mouse_feature_regression.py || exit /b 1
 python tools\r3hd_pcset_regression.py || exit /b 1
 call tools\build_button_prompt_test.bat || exit /b 1
@@ -265,5 +278,9 @@ python tools\g6p89_scale32_regression.py || exit /b 1
 python tools\g6p141_scale32_acceptance.py || exit /b 1
 python tools\g6p182_framegen_regression.py || exit /b 1
 python tools\g6p190_crash_diagnostics_regression.py || exit /b 1
+python tools\g6p202_texture_replace_regression.py || exit /b 1
+python tools\g6p206_vulkan_modern_regression.py || exit /b 1
+python tools\g6p210_aspect_regression.py || exit /b 1
+python tools\g6p211_subtitle_bg_regression.py || exit /b 1
 echo M8_BUILD_OK
 exit /b 0

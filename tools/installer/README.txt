@@ -1,4 +1,4 @@
-Rayman 3 HD Recompiled 1.6.0
+Rayman 3 HD Recompiled 1.7.0
 ============================
 
 Portable edition: use the top-level Play.cmd and Settings.cmd, and follow PORTABLE.txt
@@ -18,6 +18,8 @@ Settings:          Start menu "Rayman 3 HD Recompiled - Settings" (or app\r3hd_l
                                     (Ctrl in Modern, Shift in Original PC) while moving to walk slowly.
                      Mods           turn installed mods on or off, change their order, install a mod .zip,
                                     open the Experimental 3D Level Viewer or the Classic / Advanced Editor.
+                                    A texture mod may carry larger, sharper pictures (default D3D12
+                                    renderer); it works like any other mod. See MODDING.md.
 Level editor:      Start menu "Rayman 3 HD Recompiled - Level Editor" (or app\r3hd_launcher.exe --level-editor;
                    portable: Level Editor.cmd) opens the Level Remix Editor. It remixes three existing levels
                    (intro_10, intro_15, intro_20): move existing actors and route waypoints, reshape the intro_20

@@ -14,10 +14,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# G6-P59: moved from 9cf8967 (E-374) after the Windows changes of v1.2.0 (controller navigation, tooltips, prompts,
-# DualSense Auto) and G6-P45 (HUD toggle); 68a28bd holds both files as they are and passed the full Windows
-# build_milestone8.bat replay (E-530). Earlier references: 9cf8967 (E-373 / E-374).
-REFERENCE = "68a28bd"
+# G6-P206 (D-433): moved from 68a28bd (G6-P59) to 4d21247 (G6-P205, verified Windows M8_BUILD_OK) after
+# legitimate Windows v1.3..v1.6.0 + G6-P205 changes (early crash handler, frame rate slider, controller sticks).
+REFERENCE = "4d21247"
 HOSTUPDATE_COMMIT = "662b505"  # LX-4 (E-375): the r3hd_pc_settings.h that r3hd_linux_build.py hostupdate installs
 FILES = ("tools/m2_host/r3hd_pc_settings.h", "tools/m2_host/r3hd_app.h")
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\w+|\S')

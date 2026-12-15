@@ -29,6 +29,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #endif
 
 namespace m16vb {
@@ -118,11 +122,39 @@ inline HANDLE VblankEvent() {
   static const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   return event;
 }
+#else
+// G6-P206 (D-433): POSIX auto-reset vblank event so command-processor WAIT_REG_MEM wakes at vblank delivery.
+struct PosixVblankEvent {
+  std::mutex mu;
+  std::condition_variable cv;
+  uint64_t seq = 0;
+
+  void Signal() {
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      ++seq;
+    }
+    cv.notify_all();
+  }
+
+  void WaitMs(uint32_t wait_ms) {
+    std::unique_lock<std::mutex> lock(mu);
+    const uint64_t seen = seq;
+    cv.wait_for(lock, std::chrono::milliseconds(wait_ms), [&] { return seq != seen; });
+  }
+};
+
+inline PosixVblankEvent& VblankEventPosix() {
+  static PosixVblankEvent event;
+  return event;
+}
 #endif
 
 inline void SignalVblank() {
 #if defined(_WIN32)
   if (Precise()) SetEvent(VblankEvent());
+#else
+  if (Precise()) VblankEventPosix().Signal();
 #endif
 }
 
@@ -141,6 +173,11 @@ inline bool RegisterWait(uint32_t wait, bool is_memory, uint32_t poll_address) {
 #if defined(_WIN32)
   if (Precise()) {
     WaitForSingleObject(VblankEvent(), wait / 0x100);
+    return true;
+  }
+#else
+  if (Precise()) {
+    VblankEventPosix().WaitMs(wait / 0x100);
     return true;
   }
 #endif

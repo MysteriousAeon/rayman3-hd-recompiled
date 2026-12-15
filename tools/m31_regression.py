@@ -101,7 +101,7 @@ def settings_checks():
     check("registry: the window size is a preference that requires the window mode, default auto",
           rs.scope(S["window_size"]) == "preference" and S["window_size"]["requires"] == {"display": "windowed"}
           and S["window_size"]["vanilla"] == "auto"
-          and S["window_size"]["values"] == ["auto", "1280x720", "1600x900", "1920x1080", "2560x1440"])
+          and S["window_size"]["values"] == ["auto", "1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440", "2560x1600"])
     check("registry: diagnostics standard | detailed, default standard",
           S["diagnostics"]["values"] == ["standard", "detailed"] and S["diagnostics"]["vanilla"] == "standard")
     check("registry: rendering resolutions include native 1080p (1.5x, D-371) alongside auto/1/2/3",

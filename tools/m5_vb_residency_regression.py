@@ -104,8 +104,14 @@ def main():
         # LX-3 and E-383 now also patch Vulkan. Keep the whole-file equality check by composing their exact
         # replay edits, rather than accepting arbitrary extra changes around the D-020 guards.
         import r3hd_vulkan_parity_patch as parity
-        expected_vulkan = apply(vulkan, parity.edits() + parity.red_edits(), "Vulkan parity")
-        check(work_vulkan == expected_vulkan, "working copy: Vulkan equals pinned + D-020 + HD+ parity")
+        import g6p208_vulkan_scale32_patch as g208
+        import g6p210_aspect_patch as g210
+        expected_vulkan = apply(
+            vulkan,
+            parity.edits() + parity.red_edits() + g208.EDITS[VULKAN] + g210.VULKAN_CP_EDITS,
+            "Vulkan parity + G6-P208 3:2 + G6-P210 16:10",
+        )
+        check(work_vulkan == expected_vulkan, "working copy: Vulkan equals pinned + D-020 + HD+ parity + G6-P208 + G6-P210")
         work_d3d12 = (SDK / D3D12).read_text(encoding="utf-8")
         check(work_d3d12.count(GUARD_SKIP) == 1 and work_d3d12.count(GUARD_HIT) == 1, "working copy: D3D12 guards in place")
 

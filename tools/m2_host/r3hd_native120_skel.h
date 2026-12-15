@@ -69,8 +69,6 @@ inline bool IsBoneRigid3x4(const BonePalette& pal, size_t b, float t_out[3]) {
   return (det > 0.5f && det < 1.5f) || (det < -0.5f && det > -1.5f);
 }
 
-#if defined(_WIN32)
-
 class SkelProbe {
  public:
   void Reset() {
@@ -243,7 +241,5 @@ inline SkelProbe& GetSkelProbe() {
   static SkelProbe p;
   return p;
 }
-
-#endif  // _WIN32
 
 }  // namespace r3hd_native120

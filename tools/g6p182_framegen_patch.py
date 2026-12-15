@@ -10,6 +10,8 @@ Touches only D3D12Presenter (include/rex/ui/d3d12/d3d12_presenter.h and
 src/ui/d3d12/d3d12_presenter.cpp). Zero changes to generated PPC, guest clocks/vblank,
 input, audio, or Settings UI.
 """
+import sys
+
 from m8_runtime_patch import SDK, patch_once
 from m16_runtime_patch import install
 import g6p184_shader_build
@@ -19,7 +21,9 @@ HDR = 'include/rex/ui/d3d12/d3d12_presenter.h'
 CPP = 'src/ui/d3d12/d3d12_presenter.cpp'
 
 if __name__ == '__main__':
-    g6p184_shader_build.ensure()
+    # G6-P206 (D-433): D3D12 FrameGen FXC bytecode is Windows-only; Linux skips FXC while keeping shared headers/edits.
+    if sys.platform == 'win32':
+        g6p184_shader_build.ensure()
     install('g6p182_framegen.h')
     install('g6p195_scene_history.h')
     install('g6p196_frame_rate_config.h')

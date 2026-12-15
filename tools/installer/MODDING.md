@@ -20,7 +20,7 @@ Nothing automatically disables, removes or changes a mod. Settings language affe
 
 | Kind (`type`) | What it changes | How it is matched |
 |---|---|---|
-| `texture` | one picture of the game (a bundle entry such as `menu\mnu_jard.dds`) | entry name; your PNG must have the entry's exact size |
+| `texture` | one picture of the game (a bundle entry such as `menu\mnu_jard.dds`) | entry name; your PNG must have the entry's exact size, or a larger `hires` picture 2, 4 or 8 times that size (see below) |
 | `text` | one string of the game's text (menus, dialogue, item names) | its place in `GAMEDATAbin/fix.lvl` (offset) and a hash of the original string |
 | `glyph` | adds Turkish letters ğ Ğ ş Ş ı İ, ellipsis …, or Œ œ | the character; composed from glyphs, small accents or PNG layers |
 | `subtitle` | the text of one cutscene subtitle | `vs.<language>.<movie>.<cue>` and a hash of the original cue |
@@ -99,6 +99,102 @@ for `charact/rayman.gf`).
 Your PNG must be the entry's exact size. It is encoded into the entry's own format (DXT1 or DXT5) with all its mip
 levels. Transparency: DXT5 entries keep your alpha; DXT1 entries have only on/off transparency. `bundles` is
 `"all"` (every level that holds the entry) or a list such as `["GAMEDATAbin/fix"]`.
+
+### Larger textures (`hires`)
+
+A `texture` override can also carry a **larger picture** that the renderer draws instead of the game's texture,
+without changing the game's own data. It must be exactly **2, 4 or 8 times** the entry's size on both sides
+(`texture-info` gives the size; a 1024x1024 entry takes 2048x2048, 4096x4096 or 8192x8192) and at most 8192 a side:
+
+    { "type": "texture", "entry": "menu\\mnu_jard.dds", "hires": "textures/mnu_jard_4x.png" }
+
+**Using such a mod** needs nothing else: install it like any mod (Settings > Mods > Install .zip, or Install folder
+for a folder), tick it, and start the game. Untick or remove it and the next start draws the game's own textures again;
+with no enabled mod that has larger textures, the feature is completely off. The order of the mods decides as for
+everything else (below). There is no setting to turn on and no environment variable to set.
+
+- `hires` is a `.png` (any colour type; drawn upright, like `texture-export` writes it) or a `.dds` in BC1 / DXT1,
+  BC2 / DXT3, BC3 / DXT5 or uncompressed RGBA8 / BGRA8, UNORM, with or without its own mip levels. sRGB DDS formats
+  and BC7 are refused: save as the plain UNORM variant. A DDS is used as it is (its own compression and mips); a
+  PNG is reduced into all its mip levels when the game starts and compressed into the entry's family (BC1 for DXT1
+  entries, BC3 for DXT5 entries). Add `"hires_compress": false` to keep a PNG uncompressed (sharper, four to eight
+  times the video memory).
+- `image` is optional with `hires`. Without `image` the game keeps its own texture wherever the larger picture is
+  not used; with both, `image` (exact size) is what the game itself holds and `hires` is what is drawn.
+- A larger texture is matched by the **exact bytes** the game loads for the entry (after the exact-size `image`
+  overrides of every enabled mod). The same picture in several levels is replaced everywhere at once. If the
+  bytes differ (another mod of higher priority changes the same entry, a different game release), the game's
+  texture is shown and nothing else changes.
+- **Same pixels, other names.** Ten pairs of differently named textures hold exactly the same pixels in the game
+  (for example `factory\fac_wbridge.dds` and `wood\wood_bridge.dds`). One picture then serves both; the mod list
+  says so (`this picture replaces it too`), and if a mod gives both names a picture, the first one is used for both.
+- **One name, several pictures.** 50 names have different pictures in different levels (mostly light maps such as
+  `l5.dds`). A `hires` for such a name is drawn on every version and the mod list warns; add `"bundles"` (as
+  `texture-info` lists them) to address one version. `r3hd_texpack.py export` writes one file per version.
+- **HD+ corrections.** Pages the port corrects as it reads them keep their correction on the larger picture, applied
+  once: with Correct Texture Orientation on, the corrected pages draw the picture mirrored like the page; with
+  Restore Power-Up Canister Colors or Restore Out-of-Range Lock-On Color on, the canister beams and rings and the far
+  lock-on ring draw it with the same colour restoration. Nothing to do as an author: draw the picture like the
+  game's own page (`texture-export`). A colour restoration needs a PNG or an uncompressed DDS; a block-compressed
+  DDS of those pages is shown only with the setting off (the mod list says so). The crown cut-out changes a
+  material, not the picture, and works unchanged. With PlayStation button prompts on, the prompt pages show the
+  PlayStation artwork, never a larger Xbox picture. If a mod's exact-size `image` changes such a page, the mod's
+  bytes win, as without larger textures.
+- **No unique record.** A few textures (4 names) have a bundle whose level has no unique texture record. A `hires`
+  without `image` skips such bundles (the mod list names them); the same pixels anywhere else are still replaced.
+- Priority as for everything else: for each entry, the highest enabled mod that overrides it decides. A lower mod's
+  `hires` of the same entry is listed as covered.
+- Pictures are prepared in the background while the game runs; until one is ready (usually well under a second) the
+  game's own texture is shown. A picture that is missing, has changed since the mod was installed, cannot be read
+  or does not fit the video-memory budget (1 GB by default) is skipped with a line in the session log, and the
+  game's texture stays. The log of a session started with `-Diagnostics detailed` also lists the identity of every
+  texture the game loads (`G6P202 seen fmt=... w=... h=... hash=...`).
+- Not replaced: textures the game renders at run time, non-DXT, signed, cube and volume textures. Larger textures
+  need the default D3D12 renderer; the Vulkan renderer (Linux) draws the game's own textures. A shader that picks a
+  mip level itself (rather than from the screen size) samples the larger picture one to three levels sharper.
+- Limits: 64 MB per file and 256 MB per mod package, as for every mod file (a BC3 DDS of 4096x4096 with its mips
+  is about 21 MB; an 8192x8192 BC1 is about 45 MB; an 8192x8192 BC3 does not fit: use BC1, a PNG or a smaller
+  scale). A larger set is several mods: `r3hd_texpack.py build` splits it for you (below). All enabled mods together
+  may list up to 4,096 larger textures (the whole game has about 2,260 different textures).
+- **If a larger texture does not appear:** the Mods page lists for each mod how many larger textures it has and its
+  notes (covered by a mod above it, shared pixels, versions, HD+ corrections, skipped bundles). A mod that does not
+  fit at all is left out with the reason. Each game session writes `sessions\<date-time>\` (see README.txt): its
+  log has a `G6P202 texture_replace=on|off|refused` line, a `G6P202 failed ... reason=...` line for every picture
+  that could not be used (for example `file_size_changed`, `png_decode`, `larger_than_budget`), and a final
+  `G6P202 stats` line with how many were ready, failed, refused for the budget and evicted. In every one of these
+  cases the game's own texture is drawn and the game goes on.
+- Video memory: a 4x replacement of a 1024x1024 texture takes about 21 MB compressed (85 MB uncompressed); the
+  renderer keeps at most the budget's worth. When a new picture needs room, pictures that have not been drawn for
+  about fifteen seconds (an earlier level's) are let go, least recently drawn first, only as many as needed, and prepared again if they are needed
+  later; until a picture fits, the game's own texture is shown. A level that alone needs more than the budget shows
+  the pictures that fit and the game's textures for the rest.
+
+### Larger-texture packs (`r3hd_texpack.py`)
+
+No per-texture mapping is needed. Export the game's textures under their own names, enlarge or redraw them with any
+tool, and let the pack tool make the mods:
+
+    app\python\python.exe app\tools\r3hd_texpack.py --home . export my_pack
+    app\python\python.exe app\tools\r3hd_texpack.py --home . export my_pack --bundles intro_10_2,menumap_2
+
+1. `export` writes `my_pack\<dir>\<name>.png` for every texture (about 1,460 names; `--bundles` limits it to some
+   levels, `--names wood\` to some folders) and `my_pack\textures.json`. A name with different pictures in different
+   levels gets one file per version, `<name>__<bundle>.png`. These pictures come from your game: keep them private.
+2. Enlarge the pictures by exactly 2, 4 or 8 (any upscaler or paint program), keeping their paths. A `.dds` with the
+   same name may replace a `.png`. Leave out or keep unchanged the ones you do not enlarge.
+3. Build:
+
+       app\python\python.exe app\tools\r3hd_texpack.py --home . build my_pack my_mods --id my.pack --name "My pack"
+
+   It writes ready mods to `my_mods` (`my.pack`, or `my.pack.part1`, `my.pack.part2`, ... when the pack is larger
+   than one mod may be; they never overlap, enable them all) and `my_mods\report.json`, which lists every picture
+   it left out and why (not an exact multiple, unreadable, too large for a mod file, no such texture).
+4. Install each folder (Settings > Mods > Install folder, or `r3hd_mods.py import my_mods\my.pack --enable`). The Mods page shows
+   how many larger textures each mod has and its notes (shared pixels, versions, HD+ corrections).
+
+Pictures upscaled from the PC release's textures (`r3hd_pcmod.py convert --hires`, below) work the same way when
+they are exact multiples of the Xbox 360 textures; most PC textures are half the Xbox 360 size, so a 4x PC upscale is
+a 2x larger texture here.
 
 ### Texts
 
@@ -236,6 +332,15 @@ or update the game: the installer refuses while it is open.
 
 ## Original PC (2003) texture mods
 
+Two different things are easy to confuse:
+
+- **Native larger-texture mods** (`hires`, above) are made for this port, from this game's own textures. They are the
+  supported way to give the game sharper pictures, and `r3hd_texpack.py` makes them from any upscaled export.
+- **Converting a texture mod made for the original PC release** (below) is a best-effort tool: the PC release has
+  other texture names, sizes and contents, so some textures cannot be matched and every result has to be looked at.
+  Large community high-definition packs for the PC release (for example HDDX) have not been tested with this port
+  and no compatibility with them is claimed; one real PC texture mod has been converted and checked so far.
+
 Texture mods for the original PC game made as Rayman Control Panel packages (`metadata.jsonc` plus `.gf` textures
 under `...<archive>.cnt\<folder>\<name>.gf`) can often be converted:
 
@@ -248,6 +353,8 @@ under `...<archive>.cnt\<folder>\<name>.gf`) can often be converted:
   (the HD textures are often larger). Without alpha in the source, the HD texture's own transparency is kept.
 - A texture with no HD entry of that name is skipped and `inspect` says so. Models, sounds and anything that is not a
   `.gf` texture are not converted.
+- `convert --hires` also keeps a source that is exactly 2, 4 or 8 times the HD entry's size on both sides whole, as
+  the entry's `hires` picture (see "Larger textures"); other sizes are only resized to the HD size.
 - One real PC texture mod has been converted and checked in the game so far; treat every conversion as something to
   look at in the game before you share it.
 - The rights stay with the original mod's authors (and with Ubisoft for anything derived from the game's art):

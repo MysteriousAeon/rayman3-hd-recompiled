@@ -2391,7 +2391,9 @@ def selftest() -> int:
                   [o["key"] for o in describe_options()] == ["display", "window_size", "render_scale", "display_vsync", "frame_rate_limit", "frame_gen", "combo_close", "layer_coords",
                                                              "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
                                                              "power_swirl", "beam_color", "lockon_far_color", "crown_cutout",  # D-218 / D-219 / D-221 / D-363
-                                                             "gameplay_subtitles", "hud_toggle", "controller_prompts", "mouse_camera", "mouse_sensitivity",
+                                                             "gameplay_subtitles", "subtitle_background", "hud_toggle", "controller_prompts",
+                                                             "controller_camera_sensitivity", "controller_left_deadzone",
+                                                             "controller_right_deadzone", "mouse_camera", "mouse_sensitivity",
                                                              "mouse_buttons", "game_language", "discord_presence",
                                                              "dualsense_light", "dualsense_trigger",
                                                              "dualsense_trigger_strength", "dualsense_speaker",

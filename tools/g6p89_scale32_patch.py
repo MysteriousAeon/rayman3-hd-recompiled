@@ -16,6 +16,8 @@ Steps:
      changes a line another chain patch inserted.
 Regression: tools/g6p89_scale32_regression.py. Reader: tools/g6p89_scale32.py.
 """
+import sys
+
 from m8_runtime_patch import patch_once
 from m16_runtime_patch import install
 from g6p89_scale32_edits import EDITS
@@ -26,9 +28,11 @@ TAG = 'G6-P89'
 
 if __name__ == '__main__':
     install('g6p89_scale32.h')
-    changed = g6p89_shader_build.ensure(g6p89_shader_build.DEFAULT_SRC, g6p89_shader_build.DEFAULT_SDK,
-                                        g6p89_shader_build.DEFAULT_FXC)
-    if changed:
-        print('installed', ', '.join(changed))
+    # G6-P206 (D-433): D3D12 3:2 FXC bytecode is Windows-only; Linux replays the shared C++ edits without FXC.
+    if sys.platform == 'win32':
+        changed = g6p89_shader_build.ensure(g6p89_shader_build.DEFAULT_SRC, g6p89_shader_build.DEFAULT_SDK,
+                                            g6p89_shader_build.DEFAULT_FXC)
+        if changed:
+            print('installed', ', '.join(changed))
     for rel, edits in EDITS.items():
         patch_once(rel, edits)

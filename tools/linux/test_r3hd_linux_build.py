@@ -612,7 +612,14 @@ class SdkUpdateTests(unittest.TestCase):
 class PatchChainTests(unittest.TestCase):
     def test_patch_chain_order(self):
         steps = B.patch_chain()
-        self.assertEqual((len(steps), steps[0], steps[-1]), (38, "m2_runtime_patch.py", "r3hd_xex_case_patch.py"))  # LX-6 (E-377) last
+        self.assertGreaterEqual(len(steps), 56)
+        self.assertEqual(steps[0], "m2_runtime_patch.py")
+        self.assertEqual(steps[-1], "g6p206_vulkan_modern_patch.py")  # G6-P206 (D-433) last
+        self.assertIn("r3hd_vulkan_parity_patch.py", steps)
+        self.assertIn("g6p191_native120_patch.py", steps)
+        self.assertIn("g6p202_texture_replace_patch.py", steps)
+        self.assertLess(steps.index("g6p191_native120_patch.py"), steps.index("g6p206_vulkan_modern_patch.py"))
+        self.assertLess(steps.index("g6p202_texture_replace_patch.py"), steps.index("g6p206_vulkan_modern_patch.py"))
 
 
 if __name__ == "__main__":

@@ -1,31 +1,43 @@
 {
   "schema": 1,
-  "note": "'current' holds the published Windows v1.5.0 binaries (D-402 / E-678; built by the G6-P187 authoritative replay D-401 / E-677, retained at private/work/v150rc/bin and verified byte-identical to the published portable package). 'development' holds the authoritative development build under D-313, currently G6-P187 / E-677 (release/v1.5.0-rc), checked by tools/experiments/modding_feasibility/build_identity.py. 'history' preserves superseded release, development and experimental builds. Retained runtime evidence stays tied to the recorded binary hashes. Replace 'development' only after a full tools/build_milestone8.bat replay ends M8_BUILD_OK with exit 0, naming that replay's log and source commit.",
+  "note": "'current' holds the published Windows v1.6.0 binaries (D-427 / E-700; built by the G6-P200 authoritative replay D-425 / E-699, retained at private/work/v160rc/bin and verified byte-identical to the published portable package). 'development' holds the authoritative development build under D-313, currently the G6-P204 integration replay / E-704 (integration/g6p204-hires-textures), checked by tools/experiments/modding_feasibility/build_identity.py. 'history' preserves superseded release, development and experimental builds. Retained runtime evidence stays tied to the recorded binary hashes. Replace 'development' only after a full tools/build_milestone8.bat replay ends M8_BUILD_OK with exit 0, naming that replay's log and source commit.",
   "development": {
     "decision": "D-313",
-    "note": "G6-P200 authoritative Windows v1.6.0-rc1 replay (D-425 / E-699, 2026-12-12) of 5870ae9 on release/v1.6.0-rc (the v1.6.0 version cut on the accepted G6-P199 checkpoint 04d0372; the only uncommitted worktree change during the replay was config/release/public_export.json, which no build step compiles). Full SDK + r3hd + launcher build and regression chain reached M8_BUILD_OK with exit 0 under BELOW_NORMAL_PRIORITY_CLASS 0x4000 with R3HD_JOBS=2 and CMAKE_BUILD_PARALLEL_LEVEL=2. Bytes retained at private/work/v160rc/bin. The previous development record (G6-P187 replay of bfaffc8) holds the same bytes as 'current' (D-402).",
+    "note": "G6-P204 authoritative replay (D-431 / E-704, 2026-12-13) of the production-integration checkpoint f7d6661 on integration/g6p204-hires-textures (release/v1.6.0-rc + G6-P202 / G6-P203 larger textures and the D-430 isolation-runner correction; no version bump). Full SDK + r3hd + launcher build and regression chain reached M8_BUILD_OK with exit 0 under BELOW_NORMAL_PRIORITY_CLASS with R3HD_JOBS=4. While the replay ran, README.md and config/release/public_export.json were edited (no build step compiles either). Later integration commits change only Python tools, JSON configuration and documentation that no build step compiles. Bytes retained at private/work/g6p204/bin. The previous development record (G6-P200 replay of 5870ae9) holds the same bytes as 'current' (D-427).",
+    "source_commit": "f7d666130ba6b691ab27c1298105557c7ff4a73d",
+    "build_log": "private/work/g6p204/build_full_1.log",
+    "build_dir": "private/work/rex/out/build/win-amd64-release",
+    "binaries": {
+      "r3hd.exe": "9fd3e81c0158480b522102dee79c1fc4502724a5e48064fa410d0a70f5ba6d21",
+      "rexruntime.dll": "aaa84ea3589b03130aa8f98c7b80018d45e3e3c56c0636c44d75a74b15a0a5aa",
+      "rexgpu-xenos.dll": "6594c1b446810fc35b24ebf1d08bb3deef9ed93c3152893c6cc7bf3b000b6c72"
+    }
+  },
+  "current": {
+    "decision": "D-427",
+    "note": "Published Windows v1.6.0 production feature release (2026-12-12, E-700, release/v1.6.0-rc version cut 5870ae9f / build source 5870ae9f / RC validation 52750822 / publication checkpoint c6c66cf8, public commit 96907021, annotated tag v1.6.0 12460780, GitHub release id 479117510). Full G6-P200 replay M8_BUILD_OK / rc=0 (private/work/v160rc/build-replay.log). Retained at private/work/v160rc/bin and verified byte-identical to bin/* inside private/work/v160rc/candidate/dist/Rayman3HDRecompiled-1.6.0-windows-x64-portable.zip and the published GitHub download.",
     "source_commit": "5870ae9f3fc6b73e3444cf42bb9c5d0cb41477dd",
     "build_log": "private/work/v160rc/build-replay.log",
-    "build_dir": "private/work/rex/out/build/win-amd64-release",
+    "artifact": "private/work/v160rc/bin",
     "binaries": {
       "r3hd.exe": "13ce3ce785862a732253ded243aca2dd253cffdf7b8a5dce5e501fec875e93d0",
       "rexruntime.dll": "a13638abfb37de4f9bb9da580f8651bdcf25946b8befa0821f63c85a31dc4e8f",
       "rexgpu-xenos.dll": "a0943531b4f079e6d6192e300e6e316950b5e592063870ab022f4c5ee52a7edf"
     }
   },
-  "current": {
-    "decision": "D-402",
-    "note": "Published Windows v1.5.0 production feature release (2026-12-07, E-678, release/v1.5.0-rc version cut ad9e7f8 / build source bfaffc8 / publication checkpoint d55471e1, public commit 78a198fd, annotated tag v1.5.0 a92c1c00, GitHub release id 471654174). Full replay M8_BUILD_OK / rc=0 (private/work/v150rc/build-replay.log). Retained at private/work/v150rc/bin and verified byte-identical to bin/* inside private/work/v150rc/candidate/dist/Rayman3HDRecompiled-1.5.0-windows-x64-portable.zip and the published GitHub download.",
-    "source_commit": "bfaffc893ab15680d6de67db1c8fd8b12a5d630b",
-    "build_log": "private/work/v150rc/build-replay.log",
-    "artifact": "private/work/v150rc/bin",
-    "binaries": {
-      "r3hd.exe": "0a084147c0f6d74fe4c43fd28bf2acb63b9fb3236522ec1ee84fe8719a7c2392",
-      "rexruntime.dll": "c8522363f4aa0d085c6a5bb801fc244f659e30b7ba7418b53b7394416547b487",
-      "rexgpu-xenos.dll": "01e410f27d219f5f8c793b2713e7d605580015173ff1024f1c77f5515d43f5be"
-    }
-  },
   "history": [
+    {
+      "decision": "D-402",
+      "note": "Published Windows v1.5.0 production feature release (2026-12-07, E-678, release/v1.5.0-rc version cut ad9e7f8 / build source bfaffc8 / publication checkpoint d55471e1, public commit 78a198fd, annotated tag v1.5.0 a92c1c00, GitHub release id 471654174). Full replay M8_BUILD_OK / rc=0 (private/work/v150rc/build-replay.log). Retained at private/work/v150rc/bin and verified byte-identical to bin/* inside private/work/v150rc/candidate/dist/Rayman3HDRecompiled-1.5.0-windows-x64-portable.zip and the published GitHub download. Superseded as 'current' by published Windows v1.6.0 (D-427).",
+      "source_commit": "bfaffc893ab15680d6de67db1c8fd8b12a5d630b",
+      "build_log": "private/work/v150rc/build-replay.log",
+      "artifact": "private/work/v150rc/bin",
+      "binaries": {
+        "r3hd.exe": "0a084147c0f6d74fe4c43fd28bf2acb63b9fb3236522ec1ee84fe8719a7c2392",
+        "rexruntime.dll": "c8522363f4aa0d085c6a5bb801fc244f659e30b7ba7418b53b7394416547b487",
+        "rexgpu-xenos.dll": "01e410f27d219f5f8c793b2713e7d605580015173ff1024f1c77f5515d43f5be"
+      }
+    },
     {
       "decision": "D-395",
       "note": "Published Windows v1.4.2 production maintenance release (2026-12-06, E-669, release/v1.4.2-rc version cut 3bc17b4c / publication checkpoint 26f7c075, public commit c932cf1a, annotated tag v1.4.2 d655bc59, GitHub release id 470789252). By D-394 it reuses the D-391 runtime binaries unchanged (built by the c2a109a replay, private/work/v141rc/build-replay.log); only r3hd_launcher.exe, which this record does not cover, was rebuilt. Retained at private/work/v142rc/bin and verified byte-identical to bin/* inside private/work/v142rc/candidate/dist/Rayman3HDRecompiled-1.4.2-windows-x64-portable.zip and the published GitHub download. Superseded as 'current' by published Windows v1.5.0 (D-402).",

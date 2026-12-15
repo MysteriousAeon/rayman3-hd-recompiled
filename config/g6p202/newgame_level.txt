@@ -1,0 +1,22 @@
+# G6-P202: level transition with a replaced texture. Fresh profile -> main menu (frame) -> New -> name -> intro.bik
+# -> Start -> intro_10 (two frames in the level). Based on config/m11/perf_newgame.txt; the flight is not steered.
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+wait 10
+press 40
+wait 12
+frame main_menu
+press 44
+wait 8
+press 44
+wait 8
+press 44
+log VIDEOS\intro.bik result=00000000 60
+wait 40
+press 40
+log intro_10\intro_10.lvl result=00000000 60
+wait 25
+frame level_a
+wait 15
+frame level_b
+wait 5

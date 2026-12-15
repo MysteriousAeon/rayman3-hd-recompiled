@@ -144,11 +144,11 @@ struct IntegerLogScope {
 };
 inline bool InIntegerLogScope() { return IntegerLogScopeDepth() > 0; }
 
-// Called once by the D3D12 command processor when Requested() and the device can host the path.
-inline void Activate() {
+// Called once by the D3D12 or Vulkan command processor when Requested() and the device can host the path.
+inline void Activate(const char* backend = "d3d12") {
   ActiveFlag().store(true, std::memory_order_relaxed);
-  REXGPU_INFO("G6P89 active=1 scale={}/{} path=host_render_targets backend=d3d12 group_bytes={}->{} exit_code={}", kNum,
-              kDen, kGroupGuestBytes, kGroupHostBytes, kExitCode);
+  REXGPU_INFO("G6P89 active=1 scale={}/{} path=host_render_targets backend={} group_bytes={}->{} exit_code={}", kNum,
+              kDen, backend ? backend : "unknown", kGroupGuestBytes, kGroupHostBytes, kExitCode);
 }
 
 inline void LogInactive(const char* reason) {

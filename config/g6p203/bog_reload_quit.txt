@@ -1,0 +1,105 @@
+# G6-P203 (D-429): large-scale larger-texture workload. From a working copy of the swamp_60 save (as
+# config/m21/bog_pause_reload_exit.txt): title -> swamp_60 -> pause, Load the slot (swamp_60 again in the same
+# process) -> pause, Exit Game -> title -> main menu -> Exit Game -> Yes: the game ends by itself (as
+# config/m11/menu_exit.txt), so the texture cache's shutdown releases every replacement. Two frames (one per load).
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+wait 10
+press 40
+wait 12
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 8
+press 44
+log swamp_60\swamp_60.lvl result=00000000 60
+wait 35
+frame swamp_a
+press 40
+wait 3
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.5
+press 44
+wait 6
+press 44
+wait 3
+axis 300 -32767
+wait 0.3
+axis 300 0
+wait 1.5
+press 44
+wait 50
+frame swamp_b
+press 40
+wait 3
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.5
+press 44
+wait 4
+axis 300 -32767
+wait 0.3
+axis 300 0
+wait 1.5
+press 44
+wait 18
+wait 10
+press 40
+wait 12
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.2
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 3
+axis 300 -32767
+wait 0.3
+axis 300 0
+wait 1.5
+press 44
+exit 30

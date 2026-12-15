@@ -172,7 +172,7 @@ MAX_NAME = 160
 MAX_DEPTH = 6
 MAX_OVERRIDES = 4096
 MAX_PNG_SIDE = 4096
-ALLOWED_EXT = {".json", ".png", ".txt", ".md"}
+ALLOWED_EXT = {".json", ".png", ".txt", ".md", ".dds"}   # G6-P202 (D-428): .dds only as a `hires` picture
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]*$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -429,7 +429,7 @@ def read_package(source: Path) -> dict:
 TOP_KEYS = {"format", "id", "name", "version", "description", "authors", "license", "website", "target", "requires",
             "conflicts", "overrides"}
 TARGET_KEYS = {"title_id", "releases", "min_port_version"}
-TEXTURE_KEYS = {"type", "entry", "bundles", "image"}
+TEXTURE_KEYS = {"type", "entry", "bundles", "image", "hires", "hires_compress"}
 TEXT_KEYS = {"type", "file", "offset", "slot_sha256", "text"}
 GLYPH_KEYS = {"type", "char", "width", "height", "descent", "layers"}
 
@@ -539,12 +539,24 @@ def parse_manifest(files: dict) -> dict:
         if not isinstance(o, dict):
             raise Refusal("BAD_MANIFEST", f"{where} must be an object")
         if o.get("type") == "texture":
-            if set(o) - TEXTURE_KEYS or not isinstance(o.get("entry"), str) or not isinstance(o.get("image"), str):
-                raise Refusal("BAD_MANIFEST", f"{where}: a texture needs 'entry' and 'image' (and optional 'bundles')")
+            if set(o) - TEXTURE_KEYS or not isinstance(o.get("entry"), str) \
+                    or not (isinstance(o.get("image"), str) or isinstance(o.get("hires"), str)) \
+                    or ("image" in o and not isinstance(o["image"], str)) \
+                    or ("hires" in o and not isinstance(o["hires"], str)):
+                raise Refusal("BAD_MANIFEST", f"{where}: a texture needs 'entry' and 'image' and / or 'hires' (and "
+                              "optional 'bundles', 'hires_compress')")
             if not re.match(r"^[A-Za-z0-9_ \\.-]{1,120}\.dds$", o["entry"]) or ".." in o["entry"]:
                 raise Refusal("BAD_MANIFEST", f"{where}: 'entry' must be a bundle entry name such as menu\\\\mnu_fix.dds")
-            if o["image"] not in files or not o["image"].lower().endswith(".png"):
+            if "image" in o and (o["image"] not in files or not o["image"].lower().endswith(".png")):
                 raise Refusal("BAD_MANIFEST", f"{where}: 'image' must name a .png file of the package")
+            if "hires" in o:   # G6-P202 (D-428): a larger picture sampled by the host instead of the entry
+                if o["hires"] not in files or not o["hires"].lower().endswith((".png", ".dds")):
+                    raise Refusal("BAD_MANIFEST", f"{where}: 'hires' must name a .png or .dds file of the package")
+                hires_header(files[o["hires"]], f"{where}: 'hires' {o['hires']}")
+            elif "hires_compress" in o:
+                raise Refusal("BAD_MANIFEST", f"{where}: 'hires_compress' needs 'hires'")
+            if "hires_compress" in o and not isinstance(o["hires_compress"], bool):
+                raise Refusal("BAD_MANIFEST", f"{where}: 'hires_compress' must be true or false")
             b = o.get("bundles", "all")
             if b != "all" and (not isinstance(b, list) or not b or len(b) > 256
                                or not all(isinstance(x, str) and re.match(r"^[A-Za-z0-9_/]{1,120}$", x) and ".." not in x
@@ -1056,8 +1068,11 @@ def all_bundles(game: Path):
     return sorted(game.rglob("*.bhf"))
 
 
-def resolve_texture(game: Path, o: dict):
-    """Every (bhf path, entry tuple, w, h, fmt) the texture override addresses."""
+def resolve_texture(game: Path, o: dict, skipped=None):
+    """Every (bhf path, entry tuple, w, h, fmt) the texture override addresses. G6-P203 (D-429): with `skipped` (a
+    list; `hires`-only overrides), a bundle whose level has no unique texture record for the entry is skipped and
+    named there instead of refusing the override: a larger picture needs only the base blob's identity, which another
+    bundle with the same bytes gives (four names in 4,841 bundle entries have such a bundle)."""
     entry = o["entry"]
     if o.get("bundles", "all") == "all":
         bhfs = all_bundles(game)
@@ -1075,6 +1090,9 @@ def resolve_texture(game: Path, o: dict):
                 lvl = bundle_level_file(bhf)
                 rec = texture_record(lvl, e[0]) if lvl.is_file() else None
                 if not rec:
+                    if skipped is not None:
+                        skipped.append(bhf.stem)
+                        continue
                     raise Refusal("UNSUPPORTED", f"{entry} in {bhf.name}: no unique texture record in {lvl.name}")
                 w, h, flags = rec
                 fmt = "DXT5" if flags & 0x8 else "DXT1"
@@ -1083,11 +1101,320 @@ def resolve_texture(game: Path, o: dict):
                     raise Refusal("UNSUPPORTED", f"{entry} in {bhf.name}: {w}x{h} {fmt} does not match the stored "
                                   f"sizes {e[1]} / {e[3]} (layout {base} / {mips})")
                 hits.append((bhf, e, w, h, fmt))
-        if o.get("bundles", "all") != "all" and not any(h[0] == bhf for h in hits):
+        if o.get("bundles", "all") != "all" and not any(h[0] == bhf for h in hits) and \
+                not (skipped and skipped[-1] == bhf.stem):
             raise Refusal("TARGET_MISSING", f"{entry} is not in {bhf.relative_to(game).as_posix()}")
     if not hits:
+        if skipped:
+            raise Refusal("UNSUPPORTED", f"{entry}: no bundle has a unique texture record for it")
         raise Refusal("TARGET_MISSING", f"no bundle holds {entry}")
     return hits
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# G6-P202 (D-428): high-resolution texture replacement (host side; tools/g6p202_texture_replace.h)
+
+HIRES_SCALES = {2: 1, 4: 2, 8: 3}   # scale -> log2
+HIRES_MAX_SIDE = 8192
+TEXREPL_NAME = "texture_replace.txt"
+TEXREPL_BUDGET_MB = 1024
+_X64 = (1 << 64) - 1
+_XP1, _XP2, _XP3, _XP4, _XP5 = (0x9E3779B185EBCA87, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9, 0x85EBCA77C2B2AE63,
+                                0x27D4EB2F165667C5)
+
+
+def _xrot(x, r):
+    return ((x << r) | (x >> (64 - r))) & _X64
+
+
+def _xround(acc, lane):
+    return (_xrot((acc + lane * _XP2) & _X64, 31) * _XP1) & _X64
+
+
+def xxh64(data: bytes, seed: int = 0) -> int:
+    """XXH64 (the reference algorithm, as the runtime's vendored xxHash computes it): the identity of a base level."""
+    n = len(data)
+    i = 0
+    if n >= 32:
+        v1, v2, v3, v4 = (seed + _XP1 + _XP2) & _X64, (seed + _XP2) & _X64, seed & _X64, (seed - _XP1) & _X64
+        end = n - n % 32
+        for a, b, c, d in struct.iter_unpack("<4Q", memoryview(data)[:end]):
+            v1 = _xround(v1, a)
+            v2 = _xround(v2, b)
+            v3 = _xround(v3, c)
+            v4 = _xround(v4, d)
+        i = end
+        h = (_xrot(v1, 1) + _xrot(v2, 7) + _xrot(v3, 12) + _xrot(v4, 18)) & _X64
+        for v in (v1, v2, v3, v4):
+            h = (((h ^ _xround(0, v)) * _XP1) + _XP4) & _X64
+    else:
+        h = (seed + _XP5) & _X64
+    h = (h + n) & _X64
+    while i + 8 <= n:
+        (k,) = struct.unpack_from("<Q", data, i)
+        h = ((_xrot(h ^ _xround(0, k), 27) * _XP1) + _XP4) & _X64
+        i += 8
+    if i + 4 <= n:
+        (k,) = struct.unpack_from("<I", data, i)
+        h = ((_xrot(h ^ ((k * _XP1) & _X64), 23) * _XP2) + _XP3) & _X64
+        i += 4
+    while i < n:
+        h = (_xrot(h ^ ((data[i] * _XP5) & _X64), 11) * _XP1) & _X64
+        i += 1
+    h ^= h >> 33
+    h = (h * _XP2) & _X64
+    h ^= h >> 29
+    h = (h * _XP3) & _X64
+    h ^= h >> 32
+    return h
+
+
+def hires_header(data: bytes, where: str):
+    """(width, height, kind) of a `hires` picture from its header only (the runtime decodes it). The formats the
+    runtime accepts: PNG (any colour type) or DDS BC1 / BC2 / BC3 / RGBA8 / BGRA8 UNORM, 2D."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR" and len(data) >= 33:
+        w, h = struct.unpack_from(">II", data, 16)
+        kind = "png"
+    elif data[:4] == b"DDS " and len(data) >= 128 and struct.unpack_from("<I", data, 4)[0] == 124:
+        h, w = struct.unpack_from("<II", data, 12)
+        pf_flags, fourcc, bits, rm, gm, bm, am = struct.unpack_from("<I4sIIIII", data, 80)
+        caps2 = struct.unpack_from("<I", data, 112)[0]
+        if caps2 & 0xFE00:
+            raise Refusal("BAD_IMAGE", f"{where}: a cube map or volume; a 2D picture is needed")
+        if pf_flags & 0x4 and fourcc == b"DX10":
+            if len(data) < 148:
+                raise Refusal("BAD_IMAGE", f"{where}: a truncated DDS header")
+            dxgi, dim, misc, arr = struct.unpack_from("<IIII", data, 128)
+            if dxgi in (72, 75, 78, 29, 91):
+                raise Refusal("BAD_IMAGE", f"{where}: an sRGB DDS format; save it as the UNORM variant (the game's "
+                              "textures are not sRGB-tagged)")
+            if dxgi in (98, 99):
+                raise Refusal("UNSUPPORTED", f"{where}: BC7 is not supported; use BC1 / BC3 or a PNG")
+            if dxgi not in (71, 74, 77, 28, 87) or dim != 3 or misc & 0x4 or arr > 1:
+                raise Refusal("UNSUPPORTED", f"{where}: DDS format {dxgi}; use BC1, BC2, BC3, RGBA8 or a PNG")
+            kind = "dds-bc" if dxgi in (71, 74, 77) else "dds-rgba"
+        elif pf_flags & 0x4 and fourcc in (b"DXT1", b"DXT2", b"DXT3", b"DXT4", b"DXT5"):
+            kind = "dds-bc"
+        elif pf_flags & 0x40 and bits == 32 and am == 0xFF000000 and gm == 0xFF00 and {rm, bm} == {0xFF, 0xFF0000}:
+            kind = "dds-rgba"
+        else:
+            raise Refusal("UNSUPPORTED", f"{where}: this DDS pixel format; use BC1, BC2, BC3, RGBA8 or a PNG")
+        if kind == "dds-bc" and (w % 4 or h % 4):
+            raise Refusal("BAD_IMAGE", f"{where}: a block-compressed picture needs sides that are multiples of 4")
+    else:
+        raise Refusal("BAD_IMAGE", f"{where}: not a PNG or DDS picture")
+    if not (1 <= w <= HIRES_MAX_SIDE and 1 <= h <= HIRES_MAX_SIDE):
+        raise Refusal("BAD_IMAGE", f"{where}: {w}x{h}; the largest side is {HIRES_MAX_SIDE}")
+    return w, h, kind
+
+
+def hires_scale(pw, ph, w, h, where):
+    """log2 of the hires scale: the picture must be the entry's size times 2, 4 or 8 on both sides."""
+    if pw % w or ph % h or pw // w != ph // h or pw // w not in HIRES_SCALES:
+        raise Refusal("BAD_IMAGE", f"{where}: the picture is {pw}x{ph}; for this {w}x{h} texture it must be "
+                      f"{', '.join(f'{w * s}x{h * s}' for s in HIRES_SCALES)}")
+    return HIRES_SCALES[pw // w]
+
+
+CORRECTION_HEADERS = (("flipv", "m26_texture_orient.h"), ("beam", "r3hd_beam_color.h"),
+                      ("lockon", "r3hd_lockon_color.h"))
+_CORRECTIONS = None
+
+
+def correction_pages():
+    """G6-P203 (D-429): {(btf name lower, base offset): (xform, (o1, s1, o2, s2))} of the pages the HD+ read-time
+    corrections change (M26 orientation, D-219 canister colours, D-221 lock-on colour), read from the very tables the
+    runtime uses (tools/*.h: offsets, sizes and hashes only)."""
+    global _CORRECTIONS
+    if _CORRECTIONS is None:
+        found = {}
+        here = Path(__file__).resolve().parent
+        for xform, name in CORRECTION_HEADERS:
+            text = (here / name).read_text(encoding="utf-8")
+            arrays = {}
+            for am in re.finditer(r"constexpr Page (k\w+)\[\] = \{(.*?)\n\};", text, re.S):
+                arrays[am.group(1)] = [tuple(int(x, 16) for x in pm.groups()) for pm in re.finditer(
+                    r'\{"[^"]+", \{(0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+)\}, \{(0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+)\}',
+                    am.group(2))]
+            for bm in re.finditer(r'\{"([^"]+\.btf)", \d+, (k\w+), ', text):
+                for o1, o2, s1, s2 in arrays.get(bm.group(2), ()):
+                    found[(bm.group(1).lower(), o1)] = (xform, (o1, s1, o2, s2))
+        if not found:
+            raise RuntimeError("no HD+ correction pages found in tools/*.h")
+        _CORRECTIONS = found
+    return _CORRECTIONS
+
+
+def _mirror_dxt_block(b: bytes, fmt: str) -> bytes:
+    """A stored (16-bit swapped) DXT block mirrored top to bottom (tools/m26_regression.py's independent mirror)."""
+    w = bytearray(b)
+    w[0::2], w[1::2] = w[1::2], w[0::2]
+    if fmt == "DXT5":
+        a, c = int.from_bytes(w[2:5], "little"), int.from_bytes(w[5:8], "little")
+        w[2:5] = ((c >> 12) | ((c & 0xFFF) << 12)).to_bytes(3, "little")
+        w[5:8] = ((a >> 12) | ((a & 0xFFF) << 12)).to_bytes(3, "little")
+        w[12:16] = w[12:16][::-1]
+    else:
+        w[4:8] = w[4:8][::-1]
+    w[0::2], w[1::2] = w[1::2], w[0::2]
+    return bytes(w)
+
+
+def corrected_base(xform, blob: bytes, w, h, fmt):
+    """The base blob after the HD+ correction `xform` (the bytes the guest then reads), or None if not applicable."""
+    if xform == "flipv":
+        _, off, pitch, x0, y0, lw, lh = layout(w, h, fmt)[2][0]
+        bpb = 16 if fmt == "DXT5" else 8
+        n, rb = (lh + 3) // 4, ((lw + 3) // 4) * bpb
+        out = bytearray(blob)
+        rows = [blob[off + (y0 + j) * pitch + x0 * bpb:][:rb] for j in range(n)]
+        for j in range(n):
+            src = rows[n - 1 - j]
+            at = off + (y0 + j) * pitch + x0 * bpb
+            out[at:at + rb] = b"".join(_mirror_dxt_block(src[k:k + bpb], fmt) for k in range(0, rb, bpb))
+        return bytes(out)
+    if fmt != "DXT1":
+        return None
+    if xform == "beam":
+        import r3hd_beam_color as ref
+    else:
+        import r3hd_lockon_color as ref
+    return ref.blob(blob)
+
+
+def pixel_index(paths):
+    """{sha256 of a base blob: sorted entry names} over every bundle (cached by bundle size and time)."""
+    game = paths["game"]
+    bhfs = all_bundles(game)
+    stamp = sha256_bytes("|".join(f"{b.name}:{b.stat().st_size}:{b.with_suffix('.btf').stat().st_mtime_ns}"
+                                  for b in bhfs).encode())
+    cf = Path(paths["cache"]) / "pixel_index.json"
+    try:
+        doc = json.loads(cf.read_text(encoding="utf-8"))
+        if doc.get("stamp") == stamp:
+            return {k: set(v) for k, v in doc["index"].items()}
+    except (OSError, ValueError, AttributeError):
+        pass
+    index = {}
+    for bhf in bhfs:
+        with open(bhf.with_suffix(".btf"), "rb") as f:
+            for e in bhf_entries(bhf):
+                if e[0].lower().endswith(".dds") and e[1]:
+                    f.seek(e[2])
+                    index.setdefault(sha256_bytes(f.read(e[1])), set()).add(e[0].lower())
+    try:
+        cf.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cf.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"stamp": stamp, "index": {k: sorted(v) for k, v in index.items()}}),
+                       encoding="utf-8")
+        os.replace(tmp, cf)
+    except OSError:
+        pass
+    return index
+
+
+def compile_hires(paths, order, applied, ranges_out, cache=None):
+    """G6-P202 (D-428): the replacement manifest rows of the applied mods, and per mod (count, shadowed notes, notes).
+    G6-P203 (D-429): a page an HD+ read-time correction changes also gets the corrected identity with that correction
+    as the row's xform (applied once to the picture), unless an applied range touches the page (then the runtime
+    refuses the correction and the guest reads the mod's bytes); pictures shared by entries with the same pixels are
+    reported.
+    Per bundle entry, the highest-priority applied mod with any texture override of it decides: its `hires` picture
+    (if it has one) replaces the entry, identified by the XXH64 of the entry's base blob as the guest reads it
+    (the game's bytes with every applied range); a lower mod's `hires` of the same entry is shadowed. One row per
+    identity (the first in priority order)."""
+    cache = {} if cache is None else cache
+    winners = {}
+    for mid in [i for i in order if i in applied]:
+        for tgt in sorted(applied[mid][0].get("_tex_targets", ())):
+            winners.setdefault(tgt, mid)
+    rows, seen, per_mod = [], {}, {}
+    by_file = {}
+    for path, off, data, _ in ranges_out:
+        by_file.setdefault(os.path.abspath(path), []).append((off, data))
+    corrections = None   # G6-P204 (D-431): read the HD+ tables only when a mod has a larger picture
+    index = None
+    for mid in [i for i in order if i in applied]:
+        n, shadowed, notes = 0, [], []
+        for h in applied[mid][0].get("_hires", ()):
+            tgt = (os.path.abspath(h["btf"]), h["entry"].lower())
+            if winners.get(tgt) != mid:
+                shadowed.append(f"hires {h['entry']} in {Path(h['btf']).stem} (by {winners.get(tgt)})")
+                continue
+            with open(h["btf"], "rb") as f:
+                f.seek(h["o1"])
+                blob = bytearray(f.read(h["s1"]))
+            touched = False
+            for off, data in by_file.get(tgt[0], ()):
+                lo, hi = max(off, h["o1"]), min(off + len(data), h["o1"] + h["s1"])
+                if lo < hi:
+                    blob[lo - h["o1"]:hi - h["o1"]] = data[lo - off:hi - off]
+                    touched = True
+                if h.get("s2") and max(off, h["o2"]) < min(off + len(data), h["o2"] + h["s2"]):
+                    touched = True
+            variants = [("none", bytes(blob))]
+            if corrections is None:
+                corrections = correction_pages()
+            fix = corrections.get((Path(h["btf"]).name.lower(), h["o1"]))
+            if fix and not touched and fix[1][1] == h["s1"]:
+                fixed = corrected_base(fix[0], bytes(blob), h["w"], h["h"], h["fmt"])
+                if fixed is not None and fix[0] != "flipv" and h["kind"] == "dds-bc":
+                    notes.append(f"hires {h['entry']} in {Path(h['btf']).stem}: a block-compressed DDS cannot take "
+                                 f"the HD+ {fix[0]} colour restoration; with that setting on the game's texture is "
+                                 "shown (use a PNG)")
+                elif fixed is not None and fixed != variants[0][1]:
+                    variants.append((fix[0], fixed))
+            src = installed_dir(paths, mid) / h["rel"]
+            first = True
+            for xform, data in variants:
+                k = sha256_bytes(data)
+                if k not in cache:
+                    cache[k] = f"{xxh64(data):016x}"
+                ident = (h["fmt"], h["w"], h["h"], cache[k])
+                owner = seen.get(ident)
+                if owner:
+                    if first and owner[1] != h["entry"].lower():
+                        who = "this mod's" if owner[0] == mid else f"{owner[0]}'s"
+                        notes.append(f"hires {h['entry']}: the game's {owner[1]} has the same pixels; {who} picture "
+                                     f"for {owner[1]} is used for both")
+                    first = False
+                    continue
+                seen[ident] = (mid, h["entry"].lower())
+                rows.append((*ident, 1 << h["scale_log2"], "c" if h["compress"] else "u", xform,
+                             src.stat().st_size, mid, str(src.resolve())))
+                if first:
+                    n += 1
+                    if index is None:
+                        index = pixel_index(paths)
+                    others = sorted(index.get(k, set()) - {h["entry"].lower()})
+                    if others:
+                        notes.append(f"hires {h['entry']}: the game's {', '.join(others)} has the same pixels; this "
+                                     "picture replaces it too")
+                first = False
+            if h.get("skipped"):
+                notes.append(f"hires {h['entry']}: not in {', '.join(sorted(set(h['skipped'])))} (no unique texture "
+                             "record there; the same pixels elsewhere are still replaced)")
+        per_mod[mid] = (n, shadowed, sorted(set(notes)))
+    return rows, per_mod
+
+
+def write_texture_manifest(out: Path, rows, budget_mb=TEXREPL_BUDGET_MB) -> str:
+    """Writes (or removes) the replacement manifest beside the launch plan; '' when no mod replaces a texture."""
+    out.mkdir(parents=True, exist_ok=True)
+    f = out / TEXREPL_NAME
+    if not rows:
+        f.unlink(missing_ok=True)
+        return ""
+    lines = ["R3HD_TEXTURE_REPLACE 2", f"# written by tools/r3hd_mods.py at {now()}", f"budget_mb {budget_mb}"]
+    for fmt, w, h, hx, scale, mode, xform, size, mid, src in rows:
+        if "\n" in src or "\r" in src:
+            raise Refusal("UNSAFE_PACKAGE", f"{mid}: a path with a line break")
+        lines.append(f"tex {fmt} {w} {h} {hx} {scale} {mode} {xform} {size} {mid} {src}")
+    lines += [f"end {len(rows)}", ""]
+    tmp = f.with_name(f"{TEXREPL_NAME}.tmp-{os.getpid()}")
+    tmp.write_bytes("\n".join(lines).encode("utf-8"))
+    os.replace(tmp, f)
+    return str(f.resolve())
 
 
 def encoded_levels(cache: Path, png: bytes, w, h, fmt):
@@ -6971,13 +7298,24 @@ def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
         out += rs
         linked = True
     m["_linked"] = linked
+    m["_tex_targets"], m["_hires"] = set(), []   # G6-P202 (D-428)
     for o in m["overrides"]:
         if o["type"] != "texture":
             continue
         else:
-            for bhf, e, w, h, fmt in resolve_texture(game, o):
+            skipped = [] if "image" not in o else None
+            for bhf, e, w, h, fmt in resolve_texture(game, o, skipped):
                 btf = bhf.with_suffix(".btf")
                 name, s1, o1, s2, o2 = e
+                m["_tex_targets"].add((os.path.abspath(btf), name.lower()))
+                if "hires" in o:   # G6-P202 (D-428): host side only; the guest keeps `image` or its own picture
+                    pw, ph, kind = hires_header(files[o["hires"]], f"{name}: 'hires' {o['hires']}")
+                    m["_hires"].append({"btf": btf, "entry": name, "o1": o1, "s1": s1, "o2": o2, "s2": s2, "w": w,
+                                        "h": h, "fmt": fmt, "kind": kind, "skipped": skipped or [],
+                                        "rel": o["hires"], "compress": o.get("hires_compress", True),
+                                        "scale_log2": hires_scale(pw, ph, w, h, f"{name}: 'hires' {o['hires']}")})
+                if "image" not in o:
+                    continue
                 with open(btf, "rb") as f:
                     f.seek(o1)
                     orig0 = f.read(s1)
@@ -7237,7 +7575,15 @@ def resolve_all(paths, write_plan=None, session=None, _structural_block=None) ->
             or any(len(r[2]) > PLAN_MAX_RANGE for r in ranges_out) or longest > PLAN_MAX_LINE:
         raise Refusal("TOO_LARGE", f"the enabled mods change {len(ranges_out)} ranges, {total} bytes in "
                       f"{len(files_out)} files: more than one launch can carry; disable some")
-    result = {"mods": report, "active": [r["id"] for r in report if r["state"] == "active"], "ranges": len(ranges_out)}
+    # G6-P202 (D-428): the larger pictures of the applied mods, identified by the bytes the guest will read
+    hires_rows, hires_per_mod = compile_hires(paths, order, applied, ranges_out)
+    for mid, (n, shadowed, notes) in hires_per_mod.items():
+        r = next(x for x in report if x["id"] == mid)
+        r["hires"] = n
+        r["shadowed"] += shadowed
+        r["hires_notes"] = notes   # G6-P203 (D-429)
+    result = {"mods": report, "active": [r["id"] for r in report if r["state"] == "active"], "ranges": len(ranges_out),
+              "hires": sum(v[0] for v in hires_per_mod.values()), "hires_rows": len(hires_rows)}
     result["structural_active"] = {i: applied[i][0]["_tx"]["level"] for i in result["active"]
                                    if applied[i][0].get("_tx")}   # G5-P1 (D-243)
     # D-224: applied mods whose validated overrides change game logic; the plan names them (`gameplay` records).
@@ -7260,6 +7606,7 @@ def resolve_all(paths, write_plan=None, session=None, _structural_block=None) ->
                                           [(i, applied[i][0]["_tx"]) for i in result["active"]
                                            if applied[i][0].get("_tx")])
         result["achievement_text"] = write_achievement_text(Path(write_plan), sorted(ach.values()))
+        result["texture_replace"] = write_texture_manifest(Path(write_plan), hires_rows)   # G6-P202 (D-428)
         if result["structural_active"] and result["plan"]:   # G5-P2b: arm before the launcher can start the game
             sid = session or f"plan-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
             try:
@@ -9316,7 +9663,8 @@ def selftest_script(check, refused):
                               capture_output=True, text=True, encoding="utf-8")
         mod_rows = {r.split("\t")[1]: r.split("\t") for r in rows.stdout.splitlines() if r.startswith("MOD\t")}
         check("D-224: --rows gives the launcher a 12th column: 1 for both script mods (applied or not)",
-              rows.returncode == 0 and len(mod_rows) == 2 and all(len(r) == 12 and r[11] == "1" for r in mod_rows.values()),
+              rows.returncode == 0 and len(mod_rows) == 2 and all(len(r) == 14 and r[11] == "1" and r[12] == "0"
+                                                                    for r in mod_rows.values()),   # G6-P203: 13, 14
               rows.stdout[-400:] + rows.stderr[-400:])
         cmd_move(paths, "t.high", "bottom")
         res = resolve_all(paths)
@@ -9971,7 +10319,9 @@ def main() -> int:
             lines.append("\t".join(["MOD", cell(m["id"]), "1" if m["enabled"] else "0", cell(m["state"]), cell(m["name"]),
                                     cell(m["version"]), cell(m.get("code")), cell(m.get("detail")),
                                     cell(m.get("description")), str(m.get("ranges", 0)), str(len(m.get("shadowed", []))),
-                                    "1" if m.get("gameplay") else "0"]))   # D-224: changes game logic
+                                    "1" if m.get("gameplay") else "0",   # D-224: changes game logic
+                                    str(m.get("hires", 0)),   # G6-P203 (D-429): larger textures, and their notes
+                                    cell(" | ".join(m.get("hires_notes", [])[:20]))]))
         lines.append("END")
         sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8"))
     elif a.json:

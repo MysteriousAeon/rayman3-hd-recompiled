@@ -18,6 +18,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <ctime>
+#include <sched.h>
 #endif
 
 #ifndef REX_LOGGING_H_STUB
@@ -173,7 +177,7 @@ inline int64_t DefaultSpinForHz(double /*hz*/) {
   return kDefaultSpinMarginUs;
 }
 
-#if defined(_WIN32) && !defined(REX_LOGGING_H_STUB)
+#if !defined(REX_LOGGING_H_STUB)
 
 inline int64_t PacerHeadroomUs(double hz) {
   static const int64_t v = [hz]() {
@@ -193,6 +197,7 @@ inline int64_t PacerSpinUs(double hz) {
   return v;
 }
 
+#if defined(_WIN32)
 inline void WaitUntilQpc(int64_t target_qpc, int64_t freq, int64_t spin_us) {
   static thread_local HANDLE timer =
       CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* high resolution */, TIMER_ALL_ACCESS);
@@ -223,6 +228,36 @@ inline void WaitUntilQpc(int64_t target_qpc, int64_t freq, int64_t spin_us) {
     now = now_li.QuadPart;
   }
 }
+#else
+// G6-P206 (D-433): POSIX Present-boundary wait using CLOCK_MONOTONIC + clock_nanosleep + pause spin.
+inline int64_t MonotonicNowNs() {
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return int64_t(ts.tv_sec) * 1000000000ll + int64_t(ts.tv_nsec);
+}
+
+inline void WaitUntilMonotonicNs(int64_t target_ns, int64_t spin_us) {
+  int64_t now = MonotonicNowNs();
+  if (now >= target_ns) return;
+  const int64_t rem_us = (target_ns - now) / 1000ll;
+  const int64_t sleep_us = ComputeSleepBeforeSpinUs(rem_us, spin_us);
+  if (sleep_us > 0) {
+    timespec ts{time_t(sleep_us / 1000000ll), long((sleep_us % 1000000ll) * 1000ll)};
+    while (clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, &ts) == EINTR) {
+    }
+    now = MonotonicNowNs();
+  }
+  const int64_t cap_ns = now + 3000000ll;
+  while (now < target_ns && now < cap_ns) {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#else
+    sched_yield();
+#endif
+    now = MonotonicNowNs();
+  }
+}
+#endif
 
 class PresentPacer {
  public:
@@ -235,11 +270,12 @@ class PresentPacer {
     const double hz = double(cfg.target_x2) * 0.5;  // G6-P196: exact half-FPS target
     if (sync_interval != 0) {
       state_.Reset(double(PacerHeadroomUs(hz)));
-      return;  // V-Sync On: DXGI owns scanout timing.
+      return;  // V-Sync On: display/WSI owns scanout timing.
     }
     const int64_t headroom = PacerHeadroomUs(hz);
     if (headroom <= 0) return;
 
+#if defined(_WIN32)
     if (freq_ == 0) {
       LARGE_INTEGER f;
       QueryPerformanceFrequency(&f);
@@ -254,6 +290,15 @@ class PresentPacer {
       const int64_t target_qpc = now_li.QuadPart + (d.wait_us * freq_) / 1000000ll;
       WaitUntilQpc(target_qpc, freq_, PacerSpinUs(hz));
     }
+#else
+    const int64_t now_ns = MonotonicNowNs();
+    const double arrival_us = double(now_ns) * 0.001;
+    const PaceDecision d = state_.Plan(arrival_us, hz, double(headroom));
+
+    if (d.wait_us > 0) {
+      WaitUntilMonotonicNs(now_ns + d.wait_us * 1000ll, PacerSpinUs(hz));
+    }
+#endif
 
     RecordStats(d, hz);
   }
@@ -284,7 +329,9 @@ class PresentPacer {
     bypassed_n_ = 0;
   }
 
+#if defined(_WIN32)
   int64_t freq_ = 0;
+#endif
   PacerState state_;
   std::array<int32_t, kWindow> waits_{};
   std::array<int32_t, kWindow> slacks_{};
@@ -300,6 +347,6 @@ inline void PaceBeforePresent(int sync_interval) {
   pacer.PaceBeforePresent(sync_interval);
 }
 
-#endif  // _WIN32 && !REX_LOGGING_H_STUB
+#endif  // !REX_LOGGING_H_STUB
 
 }  // namespace r3hd_native120

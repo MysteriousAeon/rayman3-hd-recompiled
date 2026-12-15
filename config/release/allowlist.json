@@ -71,6 +71,8 @@
     {"glob": "tools/linux/baseline/**/*.json", "kind": "json"},
     {"glob": "tools/linux/baseline/Containerfile", "kind": "text"},
     {"glob": "tools/linux/baseline/egl/Containerfile", "kind": "text"},
+    {"glob": "tools/linux/win_docker/Dockerfile", "kind": "text"},
+    {"glob": "tools/linux/win_docker/Dockerfile.runtime", "kind": "text"},
     {"glob": "tools/linux/baseline/ubuntu.sources", "kind": "text"},
     {"glob": "tools/linux/baseline/stage2b/clang", "kind": "shell"},
     {"glob": "tools/linux/baseline/stage2b/clang++", "kind": "shell"},

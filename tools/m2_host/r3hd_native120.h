@@ -26,6 +26,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#else
+#include <ctime>
+#include <pthread.h>
 #endif
 
 #ifndef REX_LOGGING_H_STUB
@@ -391,8 +394,6 @@ struct TimeBasedScheduler {
   }
 };
 
-#if defined(_WIN32)
-
 // Guest addresses (VERIFIED in RE_NOTES.md):
 inline constexpr uint32_t kDynamicWorldPtr = 0x82C05F48;
 inline constexpr uint32_t kViewportTablePtr = 0x82C06220 + 1496;  // sub_8211D7C8 -> vp[0] -> active camera SO
@@ -444,6 +445,7 @@ class PageCache {
   }
 
   static uint8_t QueryPage(const uint8_t* base, uint32_t page_addr) {
+#if defined(_WIN32)
     MEMORY_BASIC_INFORMATION mbi{};
     if (VirtualQuery(base + page_addr, &mbi, sizeof(mbi)) != sizeof(mbi)) return 1;
     if (mbi.State != MEM_COMMIT) return 1;
@@ -456,6 +458,28 @@ class PageCache {
       return 3;
     }
     return 2;
+#else
+    // G6-P206 (D-433): POSIX 64 KiB page permission check via /proc/self/maps (called only on PageCache miss).
+    const uintptr_t target_start = reinterpret_cast<uintptr_t>(base + page_addr);
+    const uintptr_t target_end = target_start + 0x10000u;
+    FILE* f = std::fopen("/proc/self/maps", "r");
+    if (!f) return 1;
+    uint8_t state = 1;
+    char line[512];
+    while (std::fgets(line, sizeof(line), f)) {
+      unsigned long long start = 0, end = 0;
+      char perms[8] = {};
+      if (std::sscanf(line, "%llx-%llx %7s", &start, &end, perms) != 3) continue;
+      if (static_cast<uintptr_t>(end) <= target_start) continue;
+      if (static_cast<uintptr_t>(start) > target_start) break;
+      if (static_cast<uintptr_t>(end) >= target_end && perms[0] == 'r') {
+        state = (perms[1] == 'w') ? 3 : 2;
+      }
+      break;
+    }
+    std::fclose(f);
+    return state;
+#endif
   }
 
   std::vector<uint8_t> pages_;
@@ -693,6 +717,7 @@ inline bool IsWriteCensusEnabled() {
   return on;
 }
 
+#if defined(_WIN32)
 // G6-P197: opt-in hardware data watchpoint (R3HD_EXP_NATIVE_CENSUS_WRITEWATCH=<hex guest address>)
 // armed on the guest main thread during the first census sample. Logs the module-relative host
 // address of every write to that 4-byte guest word (resolved offline against r3hd.pdb) and whether
@@ -1081,6 +1106,23 @@ class RenderWriteCensus {
   int watch_tail_ = 0;
   bool watch_armed_ = false;
 };
+#else
+// G6-P206 (D-433): G6-P197 research write-census is Windows-only; no-op stub on POSIX.
+class RenderWriteCensus {
+ public:
+  bool Done() const { return true; }
+  void MaybeArm(uint64_t) {}
+  double OnFrameStart(const uint8_t*, bool, const char*) { return 0.0; }
+};
+#endif
+
+inline uint64_t CurrentThreadIdHost() {
+#if defined(_WIN32)
+  return static_cast<uint64_t>(GetCurrentThreadId());
+#else
+  return static_cast<uint64_t>(pthread_self());
+#endif
+}
 
 class DecoupledController {
  public:
@@ -1092,9 +1134,11 @@ class DecoupledController {
     visited_hash_.assign(8192, 0u);
     const NativeFpsTarget tgt = GetNativeFpsTarget();
     sched_.ConfigureX2(tgt.target_x2, tgt.unlimited);
+#if defined(_WIN32)
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     qpc_freq_ = f.QuadPart > 0 ? double(f.QuadPart) : 10000000.0;
+#endif
   }
 
   void RestoreSavedDt(uint8_t* base) {
@@ -1107,22 +1151,28 @@ class DecoupledController {
   }
 
   double NowUs() const {
+#if defined(_WIN32)
     LARGE_INTEGER now_li;
     QueryPerformanceCounter(&now_li);
     // census_debt_us_ is non-zero only under the opt-in G6-P197 write census.
     return double(now_li.QuadPart) * 1000000.0 / qpc_freq_ - census_debt_us_;
+#else
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return double(ts.tv_sec) * 1000000.0 + double(ts.tv_nsec) * 0.001 - census_debt_us_;
+#endif
   }
 
   // G6-P197 (D-419): sub_826BA5C0 (CRT rand) probe; r3 = per-thread data, seed at +20. Only the
   // main guest thread (the one running the main-loop hooks) is recorded.
   void OnRandCall(uint32_t ptd) {
-    if (ptd == 0 || main_tid_ == 0 || GetCurrentThreadId() != main_tid_) return;
+    if (ptd == 0 || main_tid_ == 0 || CurrentThreadIdHost() != main_tid_) return;
     rand_seed_addr_ = ptd + 20u;
   }
 
   bool OnSimGate(uint8_t* base) {
     if (!base) return false;
-    main_tid_ = GetCurrentThreadId();
+    main_tid_ = CurrentThreadIdHost();
     RestoreSavedDt(base);  // Safety fallback if a prior render-only frame took an early exit
     RestoreRandAfterReplay(base);
     const double now_us = NowUs();
@@ -1530,14 +1580,16 @@ class DecoupledController {
   TimeBasedScheduler sched_;
   RenderWriteCensus census_;
   double census_debt_us_ = 0.0;
+#if defined(_WIN32)
   double qpc_freq_ = 10000000.0;
+#endif
   double phase_pre_us_ = 0.0;
   double log_window_start_us_ = 0.0;
   double phase_us_ema_ = 0.0;
   bool can_interp_this_frame_ = false;
   bool dt_saved_ = false;
   bool clock_saved_ = false;
-  uint32_t main_tid_ = 0;
+  uint64_t main_tid_ = 0;
   uint32_t rand_seed_addr_ = 0;
   uint32_t rand_pre_ = 0;
   uint32_t rand_post_ = 0;
@@ -1583,7 +1635,5 @@ inline DecoupledController& Controller() {
   static DecoupledController c;
   return c;
 }
-
-#endif  // _WIN32
 
 }  // namespace r3hd_native120

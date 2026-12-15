@@ -19,6 +19,9 @@ clang++ -std=c++20 -O1 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS tools\r3h
 private\work\ds\r3hd_padmap_test.exe || exit /b 1
 clang++ -std=c++20 -O1 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS tools\r3hd_mouse_test.cpp -o private\work\ds\r3hd_mouse_test.exe || exit /b 1
 private\work\ds\r3hd_mouse_test.exe || exit /b 1
+rem G6-P205 (D-432): the controller stick deadzones and camera sensitivity.
+clang++ -std=c++20 -O1 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS tools\r3hd_padtune_test.cpp -o private\work\ds\r3hd_padtune_test.exe || exit /b 1
+private\work\ds\r3hd_padtune_test.exe || exit /b 1
 rem D-141: the controller-speaker rule and XMA2 splitter; with a game data root, also the person's own clip.
 clang++ -std=c++20 -O1 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS tools\r3hd_ds_speaker_test.cpp -o private\work\ds\r3hd_ds_speaker_test.exe || exit /b 1
 if defined R3HD_GAME_DIR (private\work\ds\r3hd_ds_speaker_test.exe "%R3HD_GAME_DIR%" || exit /b 1) else (private\work\ds\r3hd_ds_speaker_test.exe || exit /b 1)

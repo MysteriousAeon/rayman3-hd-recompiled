@@ -22,7 +22,10 @@ what you may not.
 
 usage:
   r3hd_pcmod.py inspect SOURCE                    what the package holds and where each texture would go
-  r3hd_pcmod.py convert SOURCE OUT [--id ID]      write the port's mod folder OUT (PNG + mod.json)
+  r3hd_pcmod.py convert SOURCE OUT [--id ID] [--hires]   write the port's mod folder OUT (PNG + mod.json); with
+                                                  --hires (G6-P202, D-428) a source exactly 2, 4 or 8 times the HD
+                                                  entry's size on both sides is also kept whole as the entry's
+                                                  `hires` picture (the larger texture the D3D12 renderer samples)
   r3hd_pcmod.py make-sample OUT.zip [--entry charact/rayman] [--size 256]   a synthetic RCP-shaped package with a
                                                   project-drawn GF (quadrant colours, an orientation mark), for tests
   r3hd_pcmod.py selftest
@@ -328,6 +331,30 @@ def plan_textures(files, game: Path):
     return out
 
 
+def nearest_alpha(w, h, rgba, s):
+    """The alpha plane of a w x h RGBA picture enlarged s times by nearest neighbour (slice operations only)."""
+    a = rgba[3::4]
+    big_w = w * s
+    out = bytearray(big_w * h * s)
+    for y in range(h):
+        row = bytearray(big_w)
+        src = a[y * w:(y + 1) * w]
+        for k in range(s):
+            row[k::s] = src
+        for j in range(s):
+            o = (y * s + j) * big_w
+            out[o:o + big_w] = row
+    return bytes(out)
+
+
+def hires_scale(w, h, tw, th):
+    """2, 4 or 8 when a w x h source is exactly that many times the tw x th HD entry on both sides, else 0."""
+    if w % tw or h % th or w // tw != h // th:
+        return 0
+    s = w // tw
+    return s if s in rm.HIRES_SCALES and w <= rm.HIRES_MAX_SIDE and h <= rm.HIRES_MAX_SIDE else 0
+
+
 def hd_alpha(hit):
     bhf, e, w, h, fmt = hit
     with open(bhf.with_suffix(".btf"), "rb") as f:
@@ -367,7 +394,7 @@ def cmd_inspect(paths, src: Path):
             "ignored_files": len(skipped)}
 
 
-def cmd_convert(paths, src: Path, out: Path, mod_id=None):
+def cmd_convert(paths, src: Path, out: Path, mod_id=None, hires=False):
     files, skipped = read_source(src)
     meta = metadata(files)
     name = text_of(meta.get("name"), 60) or src.stem
@@ -411,15 +438,30 @@ def cmd_convert(paths, src: Path, out: Path, mod_id=None):
         tw, th = sizes.pop()
         pic = resize(w, h, rgba, tw, th)
         alpha_from = "source"
+        own = None
         if not has_alpha:
             own = hd_alpha(hits[0])
             pic = bytes(b for i in range(tw * th) for b in (pic[i * 4], pic[i * 4 + 1], pic[i * 4 + 2], own[i * 4 + 3]))
             alpha_from = "HD texture"
         png_rel = "textures/" + entry.replace("\\", "/")[:-4] + ".png"
         images[png_rel] = rm.write_png(tw, th, pic)
-        overrides.append({"type": "texture", "entry": entry, "bundles": "all", "image": png_rel})
-        report.append({"gf": rel, "entry": entry, "from": f"{w}x{h}", "to": f"{tw}x{th} {hits[0][4]}",
-                       "bundles": len(hits), "alpha": alpha_from})
+        o = {"type": "texture", "entry": entry, "bundles": "all", "image": png_rel}
+        row = {"gf": rel, "entry": entry, "from": f"{w}x{h}", "to": f"{tw}x{th} {hits[0][4]}",
+               "bundles": len(hits), "alpha": alpha_from}
+        if hires:   # G6-P202 (D-428): keep a larger source whole as the entry's `hires` picture
+            s = hires_scale(w, h, tw, th)
+            if s:
+                big = bytearray(rgba)
+                if own is not None:
+                    big[3::4] = nearest_alpha(tw, th, own, s)
+                o["hires"] = png_rel[:-4] + f".x{s}.png"
+                images[o["hires"]] = rm.write_png(w, h, bytes(big))
+                row["hires"] = f"{w}x{h} (x{s})"
+            else:
+                row["hires"] = (f"none: {w}x{h} is not exactly 2, 4 or 8 times {tw}x{th} (at most "
+                                f"{rm.HIRES_MAX_SIDE} a side)")
+        overrides.append(o)
+        report.append(row)
     if not overrides:
         raise Refused("no texture of the package maps to an HD texture")
     author = text_of(meta.get("author") or meta.get("authors"), 80)
@@ -540,6 +582,13 @@ def selftest() -> int:
           big[(54 * 64 + 54) * 4:(54 * 64 + 54) * 4 + 3] == bytes((220, 40, 220))
           and abs(small[(3 * 16 + 13) * 4 + 2] - 240) <= 2, (big[(54 * 64 + 54) * 4:(54 * 64 + 54) * 4 + 3],
                                                              small[(3 * 16 + 13) * 4:(3 * 16 + 13) * 4 + 3]))
+    # G6-P202 (D-428): --hires picks only exact 2 / 4 / 8 multiples and enlarges the HD alpha by nearest neighbour
+    check("hires: exact multiples only", (hires_scale(512, 512, 128, 128), hires_scale(256, 128, 128, 64),
+                                          hires_scale(384, 384, 128, 128), hires_scale(512, 256, 128, 128),
+                                          hires_scale(128, 128, 128, 128)) == (4, 2, 0, 0, 0))
+    a2 = nearest_alpha(2, 2, bytes([0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 30, 0, 0, 0, 40]), 2)
+    check("hires: nearest alpha keeps each texel's alpha in its block",
+          a2 == bytes([10, 10, 20, 20, 10, 10, 20, 20, 30, 30, 40, 40, 30, 30, 40, 40]), a2)
     check("jsonc: comments and trailing commas", json.loads(strip_jsonc('{"a": "x//y", // c\n "b": [1,], /* d */}'))
           == {"a": "x//y", "b": [1]})
     with tempfile.TemporaryDirectory() as td:
@@ -576,6 +625,7 @@ def main() -> int:
     ap.add_argument("cmd", choices=["inspect", "convert", "make-sample", "selftest"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--id")
+    ap.add_argument("--hires", action="store_true", help="convert: keep larger sources as `hires` pictures (D-428)")
     ap.add_argument("--entry", default="charact/rayman")
     ap.add_argument("--size", type=int, default=256)
     ap.add_argument("--game-dir")
@@ -588,7 +638,7 @@ def main() -> int:
         if a.cmd == "inspect" and len(a.args) == 1:
             r = cmd_inspect(paths, Path(a.args[0]))
         elif a.cmd == "convert" and len(a.args) == 2:
-            r = cmd_convert(paths, Path(a.args[0]), Path(a.args[1]), a.id)
+            r = cmd_convert(paths, Path(a.args[0]), Path(a.args[1]), a.id, a.hires)
         elif a.cmd == "make-sample" and len(a.args) == 1:
             r = cmd_make_sample(Path(a.args[0]), a.entry, a.size)
         else:

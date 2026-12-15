@@ -298,10 +298,13 @@ struct Setting {
   bool Toggle() const { return !slider && values.size() == 2 && (scope == L"preset" || group == L"corrections" ||
       (values[0].value == L"off" && values[1].value == L"on")); }
   const std::wstring& Column(const std::wstring& preset) const { return preset == L"hdplus" ? hdplus : vanilla; }
-  // D-151: a correction check box that is a preference (gameplay subtitles) applies to every profile; it is shown at
-  // the end of the right column's first group, so Corrections holds only the profile's corrections. Its group, key
-  // and saving are unchanged. shown = that group (set when the page is made).
-  bool Moved() const { return group == L"corrections" && scope == L"preference" && Toggle(); }
+  // D-151 / D-438: any preference-scoped setting in `corrections` (gameplay subtitles, subtitle background) applies to
+  // every profile; it is shown at the end of the right column's first group, so Corrections holds only the profile's
+  // corrections. Its group, key and saving are unchanged. shown = that group (set when the page is made).
+  bool Moved() const { return group == L"corrections" && scope == L"preference"; }
+  // G6-P205 (D-432): a controller slider (the stick deadzones, the camera sensitivity) is drawn on the Controls page's
+  // Controller tab under the actions' table, not on the Settings page. shown = "pad" (set when the page is made).
+  bool OnPadTab() const { return group == L"controller" && !profileRadios && slider; }
   std::wstring shown;
   const std::wstring& Shown() const { return shown.empty() ? group : shown; }
   HWND title = nullptr, control = nullptr, helpText = nullptr, valueText = nullptr;
@@ -518,6 +521,8 @@ struct ModRow {
   bool enabled = false;
   bool gameplay = false;  // D-224: the mod tool reports that it changes game logic (script constants)
   int ranges = 0, shadowed = 0;
+  int hires = 0;              // G6-P203 (D-429): larger textures the mod draws
+  std::wstring hiresNotes;    // and the mod tool's notes about them (" | " separated)
 };
 
 // Runs r3hd_mods.py CMD ARGS --home HOME --rows. `message` is the refusal's text (or the problem running it).
@@ -554,6 +559,8 @@ bool RunMods(const Paths& p, const std::vector<std::wstring>& args, std::vector<
       r.id = at(1); r.enabled = at(2) == L"1"; r.state = at(3); r.name = at(4); r.version = at(5); r.code = at(6);
       r.detail = at(7); r.description = at(8); r.ranges = _wtoi(at(9).c_str()); r.shadowed = _wtoi(at(10).c_str());
       r.gameplay = at(11) == L"1";  // D-224; an older tool has no column 11
+      r.hires = _wtoi(at(12).c_str());  // G6-P203 (D-429); an older tool has no columns 12 and 13
+      r.hiresNotes = at(13);
       rows->push_back(r);
     }
   }
@@ -717,6 +724,7 @@ struct Ui {
   std::vector<std::pair<std::wstring, std::wstring>> tips;
   std::map<std::wstring, HWND> padGroupTitles;
   std::vector<HWND> keyPage, padPage;  // the two tabs' controls (both also in controlsPage)
+  HWND padTuneTitle = nullptr;          // G6-P205 (D-432): "Sticks and camera" on the Controller tab, or none
   HWND advancedTitle = nullptr, advancedText = nullptr, languageTitle = nullptr, languageBox = nullptr;
 
   std::vector<HWND> settingsPage, controlsPage, advancedPage, modsPage, correctionsPage;
@@ -993,6 +1001,7 @@ void BuildControls() {
       for (auto& s : g.model.settings) if (s.Moved()) s.shown = gr.first;
       break;
     }
+  for (auto& s : g.model.settings) if (s.OnPadTab()) s.shown = L"pad";  // G6-P205 (D-432): made with the Controls page
   // G6-P49 (D-303): a LEFT_COLUMN check box (the score HUD key) is drawn at the end of the left column, under the button prompts: the
   // right column has no room left at 150 % on a 1080p screen (G6-P45), the left one has. Made here, so Tab reaches it
   // in reading order (the left column, then the right). Its group, key and saving are unchanged; its help is shown.
@@ -1075,43 +1084,9 @@ void BuildControls() {
         for (size_t j = 0; j < s.values.size(); ++j) s.listed.push_back(j);
       }
       firstInGroup = false;
-      // D-090: a correction check box that is a preference (gameplay subtitles) is clear from its label alone
-      if (!s.help.empty() && !(s.Toggle() && s.scope == L"preference")) s.helpText = Text(s.help, true);
+      // D-090 / D-438: preference-scoped subtitle settings moved under Display use hover help to stay compact
+      if (!s.help.empty() && !((s.Toggle() || s.Moved()) && s.scope == L"preference")) s.helpText = Text(s.help, true);
       for (HWND h : {s.title, s.control, s.valueText, s.helpText}) if (h) pageList.push_back(h);
-    }
-  }
-  // G6-P199 (D-421): hover help for every setting whose help is not drawn under it. The tool tip is a pop-up owned by
-  // the window (not one of its children), so it is made again with the controls.
-  if (g.tooltip) DestroyWindow(g.tooltip);
-  g.tips.clear();
-  g.tips.reserve(2 * g.model.settings.size());  // never reallocated: the tool tip holds the texts' pointers
-  g.tooltip = CreateWindowExW(0, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
-                              CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, g.hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
-  if (g.tooltip) {
-    SendMessageW(g.tooltip, TTM_SETMAXTIPWIDTH, 0, S(360));
-    SendMessageW(g.tooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 30000);
-    for (auto& s : g.model.settings) {
-      if (s.help.empty() || s.helpText || !s.control || s.Prompts()) continue;
-      g.tips.emplace_back(s.key, T(s.help));
-      for (HWND h : {s.control, s.title, s.entry}) {
-        if (!h) continue;
-        TTTOOLINFOW ti{sizeof ti};
-        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-        ti.hwnd = g.hwnd;
-        ti.uId = (UINT_PTR)h;
-        ti.lpszText = (LPWSTR)g.tips.back().second.c_str();
-        SendMessageW(g.tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
-      }
-    }
-    for (auto& s : g.model.settings) {  // G6-P199 (D-424): the forced note over a disabled check box
-      if (s.forcedValue.empty() || !s.control) continue;
-      g.tips.emplace_back(s.key + L".forced", T(s.forcedNote));
-      TTTOOLINFOW ti{sizeof ti};
-      ti.uFlags = TTF_SUBCLASS;
-      ti.hwnd = GetParent(s.control);
-      ti.uId = (UINT_PTR)s.control ^ 0x5A5A;
-      ti.lpszText = (LPWSTR)g.tips.back().second.c_str();
-      SendMessageW(g.tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
     }
   }
   // M32 (D-069): the Controls page. D-116: two tabs (push-like radio buttons). Keyboard: a layout, then one row per
@@ -1168,9 +1143,63 @@ void BuildControls() {
       g.padPage.insert(g.padPage.end(), {pa.text, pa.button});
     }
   }
+  // G6-P205 (D-432): the controller's stick deadzones and camera sensitivity (registry group "controller", sliders),
+  // under the actions' table; their help is the hover help (the tab has no room for it at 150 % on a 1080p screen).
+  g.padTuneTitle = nullptr;
+  for (size_t i = 0; i < g.model.settings.size(); ++i) {
+    Setting& s = g.model.settings[i];
+    if (s.Shown() != L"pad") continue;
+    if (!g.padTuneTitle) {
+      g.padTuneTitle = Make(L"STATIC", T(L"Sticks and camera"), SS_LEFT | SS_NOPREFIX);
+      g.groupTitle[L"pad.tune"] = g.padTuneTitle;  // bold, like a group title
+      g.padPage.push_back(g.padTuneTitle);
+    }
+    s.title = Make(L"STATIC", SettingLabel(s), SS_LEFT | SS_NOPREFIX);  // before the bar: its accessible name
+    s.control = Make(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | TBS_DOWNISLEFT | WS_TABSTOP | WS_GROUP,
+                     kIdSetting + (int)i);
+    SendMessageW(s.control, TBM_SETRANGE, TRUE, MAKELPARAM(0, (int)s.values.size() - 1));
+    SendMessageW(s.control, TBM_SETLINESIZE, 0, 1);   // arrow keys: exactly one percent
+    SendMessageW(s.control, TBM_SETPAGESIZE, 0, 10);  // Page Up / Page Down: ten
+    s.valueText = Make(L"STATIC", L"", SS_RIGHT | SS_NOPREFIX);
+    for (HWND h : {s.title, s.control, s.valueText}) g.padPage.push_back(h);
+  }
   g.controlsPage = {g.keyTab, g.padTab};
   g.controlsPage.insert(g.controlsPage.end(), g.keyPage.begin(), g.keyPage.end());
   g.controlsPage.insert(g.controlsPage.end(), g.padPage.begin(), g.padPage.end());
+  // G6-P199 (D-421): hover help for every setting whose help is not drawn under it. The tool tip is a pop-up owned by
+  // the window (not one of its children), so it is made again with the controls.
+  if (g.tooltip) DestroyWindow(g.tooltip);
+  g.tips.clear();
+  g.tips.reserve(2 * g.model.settings.size());  // never reallocated: the tool tip holds the texts' pointers
+  g.tooltip = CreateWindowExW(0, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
+                              CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, g.hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+  if (g.tooltip) {
+    SendMessageW(g.tooltip, TTM_SETMAXTIPWIDTH, 0, S(360));
+    SendMessageW(g.tooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 30000);
+    for (auto& s : g.model.settings) {
+      if (s.help.empty() || s.helpText || !s.control || s.Prompts()) continue;
+      g.tips.emplace_back(s.key, T(s.help));
+      for (HWND h : {s.control, s.title, s.entry}) {
+        if (!h) continue;
+        TTTOOLINFOW ti{sizeof ti};
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = g.hwnd;
+        ti.uId = (UINT_PTR)h;
+        ti.lpszText = (LPWSTR)g.tips.back().second.c_str();
+        SendMessageW(g.tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+      }
+    }
+    for (auto& s : g.model.settings) {  // G6-P199 (D-424): the forced note over a disabled check box
+      if (s.forcedValue.empty() || !s.control) continue;
+      g.tips.emplace_back(s.key + L".forced", T(s.forcedNote));
+      TTTOOLINFOW ti{sizeof ti};
+      ti.uFlags = TTF_SUBCLASS;
+      ti.hwnd = GetParent(s.control);
+      ti.uId = (UINT_PTR)s.control ^ 0x5A5A;
+      ti.lpszText = (LPWSTR)g.tips.back().second.c_str();
+      SendMessageW(g.tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+    }
+  }
   // M32: Advanced holds the troubleshooting settings (registry group "advanced") and the installation folder.
   g.advancedTitle = Make(L"STATIC", T(L"Advanced"), SS_LEFT | SS_NOPREFIX);
   g.groupTitle[L"advanced.page"] = g.advancedTitle;
@@ -1328,7 +1357,10 @@ int Layout() {
     // D-116: two columns of groups, each group kept whole; the split that makes the taller column shortest.
     struct TRow { HWND text; HWND b[2]; };
     struct TGroup { HWND title; std::vector<TRow> rows; };
-    auto table = [&](const std::vector<TGroup>& groups, int y0, int nb, int bw) -> int {
+    // G6-P205 (D-432): extraH > 0 reserves a block of that height under one column (the one that keeps the table
+    // shortest); its column's x and top come back in *ex / *ey.
+    auto table = [&](const std::vector<TGroup>& groups, int y0, int nb, int bw, int extraH = 0, int* ex = nullptr,
+                     int* ey = nullptr) -> int {
       const int colGap = S(24), colW = (full - colGap) / 2, cg = S(6), tw = colW - nb * (bw + cg);
       auto rowHeight = [&](const TRow& r) { return std::max(Measure(r.text, g.body, tw), rowH); };
       std::vector<int> hs;
@@ -1338,11 +1370,15 @@ int Layout() {
         hs.push_back(h + S(8));
       }
       size_t split = 0;
-      int best = INT_MAX;
+      int best = INT_MAX, extraCol = 1;
       for (size_t k = 0; k <= groups.size(); ++k) {
         int left = 0, right = 0;
         for (size_t i = 0; i < groups.size(); ++i) (i < k ? left : right) += hs[i];
-        if (std::max(left, right) < best) { best = std::max(left, right); split = k; }
+        for (int c = 0; c < (extraH > 0 ? 2 : 1); ++c) {
+          const int h = extraH > 0 ? std::max(left + (c == 0 ? extraH : 0), right + (c == 1 ? extraH : 0))
+                                   : std::max(left, right);
+          if (h < best) { best = h; split = k; extraCol = c; }
+        }
       }
       int yc[2] = {y0, y0};
       for (size_t i = 0; i < groups.size(); ++i) {
@@ -1358,6 +1394,11 @@ int Layout() {
           cy += rh + S(3);
         }
         cy += S(8);
+      }
+      if (extraH > 0) {
+        if (ex) *ex = margin + extraCol * (colW + colGap);
+        if (ey) *ey = yc[extraCol];
+        yc[extraCol] += extraH;
       }
       return std::max(yc[0], yc[1]);
     };
@@ -1417,7 +1458,31 @@ int Layout() {
         if (gr.rows.empty()) hidden.push_back(gr.title);
         else groups.push_back(gr);
       }
-      ly2 = table(groups, ly2, 1, S(190));
+      // G6-P205 (D-432): "Sticks and camera" (label, bar, value "30%" per row, as the mouse sensitivity's) is a block
+      // under the shorter column of the actions' table, so the tab keeps its height.
+      const int tColW = (full - S(24)) / 2, tlw = S(170), tvw = S(48), tbw = tColW - tlw - S(8) - tvw - S(6);
+      int tuneH = 0;
+      if (g.padTuneTitle) {
+        tuneH = Measure(g.padTuneTitle, g.bold, tColW) + S(4);
+        for (auto& s : g.model.settings)
+          if (s.Shown() == L"pad" && s.control) tuneH += std::max(rowH, Measure(s.title, g.body, tlw)) + S(4);
+      }
+      int tx = margin, ty = ly2;
+      ly2 = table(groups, ly2, 1, S(190), tuneH, &tx, &ty);
+      if (g.padTuneTitle) {
+        int th = Measure(g.padTuneTitle, g.bold, tColW);
+        put(g.padTuneTitle, tx, ty, tColW, th);
+        ty += th + S(4);
+        for (auto& s : g.model.settings) {
+          if (s.Shown() != L"pad" || !s.control) continue;
+          int lh = Measure(s.title, g.body, tlw);
+          put(s.title, tx, ty + std::max(0, (rowH - lh) / 2), tlw, lh);
+          put(s.control, tx + tlw + S(8), ty, tbw, rowH);
+          int vh = Measure(s.valueText, g.body, tvw);
+          put(s.valueText, tx + tlw + S(8) + tbw + S(6), ty + std::max(0, (rowH - vh) / 2), tvw, vh);
+          ty += std::max(rowH, lh) + S(4);
+        }
+      }
     }
     bottom = ly2;
   } else if (g.page == Page::Advanced) {
@@ -1595,7 +1660,7 @@ int Layout() {
       int& cy = left ? ly : ry;
       int cx = left ? x : rx;
       if (left) cy += S(4);
-      else if (cy != top) cy += S(18);
+      else if (cy != top) cy += S(12);
       HWND ht = g.groupTitle[gr.first];
       int gh = Measure(ht, g.bold, col);
       put(ht, cx, cy, col, gh);
@@ -1626,13 +1691,14 @@ int Layout() {
           } else {
             put(s.control, cx + lw + S(8), cy, col - lw - S(8), rowH + S(200));  // the height includes the list
           }
-          cy += std::max(rowH, lh) + S(4);
+          cy += std::max(rowH, lh) + S(2);
           if (s.helpText) {
             int hh2 = Measure(s.helpText, g.body, col);
             put(s.helpText, cx, cy, col, hh2);
-            cy += hh2;
+            cy += hh2 + S(5);
+          } else {
+            cy += S(2);
           }
-          cy += S(10);
         }
       }
     }
@@ -2020,6 +2086,12 @@ void ShowPad() {
 
 bool PadIsOriginal() {
   for (const auto& b : g.model.padButtons) if (g.pad[b.id] != b.id) return false;
+  return true;
+}
+
+// G6-P205 (D-432): the Controller tab's sticks and camera are at their defaults (Restore puts them back too).
+bool PadTuneIsDefault() {
+  for (const auto& s : g.model.settings) if (s.Shown() == L"pad" && g.chosen[s.key] != s.vanilla) return false;
   return true;
 }
 
@@ -2752,6 +2824,16 @@ void ShowModDetail() {
       t += L"\r\n" + d;
     }
     if (m.gameplay) t += L"\r\n" + GameplayWarning();
+    if (m.hires > 0) {  // G6-P203 (D-429)
+      t += L"\r\n" + F(L"Larger textures: {count}", {{L"count", std::to_wstring(m.hires)}});
+      std::wstring n = m.hiresNotes;
+      for (size_t at = 0; !n.empty();) {
+        size_t bar = n.find(L" | ", at);
+        t += L"\r\n  " + n.substr(at, bar == std::wstring::npos ? std::wstring::npos : bar - at);
+        if (bar == std::wstring::npos) break;
+        at = bar + 3;
+      }
+    }
   }
   SetText(g.modDetail, t);
   SendMessageW(g.modDetail, EM_SETSEL, 0, 0);
@@ -3048,9 +3130,11 @@ void OnCommand(int id, int code) {
       break;
     case kIdRestorePad:  // D-115
       EndPadCapture();
-      if (PadIsOriginal()) { SetStatus(T(L"The controller already uses its default buttons.")); break; }
+      if (PadIsOriginal() && PadTuneIsDefault()) { SetStatus(T(L"The controller already uses its default buttons.")); break; }
       if (Ask(T(L"Restore the controller's default buttons, triggers and sticks?"), MB_OKCANCEL | MB_ICONQUESTION, IDOK) == IDOK) {
         for (const auto& b : g.model.padButtons) g.pad[b.id] = b.id;
+        for (const auto& s : g.model.settings) if (s.Shown() == L"pad") g.chosen[s.key] = s.vanilla;  // G6-P205
+        Show();
         PadChanged(T(L"Controller defaults restored."));
       }
       break;

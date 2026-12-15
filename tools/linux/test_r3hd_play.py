@@ -126,7 +126,7 @@ class Plans(unittest.TestCase):
         for arg in P.VSYNC_ON_ARGS:
             self.assertIn(f"REXCVAR_DEFINE_BOOL({arg[2:].split('=')[0]}, true,", text)
         self.assertIn("swapchain_create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;", text)
-        self.assertIn("is_vsync_implicit_out = paint_context_.swapchain_is_fifo;", text)
+        self.assertIn("is_vsync_implicit_out = paint_context_.swapchain_is_fifo", text)
 
     def test_explicit_preferences(self):
         p = plan(("set", ["dualsense_light=on", "gameplay_subtitles=all", "window_size=1920x1080", "render_scale=auto",
@@ -283,6 +283,66 @@ class FirstLaunch(unittest.TestCase):
         iss = (HERE.parent / "installer").glob("*.iss")
         self.assertTrue(any("PresetPage.SelectedValueIndex := 1;" in p.read_text(encoding="utf-8", errors="replace")
                             for p in iss))
+
+
+class ModernFeaturesG6P206(unittest.TestCase):
+    """G6-P206 (D-433): Native High-FPS, FrameGen honest Linux fallback, texture replacement, and Vulkan diagnostics."""
+
+    def test_native_high_fps_capped_and_unlimited(self):
+        p144 = plan(("set", ["frame_rate_limit=144"]))
+        self.assertEqual(p144["frame_rate_mode"], "native")
+        self.assertEqual(p144["env"]["R3HD_EXP_NATIVE_FPS"], "144")
+        self.assertEqual(p144["env"]["R3HD_EXP_NATIVE_120_SKEL"], "on")
+        self.assertEqual(p144["env"]["R3HD_EXP_FRAMEGEN"], "")
+
+        punl = plan(("set", ["frame_rate_limit=unlimited"]))
+        self.assertEqual(punl["frame_rate_mode"], "native_unlimited")
+        self.assertEqual(punl["env"]["R3HD_EXP_NATIVE_FPS"], "unlimited")
+        self.assertEqual(punl["env"]["R3HD_EXP_NATIVE_120_SKEL"], "on")
+
+        p60 = plan()
+        self.assertEqual(p60["frame_rate_mode"], "original60")
+        self.assertEqual(p60["env"]["R3HD_EXP_NATIVE_FPS"], "")
+        self.assertEqual(p60["env"]["R3HD_EXP_FRAMEGEN"], "")
+
+    def test_vulkan_framegen_published_and_hybrid(self):
+        p = plan(("set", ["frame_gen=on", "frame_rate_limit=165"]))
+        self.assertEqual(p["frame_rate_mode"], "fg")
+        self.assertEqual(p["env"]["R3HD_EXP_FRAMEGEN"], "hybrid")
+        self.assertEqual(p["env"]["R3HD_EXP_FRAMEGEN_OUTPUT_FPS"], "165")
+
+        p_legacy = plan(("set", ["frame_gen=on", "frame_rate_limit=60"]))
+        self.assertEqual(p_legacy["env"]["R3HD_EXP_FRAMEGEN"], "1")
+
+        p_vsync = plan(("set", ["frame_gen=on", "frame_rate_limit=165", "display_vsync=on"]))
+        self.assertNotIn("--vulkan_allow_present_mode_immediate=false", p_vsync["arguments"])
+        self.assertTrue(any("Hybrid Frame Generation" in n for n in p_vsync["notes"]))
+
+    def test_scale_15_vulkan_and_detailed_texrepl_log(self):
+        p = plan(("set", ["render_scale=1.5", "diagnostics=detailed"]))
+        self.assertIn("--resolution_scale=1", p["arguments"])
+        self.assertEqual(p["env"]["R3HD_RENDER_SCALE_3_2"], "1")
+        self.assertEqual(p["env"]["R3HD_TEXTURE_REPLACE_LOG"], "1")
+        p_def = plan()
+        self.assertEqual(p_def["env"]["R3HD_RENDER_SCALE_3_2"], "")
+        self.assertEqual(p_def["env"]["R3HD_TEXTURE_REPLACE_LOG"], "")
+
+    def test_vulkan_log_census_extracts_gpu_swapchain_and_errors(self):
+        with tempfile.TemporaryDirectory() as td:
+            sess = Path(td)
+            (sess / "runtime.log").write_text(
+                "[00:00:01] [info] R3HD_GPU vulkan_selected name=\"NVIDIA GeForce RTX 4070 SUPER\" "
+                "vendor=0x10DE device=0x2783 driver=0x8D4B8000 api=1.3.289 explicit_index=-1\n"
+                "[00:00:02] [info] VulkanPresenter: Created 2560x1440 swapchain with presentation mode 2\n"
+                "[00:00:03] [error] sample error 1\n",
+                encoding="utf-8",
+            )
+            c = P.log_census(sess)
+            self.assertEqual(c["gpu_adapter"], "NVIDIA GeForce RTX 4070 SUPER")
+            self.assertIn("vulkan 1.3.289", c["gpu_driver"])
+            self.assertIn("presentation mode 2", c["swapchain"])
+            self.assertEqual(c["error"], 1)
+            self.assertEqual(len(c["error_lines"]), 1)
 
 
 if __name__ == "__main__":

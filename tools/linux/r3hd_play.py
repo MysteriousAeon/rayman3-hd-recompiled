@@ -42,11 +42,13 @@ SETTING_PARAMS = {
     "GameLanguage": "game_language", "RenderScale": "render_scale", "LayerCoords": "layer_coords",
     "TextureOrient": "texture_orient", "RedCorrection": "red_correction", "SkyClear": "sky_clear",
     "LitUvScroll": "lit_uv_scroll", "PowerSwirl": "power_swirl", "BeamColor": "beam_color", "LockonColor": "lockon_far_color", "CrownCutout": "crown_cutout", "VSync": "display_vsync", "FrameGen": "frame_gen", "FrameRateLimit": "frame_rate_limit", "WindowSize": "window_size", "ComboClose": "combo_close",
-    "Diagnostics": "diagnostics", "GameplaySubtitles": "gameplay_subtitles", "HudToggle": "hud_toggle", "DiscordPresence": "discord_presence",
+    "Diagnostics": "diagnostics", "GameplaySubtitles": "gameplay_subtitles", "SubtitleBackground": "subtitle_background", "HudToggle": "hud_toggle", "DiscordPresence": "discord_presence",
     "DualSenseLight": "dualsense_light", "DualSenseTrigger": "dualsense_trigger",
     "DualSenseTriggerStrength": "dualsense_trigger_strength", "DualSenseSpeaker": "dualsense_speaker",
     "DualSenseSpeakerVolume": "dualsense_speaker_volume", "MouseCamera": "mouse_camera",
     "MouseSensitivity": "mouse_sensitivity", "MouseButtons": "mouse_buttons", "ButtonPrompts": "controller_prompts",
+    "ControllerCameraSensitivity": "controller_camera_sensitivity", "ControllerLeftDeadzone": "controller_left_deadzone",
+    "ControllerRightDeadzone": "controller_right_deadzone",
 }
 # play.ps1: `$env:R3HD_X = $Param` for a setting passed through unchanged.
 # D-220: R3HD_DISPLAY_VSYNC is read by the Windows D3D12 presenter only. On Linux the preference is applied by
@@ -57,8 +59,10 @@ ENV_FROM_PARAM = {
     "R3HD_DS_SPEAKER_VOLUME": "DualSenseSpeakerVolume", "R3HD_REVISIT": "Revisit", "R3HD_LAYER_COORDS": "LayerCoords",
     "R3HD_TEXTURE_ORIENT": "TextureOrient", "R3HD_RED_CORRECTION": "RedCorrection", "R3HD_SKY_CLEAR": "SkyClear",
     "R3HD_LIT_UV_SCROLL": "LitUvScroll", "R3HD_POWER_SWIRL": "PowerSwirl", "R3HD_BEAM_COLOR": "BeamColor", "R3HD_LOCKON_COLOR": "LockonColor", "R3HD_CROWN_CUTOUT": "CrownCutout", "R3HD_DISPLAY_VSYNC": "VSync", "R3HD_COMBO_CLOSE": "ComboClose",
-    "R3HD_GAMEPLAY_SUBTITLES": "GameplaySubtitles", "R3HD_HUD_TOGGLE": "HudToggle",
+    "R3HD_GAMEPLAY_SUBTITLES": "GameplaySubtitles", "R3HD_SUBTITLE_BACKGROUND": "SubtitleBackground", "R3HD_HUD_TOGGLE": "HudToggle",
     "R3HD_BUTTON_PROMPTS": "ButtonPrompts",
+    "R3HD_PAD_LEFT_DEADZONE": "ControllerLeftDeadzone", "R3HD_PAD_RIGHT_DEADZONE": "ControllerRightDeadzone",  # G6-P205
+    "R3HD_PAD_CAMERA": "ControllerCameraSensitivity",
 }
 GAME_LANGUAGE_ID = {"en": 1, "fr": 4, "es": 5, "it": 6, "de": 3}  # play.ps1 $gameLanguageId
 # play.ps1 $testOnly: never inherited from the calling environment into a play session.
@@ -68,13 +72,22 @@ TEST_ONLY = ("R3HD_NONINTRUSIVE", "R3HD_TEST_SECONDS", "R3HD_INPUT_SCHEDULE", "R
              "R3HD_TEST_COMBO_PLAYTEST", "R3HD_TEST_COMBO_CAPTURE", "R3HD_TEST_SKY_CLEAR", "R3HD_TEST_CROWN_BLEND", "R3HD_TEST_G6P89_SCALE_3_2", "R3HD_HUD_INPUT_TEST", "R3HD_SAVE_FAULT",
              "R3HD_SAVE_COMMIT", "R3HD_CURSOR", "R3HD_TIMEZONE", "R3HD_M22_DRAW_TRACE", "R3HD_M22_AUDIO",
              "R3HD_AUDIO_AUDIBLE", "R3HD_M24_EVENTS", "R3HD_DIAGNOSTICS", "R3HD_KEYMAP_TEST", "R3HD_PADMAP_TEST",
-             "R3HD_PAD_MAP", "R3HD_DISCORD", "R3HD_DS_LIGHT", "R3HD_DS_TRIGGER", "R3HD_DS_TRIGGER_STRENGTH",
+             "R3HD_PAD_MAP", "R3HD_PADTUNE_TEST", "R3HD_PADTUNE_TEST_DUTY", "R3HD_PAD_LEFT_DEADZONE", "R3HD_PAD_RIGHT_DEADZONE",
+             "R3HD_PAD_CAMERA", "R3HD_DISCORD", "R3HD_DS_LIGHT", "R3HD_DS_TRIGGER", "R3HD_DS_TRIGGER_STRENGTH",
              "R3HD_DS_SPEAKER", "R3HD_DS_SPEAKER_VOLUME", "R3HD_ACH_TEXT", "R3HD_PCSET_TEST", "R3HD_PCSET_HOME",
              "R3HD_PCSET_PYTHON", "R3HD_PCSET_TOOLS", "R3HD_PCSET_SESSION", "R3HD_PCSET_SETTINGS_APP", "R3HD_BUTTON_PROMPTS", "R3HD_BUTTON_PROMPTS_PLAN", "R3HD_BUTTON_PROMPTS_TEST", "R3HD_BUTTON_PROMPTS_EFFECTIVE",
              "R3HD_EXP_FRAMEGEN_CAPTURE_DIR", "R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT", "R3HD_EXP_FRAMEGEN_MODE", "R3HD_FG_SPIN_US",
              "R3HD_EXP_NATIVE_120_CAPTURE_DIR", "R3HD_EXP_NATIVE_120_CAPTURE_START", "R3HD_EXP_NATIVE_120_CAPTURE_COUNT")
 FORBIDDEN_EXTRA = ("--license_mask=", "--user_language=", "--cl=", "--bind_settings=", "--bind_debug_overlay=",
                    "--vulkan_allow_present_mode_")
+# G6-P199 / G6-P206 (D-421, D-433): rate and diagnostic variables owned by the launcher (mirroring play.ps1).
+# Normal launches set or clear every one of them so stale research variables never leak into a play session.
+RATE_ENV_NAMES = ("R3HD_EXP_FRAMEGEN", "R3HD_EXP_FRAMEGEN_OUTPUT_FPS", "R3HD_EXP_NATIVE_FPS", "R3HD_EXP_NATIVE_120",
+                  "R3HD_EXP_NATIVE_120_SKEL")
+RATE_DIAG_NAMES = ("R3HD_EXP_NATIVE_120_ALPHA", "R3HD_EXP_NATIVE_120_SKEL_PROBE", "R3HD_EXP_NATIVE_RAND_REPLAY",
+                   "R3HD_EXP_NATIVE_ZERO_CLOCK", "R3HD_EXP_NATIVE_UNLIMITED_VBLANK_SPIN", "R3HD_EXP_NATIVE_VBLANK_PULLIN",
+                   "R3HD_EXP_NATIVE_WRITE_CENSUS", "R3HD_EXP_NATIVE_CENSUS_WRITEWATCH", "R3HD_EXP_NATIVE_CENSUS_WATCH",
+                   "R3HD_EXP_NATIVE_CENSUS_DUMP", "R3HD_EXP_FRAMEGEN_HIDDEN_TEST")
 # G6-P59 (D-310): V-Sync On for the pinned Vulkan presenter (src/ui/vulkan/vulkan_presenter.cpp, SDK c94f5eb). It
 # prefers IMMEDIATE, then MAILBOX, then FIFO_RELAXED, then FIFO; refusing the first three selects FIFO, the only mode
 # Vulkan guarantees, which presents once per vertical blank and never tears. With FIFO the presenter reports implicit
@@ -152,9 +165,9 @@ def mouse_scale(sensitivity):
 def mods_plan(home, cache, game, enabled):
     root = home / "mods"
     if not enabled:
-        return "", "", "off (--mods off)", []
+        return "", "", "", "off (--mods off)", []
     if not (root / "state.json").is_file():
-        return "", "", "none installed", []
+        return "", "", "", "none installed", []
     cmd = [sys.executable, "-B", str(TOOLS / "r3hd_mods.py"), "plan", "--json", "--mods-root", str(root),
            "--cache", str(cache / "mods"), "--game-dir", str(game), "--home", str(home)]
     try:
@@ -163,14 +176,37 @@ def mods_plan(home, cache, game, enabled):
         out = None
     if not out or out.get("result") != "ok":
         detail = f"{out.get('code')}: {out.get('detail')}" if out else "no result"
-        return "", "", "none applied", [f"the mod list could not be used ({detail}); the game's own data is used"]
+        return "", "", "", "none applied", [f"the mod list could not be used ({detail}); the game's own data is used"]
     notes = [f"{m['id']} is not applied: {m.get('code')} {m.get('detail')}" for m in out.get("mods", [])
              if m.get("enabled") and m.get("state") != "active"]
     active = out.get("active") or []
     plan = out.get("plan", "") if active else ""
     ach = out.get("achievement_text", "") if active else ""
-    text = f"{', '.join(active)} ({out.get('ranges')} ranges)" if active else "none enabled"
-    return plan, ach, text, notes
+    tex_replace = out.get("texture_replace", "") if active else ""
+    hires_count = int(out.get("hires_textures") or 0)
+    if active:
+        hires_part = f", {hires_count} hires textures" if hires_count else ""
+        text = f"{', '.join(active)} ({out.get('ranges')} ranges{hires_part})"
+    else:
+        text = "none enabled"
+    return plan, ach, tex_replace, text, notes
+
+
+def linux_frame_rate_env(resolved, v, notes):
+    """G6-P209 (D-436): map the resolved frame rate plan onto Linux Vulkan runtime variables.
+
+    Native High-FPS (61..360 FPS and Unlimited) and optional Vulkan image-based Frame Generation
+    (60 -> 120 and hybrid 2x up to 360 FPS) are supported natively on Linux.
+    """
+    rate_plan = resolved.get("frame_rate") or {}
+    rate_mode = str(rate_plan.get("mode") or "original60")
+    rate_env = {name: "" for name in (*RATE_DIAG_NAMES, *RATE_ENV_NAMES)}
+    src_env = rate_plan.get("env") or {}
+    if rate_mode in ("fg", "fg_legacy120", "native", "native_unlimited"):
+        for name in RATE_ENV_NAMES:
+            if src_env.get(name):
+                rate_env[name] = str(src_env[name])
+    return rate_mode, rate_env
 
 
 def sessions_to_prune(root, keep):
@@ -240,7 +276,8 @@ def build_plan(a, now=None):
         args += [f"--window_width={w}", f"--window_height={h}"]
         target, target_source = (w, h), "window"
         notes.append("window size is passed as is (no work-area fitting or display scaling on Linux)")
-    scale = render_scale(v["RenderScale"], target)
+    scale_3_2 = v["RenderScale"] == "1.5"
+    scale = 1 if scale_3_2 else render_scale(v["RenderScale"], target)
     args.append(f"--resolution_scale={scale}")
     keyboard = resolved.get("keyboard") or {}
     controller = resolved.get("controller") or {}
@@ -256,9 +293,15 @@ def build_plan(a, now=None):
         args += VSYNC_ON_ARGS
     args += a.extra
 
-    plan, ach_text, mods_text, mod_notes = mods_plan(home, cache, game, a.mods == "on")
+    plan, ach_text, tex_replace, mods_text, mod_notes = mods_plan(home, cache, game, a.mods == "on")
     notes += mod_notes
+    rate_mode, rate_env = linux_frame_rate_env(resolved, v, notes)
+    if vsync_on and rate_mode == "fg" and rate_env.get("R3HD_EXP_FRAMEGEN") == "hybrid":
+        args = [x for x in args if x not in VSYNC_ON_ARGS]
+        notes.append("Hybrid Frame Generation disables Vulkan FIFO V-Sync for accurate pacing")
     env = {k: v[p] for k, p in ENV_FROM_PARAM.items()}
+    env.update(rate_env)
+    env["R3HD_RENDER_SCALE_3_2"] = "1" if scale_3_2 else ""
     env.update({
         "R3HD_PLAY": "1",
         "R3HD_PAD_MAP": str(controller.get("env") or ""),
@@ -266,6 +309,8 @@ def build_plan(a, now=None):
         "R3HD_VBLANK": "deadline" if v["Pacing"] == "precise" else "poll",
         "R3HD_WATER_LAYERS": "",
         "R3HD_MODS_PLAN": plan,
+        "R3HD_TEXTURE_REPLACE": tex_replace,
+        "R3HD_TEXTURE_REPLACE_LOG": "1" if v["Diagnostics"] == "detailed" else "",
     })
     if ach_text:
         env["R3HD_ACH_TEXT"] = ach_text
@@ -296,6 +341,8 @@ def build_plan(a, now=None):
         "keyboard": f"{keyboard.get('layout_name')} ({keyboard.get('state')})" if not a.no_keyboard else "none",
         "controller": f"{controller.get('state')}{': ' + controller['env'] if controller.get('env') else ''}",
         "mods": mods_text, "notes": notes,
+        "frame_rate_mode": rate_mode,
+        "frame_rate_limit": v["FrameRateLimit"],
         "vsync": "on (Vulkan FIFO presentation)" if vsync_on else "off (presentation unchanged)",
     }
 
@@ -497,9 +544,11 @@ def launch(plan, bin_dir):
 
 
 def log_census(session):
-    """play.ps1 Get-LogCensus over runtime.N.log (oldest first) and runtime.log: counts and the last 15 lines.
-    The Windows-only parts (m2_faults.log host exceptions, licence masks) are left out."""
-    census = {"lines": 0, "warning": 0, "error": 0, "critical": 0, "stub_imports": 0, "last_lines": []}
+    """play.ps1 Get-LogCensus over runtime.N.log (oldest first) and runtime.log: counts, GPU/swapchain info,
+    bounded error lines, and the last 15 lines. Windows-only parts (m2_faults.log, licence masks) are left out."""
+    census = {"lines": 0, "warning": 0, "error": 0, "critical": 0, "stub_imports": 0, "last_lines": [],
+              "error_lines": [], "gpu_adapter": None, "gpu_driver": None, "swapchain": None, "last_stage": None}
+    err_first, err_last = [], []
     rotated = sorted(session.glob("runtime.*.log"), key=lambda p: int(p.name.split(".")[1])
                      if p.name.split(".")[1].isdigit() else -1, reverse=True)
     for f in [*rotated, session / "runtime.log"]:
@@ -512,10 +561,25 @@ def log_census(session):
                 for level in ("warning", "error", "critical"):
                     if f"] [{level}] " in line:
                         census[level] += 1
+                        if level in ("error", "critical"):
+                            if len(err_first) < 4:
+                                err_first.append(line)
+                            else:
+                                err_last = (err_last + [line])[-4:]
                         break
                 if " stub=true count=1 " in line:
                     census["stub_imports"] += 1
+                if "R3HD_GPU vulkan_selected " in line:
+                    m = re.search(r'name="([^"]+)"', line)
+                    if m:
+                        census["gpu_adapter"] = m.group(1)
+                    dm = re.search(r'driver=(0x[0-9A-Fa-f]+)\s+api=([0-9.]+)', line)
+                    if dm:
+                        census["gpu_driver"] = f"vulkan {dm.group(2)} driver={dm.group(1)}"
+                elif "VulkanPresenter: Created " in line:
+                    census["swapchain"] = line.split("VulkanPresenter: ", 1)[1].strip()
                 census["last_lines"] = (census["last_lines"] + [line])[-15:]
+    census["error_lines"] = err_first + err_last
     return census
 
 
@@ -532,8 +596,10 @@ def finalize_session(plan, exit_code, ended=None):
         "platform": "linux", "preset": plan.get("settings", {}).get("label"),
         "license_mode": "trial" if plan.get("env", {}).get("R3HD_TRIAL") else "full",
         "render_scale": int(scale) if scale and scale.isdigit() else scale,
-        **{k: values[k] for k in ("display", "pacing", "display_vsync", "diagnostics", "game_language",
-                                  "controller_prompts") if k in values},
+        **{k: values[k] for k in ("display", "pacing", "display_vsync", "frame_rate_limit", "frame_gen",
+                                  "diagnostics", "game_language", "controller_prompts",
+                                  "controller_camera_sensitivity", "controller_left_deadzone",
+                                  "controller_right_deadzone") if k in values},
         "ended": ended.isoformat(), "exit_code": exit_code, "clean_exit": exit_code == 0,
         "crash_report": (session / "r3hd_crash.txt").is_file(), "log": log_census(session),
     })

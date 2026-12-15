@@ -2,7 +2,7 @@
 
 A native Windows and Linux port of **Rayman 3 HD** for Xbox 360. The game's code has been statically recompiled to run directly on a PC, without an emulator.
 
-Setup uses your own Xbox 360 game package. Windows v1.6.0 offers an installer and a portable ZIP; Linux uses a portable archive, currently available as an experimental pre-release (v1.1.0). Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
+Setup uses your own Xbox 360 game package. Windows offers an installer and a portable ZIP; Linux uses a portable archive. Both platforms are available under the same release as of v1.7.0. Linux support remains experimental. Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
 
 **No game files are included.** You need your own, legally obtained copy of Rayman 3 HD for Xbox 360.
 
@@ -18,32 +18,35 @@ Rayman 3 was one of my favorite games growing up, and I wanted my wife to experi
 
 ## Features
 
-- **Native Windows and Linux support:** Play the Xbox 360 HD version without running an emulator.
+- **Native Windows and Linux support:** Play the Xbox 360 HD version without running an emulator. Windows uses Direct3D 12; Linux uses Vulkan and remains experimental.
 - **HD+ enhancements:** Optional fixes for lighting, sky colors, charge effects, power-up effects, lock-on colors, texture rendering, Grand Minimus’s crown, and Combo Meter animation, alongside Vanilla and Custom profiles.
 - **Mouse and keyboard support:** Optional mouse camera and button controls, mouse-controlled Look Mode, two keyboard layouts, and customizable bindings.
-- **Rendering resolution:** On Windows, choose 720p, native 1080p (1.5x), 1440p, or 2160p rendering, or leave resolution selection on Auto.
-- **Native high-FPS rendering (Windows, experimental):** Adjustable frame rate limit from 60 to 360 FPS in 1 FPS steps, or Unlimited, with engine-level interpolation of the camera, objects, and skeletal animation.
-- **Frame Generation (Windows, experimental):** Optional motion-aware frame generation for output rates from 120 to 360 FPS, reducing the native rendering workload at a given output rate. Disabled by default.
+- **Rendering resolution:** Choose 720p, native 1080p (1.5x), 1440p, or 2160p rendering, or leave resolution selection on Auto.
+- **Native high-FPS rendering (experimental):** Adjustable frame rate limit from 60 to 360 FPS in 1 FPS steps, or Unlimited, with engine-level interpolation of the camera, objects, and skeletal animation.
+- **Frame Generation (experimental):** Optional motion-aware frame generation for output rates from 120 to 360 FPS, reducing the native rendering workload at a given output rate. Disabled by default.
+- **16:10 aspect ratio support:** Automatically fills 16:10 displays and windows with an expanded vertical view of the game world, without stretching the HUD or pre-rendered movies.
 - **In-game PC Settings:** Press F4 to adjust common settings without leaving the game.
-- **Controller support:** Customizable controller button mapping, including support for Xbox-compatible controllers and native DualSense controllers, with Xbox or PlayStation button prompts.
+- **HUD Toggle:** Press F5 to hide or show supported HUD elements when the option is enabled.
+- **Controller support:** Customizable controller button mapping on Windows, independent stick deadzones, camera sensitivity, and Xbox or PlayStation button prompts.
 - **DualSense enhancements:** Dynamic lightbar colors, adjustable adaptive trigger resistance, and optional controller-speaker effects.
 - **Built-in game languages:** English, French, Spanish, Italian, and German, using the original Xbox 360 HD game data.
+- **Subtitle background customization:** Keep the original background, reduce its opacity, or remove it.
 - **Turkish translation:** An optional localization covering game text, menus, subtitles, and achievement descriptions.
 - **Achievements:** In-game achievement tracking and notifications, with Turkish text when the translation mod is enabled.
 - **Discord Rich Presence (Windows):** Optional Discord activity integration.
-- **Mod support:** Install and manage compatible texture, text, font, and subtitle mods through Settings.
+- **Mod support:** Install and manage compatible texture, text, font, and subtitle mods through Settings, including higher-resolution texture replacements.
 - **Level remix tools (Windows, experimental):** Explore selected levels in the Experimental 3D Level Viewer and make limited changes to supported objects, paths, and terrain, or use the Classic 2D editor.
 - **Portable editions and Windows installer:** Set up the game using your own Xbox 360 package, with persistent settings and saves.
 
 ## Requirements
 
-| Requirement | Windows | Linux |
+| Requirement | Windows | Linux (experimental) |
 |---|---|---|
 | System | Windows 10 or 11, 64-bit | 64-bit Linux, x86-64-v2 CPU; glibc 2.38+ and libstdc++ with GLIBCXX_3.4.32+ |
 | Graphics | Direct3D 12 | Vulkan 1.2+ driver with the required device features; Wayland or X11 desktop |
 | Dependencies | [Visual C++ Redistributable 2015–2022 (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) for the installer; included in the portable ZIP | Python 3.10+, Tkinter for the GUI, desktop X11/XCB and Wayland client libraries, and PulseAudio-compatible desktop audio |
 
-The Linux package is built against Ubuntu 24.04 and has been tested on CachyOS with KDE Wayland and NVIDIA graphics. Python/Tkinter and graphics/audio libraries come from your distribution; compiler tools are not needed to play.
+The Linux package is built against Ubuntu 24.04. Python/Tkinter and graphics/audio libraries come from your distribution; compiler tools are not needed to play. Earlier Linux builds were tested on CachyOS with KDE Wayland and NVIDIA graphics. The v1.7.0 Linux build has passed automated testing, but has not yet been separately tested on a native Linux desktop or Steam Deck.
 
 Both platforms need:
 
@@ -69,7 +72,7 @@ A portable edition is available for both platforms. Extract the complete archive
 | Platform | Download | Play | Settings |
 |---|---|---|---|
 | Windows | `Rayman3HDRecompiled-<version>-windows-x64-portable.zip` | `Play.cmd` | `Settings.cmd` |
-| Linux | `Rayman3HDRecompiled-<version>-linux-x86_64-portable.tar.gz` | `./Play.sh` | `./Settings.sh` |
+| Linux (experimental) | `Rayman3HDRecompiled-<version>-linux-x86_64.tar.gz` | `./Play.sh` | `./Settings.sh` |
 
 On Linux, run these commands in a terminal inside the extracted folder. On first launch, provide your supported Xbox 360 game package or verified extracted data and choose Vanilla, HD+ or Custom. Setup ends without starting the game automatically. Settings also provides optional Linux application-menu entries.
 
@@ -80,6 +83,12 @@ Alternatively, the Windows portable edition can be set up and played through [Re
 The complete folder can be moved to another writable location. Back up your user data before updating; follow the included Windows `PORTABLE.txt` or Linux `app/README-LINUX.txt`. Keep an old copy until you have deliberately moved your chosen settings, saves and mods.
 
 The Windows portable ZIP includes its required Visual C++ runtime libraries. A clean non-admin Windows installation has not yet been tested. On Linux, graphical setup and Settings need Tkinter; `./Settings.sh --console` offers terminal configuration if the GUI is unavailable.
+
+### SteamOS and Steam Deck (experimental)
+
+To try the native Linux edition on Steam Deck, extract the archive to a writable folder in Desktop Mode and run `./Settings.sh` to prepare the game data. Add `Play.sh` to Steam as a Non-Steam Game. The Linux edition does not require Proton; leave forced compatibility tools disabled for this entry.
+
+These instructions are provided for users who wish to try the Linux build. Steam Deck hardware and Gaming Mode compatibility have not yet been verified for v1.7.0.
 
 ### Windows installer updates, repairs, and uninstalling
 
@@ -137,9 +146,20 @@ You can rebind Walk or leave it unassigned.
 
 On Windows, in Settings → Controls → Controller, capture a button to reassign it. Digital buttons swap with digital buttons, triggers with triggers, and sticks with sticks. One map applies to physical controllers; keyboard bindings remain independent. Xbox-compatible controllers and native DualSense are supported, with physical DualSense Bluetooth acceptance recorded; other device configurations have limited testing. Guide / PS and the touchpad cannot be assigned. Existing saved keyboard choices take precedence over updated defaults.
 
+### Stick deadzones and camera sensitivity
+
+Under **Settings → Controls → Controller**, adjust the following options:
+
+- **Left Stick Deadzone** and **Right Stick Deadzone:** Choose a value from 5% to 60% for each stick. The original game uses 30%. Increase the deadzone to help reduce stick drift, or lower it for an earlier response.
+- **Camera Sensitivity:** Choose a value from 20% to 100% to slow down horizontal camera rotation during gameplay. At 100%, the camera retains its original speed. Menus and Look Mode are unchanged.
+
+The default values preserve the original controller behavior. **Restore controller defaults** restores both deadzones to 30% and camera sensitivity to 100%, along with the default button mapping where available. Changes take effect the next time the game starts.
+
+The original camera turns at a fixed speed once the stick passes its internal threshold. Lower sensitivity values reduce the effective turning rate rather than changing that speed directly, so slight stepping may be noticeable at lower settings. Physical-controller feel at reduced sensitivity has not yet been separately verified.
+
 ### Button prompts
 
-On Windows, **Controller button prompts**, below **Game profile** in Settings, chooses the button icons shown in the game:
+**Controller button prompts**, below **Game profile** in Settings, chooses the button icons shown in the game:
 
 - **Auto** (default): Identifies the primary or only controller when the game starts. Unknown or ambiguous controllers use Xbox icons.
 - **Xbox** or **PlayStation:** Always uses that set.
@@ -208,11 +228,19 @@ Changing the game profile does not reset display, control, or advanced settings.
 
 Under **Settings → Display → Rendering resolution**, choose **Auto** (default), **720p (1x, original)**, **1080p (1.5x)**, **1440p (2x)**, or **2160p (3x)**.
 
-**1080p (1.5x)** renders the game natively at 1920x1080 on Windows with Direct3D 12. It is a manual option, available independently of the Vanilla, HD+, and Custom profiles. On Linux, this option is not supported and falls back to 720p (1x).
+**1080p (1.5x)** renders the game natively at 1920x1080 on Windows with Direct3D 12 and on Linux with Vulkan. It is a manual option, available independently of the Vanilla, HD+, and Custom profiles.
 
-Auto selects the smallest supported integer-scale resolution that covers the game's visible 16:9 picture, excluding black bars on other aspect ratios. For example, in fullscreen on a 1080p display, Auto still selects 1440p. You can manually select 1080p for native 1080p rendering on Windows, or 720p if performance is poor.
+Auto selects from the supported integer rendering scales. For example, in fullscreen on a 1080p display, Auto still selects 1440p. You can manually select 1080p for native 1080p rendering, or 720p if performance is poor.
 
-### Native High-FPS Rendering (Windows, Experimental)
+### Aspect ratio
+
+On 16:10 displays and windows, the game automatically expands the vertical field of view to fill the screen without geometrically stretching the game world. HUD elements, menus, and subtitles retain their proportions. Pre-rendered movies keep their original 16:9 aspect ratio with black bars above and below the picture.
+
+Under **Settings → Display → Window size**, the windowed presets include 1280x800, 1920x1200, and 2560x1600. The rendering resolution setting remains independent of the window size; the internal rendering scales retain their original 16:9 base dimensions.
+
+Standard 16:9 presentation is unchanged. Other aspect ratios, including ultrawide, do not have the new expanded-view support.
+
+### Native High-FPS Rendering (Experimental)
 
 In **Settings**, use **Frame Rate Limit** to choose any integer value from **60 FPS (Original)** to **360 FPS**, or **Unlimited**. Use the slider, arrow keys, or the numeric entry box to select an exact value. The same setting is available in the in-game PC Settings panel (F4).
 
@@ -222,11 +250,11 @@ With Frame Generation disabled, every frame is rendered by the game. At frame ra
 - Some visual effects, including certain animated sprites and scrolling textures, still update at the original cadence.
 - The selected limit is a maximum, not a guaranteed frame rate. Higher limits increase rendering workload; Unlimited removes the configured frame rate cap. If the game cannot render at 60 FPS, gameplay may slow down as in earlier versions.
 
-Native high-FPS rendering is experimental and available on Windows with Direct3D 12. The original 60 FPS remains the default. Changes take effect the next time the game starts, independently of the selected game profile.
+Native high-FPS rendering is experimental and available on Windows with Direct3D 12 and Linux with Vulkan. The original 60 FPS remains the default. Changes take effect the next time the game starts, independently of the selected game profile.
 
 ### Frame Generation (Experimental)
 
-On Windows with Direct3D 12, enable **Frame Generation (Experimental)** directly below **Frame Rate Limit** in Settings.
+Enable **Frame Generation (Experimental)** directly below **Frame Rate Limit** in Settings. The feature is available on Windows with Direct3D 12 and Linux with Vulkan.
 
 With Frame Generation enabled, the limit offers any integer output rate from **120 to 360 FPS**. The game renders at half the selected target and generates an intermediate frame between consecutive rendered frames. For example:
 
@@ -237,7 +265,7 @@ With Frame Generation enabled, the limit offers any integer output rate from **1
 | 165 FPS | 82.5 FPS | 165 FPS |
 | 240 FPS | 120 FPS | 240 FPS |
 
-- At 120 FPS, the feature retains the original Frame Generation mode introduced in v1.5.0.
+- At 120 FPS, the feature uses the Frame Generation mode introduced on Windows in v1.5.0.
 - Game logic, physics, and input timing retain their original cadence. Frame Generation does not increase the simulation rate.
 - Pre-rendered 30 FPS cinematics retain their original playback cadence.
 - Frame Generation adds display latency and may produce visual artifacts during fast motion or around moving HUD elements. Native rendering avoids image-based generation artifacts and does not incur the extra generation delay.
@@ -250,9 +278,9 @@ Frame Generation is disabled by default on new installations. Users updating fro
 
 ### V-Sync
 
-On Windows, **Settings → Display → V-Sync** synchronizes frame presentation with your display. It is off by default and takes effect the next time the game starts. Results depend on your graphics driver, display, and selected frame rate.
+**Settings → Display → V-Sync** synchronizes frame presentation with your display. It is off by default and takes effect the next time the game starts. Results depend on your graphics driver, display, and selected frame rate.
 
-V-Sync is available with native rendering and the legacy 120 FPS Frame Generation mode. At Frame Generation output limits above 120 FPS, V-Sync is automatically turned off and its control is disabled. Returning to 120 FPS or disabling Frame Generation restores your saved V-Sync preference. As in v1.5.0, V-Sync on a 60 Hz display can cause the legacy 120 FPS mode to fall back to standard presentation.
+V-Sync is available with native rendering and the 120 FPS Frame Generation mode. At Frame Generation output limits above 120 FPS, V-Sync is automatically turned off and its control is disabled. Returning to 120 FPS or disabling Frame Generation restores your saved V-Sync preference. On Windows, as in v1.5.0, V-Sync on a 60 Hz display can cause the 120 FPS mode to fall back to standard presentation.
 
 ### Subtitles
 
@@ -261,6 +289,14 @@ For cinematic subtitles, enable the original game's **Subtitles** setting under 
 The separate **Gameplay subtitles** option under Settings → Display enables subtitles for voiced dialogue during gameplay.
 
 Fresh HD+ installations start with Gameplay subtitles enabled; fresh Vanilla installations start with it disabled. Your subsequent preference is preserved independently of profile changes.
+
+Under **Settings → Display → Subtitle background**, choose how the dark background behind gameplay, cutscene, and movie subtitles is displayed:
+
+- **On (Original)** (default): Retains the original background.
+- **Subtle (50%):** Reduces its opacity to 50%.
+- **Off:** Removes the background while retaining the original subtitle lettering.
+
+This option does not enable or disable subtitles themselves. It is independent of the selected game profile.
 
 ## Turkish translation / Türkçe yama
 
@@ -301,7 +337,7 @@ The default adaptive trigger strength is 30%. Selecting 0% disables trigger resi
 
 Controller-speaker effects require a USB connection and are disabled by default. Lightbar and adaptive trigger effects can be disabled independently.
 
-These features require access to a supported physical DualSense. Steam Input or virtual controller configurations may prevent them from being available.
+These features require access to a supported physical DualSense. Steam Input or virtual controller configurations may prevent them from being available. Physical DualSense effects on the current Linux build have not yet been verified.
 
 ## Achievements and Discord
 
@@ -317,7 +353,7 @@ Settings → Mods lets you install compatible mods, enable or disable them, and 
 
 Supported data modifications include:
 
-- Textures
+- Textures, including compatible higher-resolution replacements
 - Text and font glyphs
 - Subtitles
 - Level remixes made with the included level tools (Windows), which make limited changes to selected levels
@@ -327,6 +363,14 @@ Mods cannot currently replace game models, add new levels, or replace audio, scr
 Mods are checked against the supported game files to reduce the risk of applying incompatible data.
 
 Mods that change gameplay, such as level remixes, are marked and explained in Settings → Mods. While one is enabled, **new achievements are not earned**. Enabling gameplay-changing mods does not automatically convert or delete your saves. As with other experimental mods, backing up important saves before use is recommended. Disable the mod to earn achievements again.
+
+### High-resolution texture replacement
+
+Compatible texture mods can replace supported original textures with larger PNG or DDS images on both Windows and Linux, without modifying the original game files. They use the existing installation and priority controls in Settings → Mods. The mod list shows the number of larger textures included in a mod.
+
+The PC texture conversion tools can also retain higher-resolution images when converting compatible texture packs, with an original-size fallback. Existing texture mods remain supported. PC texture packs are not directly interchangeable with the Xbox 360 HD data; conversion and compatibility checks are still required.
+
+Higher-resolution textures require additional graphics memory. Unsupported replacements or replacements that cannot be loaded within the available texture budget fall back to the original-size texture. Compatibility with every texture or existing PC texture pack has not been established.
 
 To create a compatible mod, see [MODDING.md](tools/installer/MODDING.md), also included in the installed application's `app\` folder.
 
@@ -379,7 +423,7 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 
 **The game does not reach the selected frame rate.** The Frame Rate Limit is a maximum, not a guaranteed result. Try lowering the rendering resolution or selecting a sustainable frame rate. With Frame Generation enabled, the GPU must be able to sustain half the selected output rate. Frame Generation may temporarily fall back to native presentation.
 
-**The game closes unexpectedly.** Diagnostic files are stored under `sessions\<date-time>\` in the installation folder. On Windows, each play session also writes `support_report.txt` there, including the selected GPU, driver information, and recent errors. Attach it to your bug report if needed. Diagnostics remain local and are not uploaded automatically. Check the report before sharing: automatic redaction may not remove all personal information.
+**The game closes unexpectedly.** Diagnostic files are stored under `sessions/<date-time>/` in the installation folder. Local `support_report.txt` files include information about the selected GPU, driver, and recent errors where available. Attach the report to your bug report if needed. Diagnostics remain local and are not uploaded automatically. Check the report before sharing: automatic redaction may not remove all personal information.
 
 **Achievements are not unlocking.** A mod that changes gameplay, such as a level remix, is enabled. Disable it in Settings → Mods.
 
@@ -391,20 +435,23 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 
 - The game was completed from beginning to end during Windows human playtesting of v1.0.1. Automated regression and installation testing is also performed for subsequent releases, but a separate full playthrough of every release has not been completed.
 - Hardware compatibility testing is limited. The port has been exercised on the developer's Windows 11 and CachyOS systems and in limited external testing; this does not establish compatibility with every GPU, driver, controller, or display configuration.
+- **Linux support remains experimental.** The v1.7.0 Linux build has passed automated compilation, packaging, and software Vulkan runtime tests. Shared Vulkan rendering features have also been tested on an NVIDIA GeForce RTX 4070 SUPER under Windows. This does not verify native Linux graphics drivers, Wayland/X11 presentation, desktop audio, physical controllers, or Steam Deck Gaming Mode. Feedback from Linux users is welcome.
+- Discord Rich Presence, save history, the level remix tools, the PC save converter, and the graphical keyboard/controller binding editor remain Windows-only. Linux preserves stored bindings.
 - Some visual differences and issues inherited from the Xbox 360 HD release remain. HD+ addresses several of these, including the Clearleaf sky, Bog of Murk clouds, and lighting colors in Hoodlum Headquarters and the Tower of the Leptys.
 - A rare audio-initialization crash has been observed during testing. Its cause has not been established.
 - Holding Walk while swimming may prevent forward movement. Release Walk to continue swimming.
-- On Linux, animations may slow down while navigating the in-game pause menu.
+- On earlier Linux builds, animations were observed to slow down while navigating the in-game pause menu. This has not been separately retested on a native Linux desktop for v1.7.0.
 - Changing Windows display scaling while Settings is open can leave a minor visual artifact. Reopening Settings resolves it.
 - Button prompts are chosen when the game starts and do not switch while it is running.
+- Reduced controller camera sensitivity may introduce slight stepping, particularly at lower values. Subjective feel on a physical controller has not yet been separately verified.
+- 16:10 support has passed representative menu, cinematic, and gameplay tests, but framing throughout the full campaign has not been reviewed.
 - The level remix tools are experimental, Windows-only, and limited to three levels; see the section above.
 - The PC save converter is experimental and optional. It has been tested with a small number of PC saves; compatibility with every PC save is not established.
-- Native 1080p (1.5x) rendering is currently Windows Direct3D 12-only. Some uncommon rendering operations are not yet supported at 1.5x; if encountered, the game stops rather than rendering them incorrectly. This mode has passed representative tests across the campaign but has not been verified through a separate complete playthrough.
-- Native high-FPS rendering and Frame Generation are experimental and Windows Direct3D 12-only. They have been tested primarily on an NVIDIA GeForce RTX 4070 SUPER with a 240 Hz display. Performance and behavior on lower-end or integrated GPUs, other graphics vendors, and other display configurations have not been comprehensively verified.
+- Native 1080p (1.5x) rendering is available on Windows Direct3D 12 and Linux Vulkan. Some uncommon rendering operations are not yet supported at 1.5x; if encountered, the game stops rather than rendering them incorrectly. This mode has passed representative tests but has not been verified through a separate complete playthrough on either backend.
+- Native high-FPS rendering and Frame Generation are experimental. They have been tested primarily on an NVIDIA GeForce RTX 4070 SUPER with a 240 Hz display on Windows, with additional automated Vulkan tests. Performance and behavior on lower-end or integrated GPUs, other graphics vendors, and other display configurations have not been comprehensively verified.
 - High frame rate limits do not guarantee the selected frame rate. Pacing at 360 FPS is less consistent than at lower tested rates, and brief pacing irregularities may occur. Gameplay can slow down below 60 rendered FPS.
 - Frame Generation is disabled by default and may introduce visual artifacts and additional latency. Above 120 FPS it requires V-Sync off. End-to-end input latency has not been comprehensively measured.
-- The high-performance GPU preference has been verified on a single-GPU desktop; the new automatic selection behavior has not been separately verified on a hybrid-graphics laptop.
-- The Linux pre-release remains at v1.1.0 and does not include the changes introduced in later Windows releases.
+- The high-performance GPU preference has been verified on a single-GPU desktop; automatic selection behavior has not been separately verified on a hybrid-graphics laptop.
 
 The HD+ Robo-Pirate statue texture correction has been checked in gameplay.
 
@@ -424,7 +471,7 @@ Rayman 3 HD Recompiled builds upon the work of several open-source projects:
 
 - [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (BSD-3-Clause), including code derived from [Xenia](https://xenia.jp).
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) and [Unleashed Recompiled](https://github.com/hedge-dev/UnleashedRecomp), which served as references during development.
-- FFmpeg (LGPL-2.1-or-later) and libmspack (LGPL-2.1), distributed as replaceable libraries with corresponding source archives.
+- FFmpeg (LGPL-2.1-or-later) and libmspack (LGPL-2.1), distributed as replaceable libraries with separate corresponding source archives for Windows and Linux.
 - SDL 3, Dear ImGui, {fmt}, spdlog, xxHash, toml++, disruptorplus, DirectXShaderCompiler, CPython, and other dependencies.
 
 Special thanks to the developers and contributors of these projects for making their work available to the community.

@@ -1,0 +1,16 @@
+# Thin headless runtime-test layer on top of r3hd-noble:24.04 (G6-P207 / D-434).
+# Adds Xvfb (private virtual X11 display, zero WSLg/host-desktop visibility) and
+# Mesa Lavapipe software Vulkan for isolated Linux ELF runtime smoke tests.
+FROM r3hd-noble:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    xvfb \
+    xauth \
+    mesa-vulkan-drivers \
+    libvulkan1 \
+    vulkan-tools \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work

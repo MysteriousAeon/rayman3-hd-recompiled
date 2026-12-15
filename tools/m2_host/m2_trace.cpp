@@ -3,9 +3,9 @@
 #include "r3hd_native120_skel.h"
 #include <rex/logging.h>
 #include <rex/m24_event_trace.h>
-#if defined(_WIN32)
 #include <rex/g6p195_scene_history.h>
-#endif
+#include <rex/g6p210_aspect.h>
+#include "r3hd_subtitle_bg.h"
 #include <spdlog/sinks/base_sink.h>
 #include <mutex>
 #include <windows.h>
@@ -646,6 +646,38 @@ void Native120SkelShadowPre(PPCRegister& r29) {
       M18Base(), r29.u32, 1, ctrl.IsRenderOnlyPhase(), ctrl.CurrentAlpha(),
       ctrl.TargetFps(), ctrl.CanInterpThisFrame());
 }
+void Aspect1610ProjectionY(PPCRegister& f7) {
+  const float scale = R3HDAspectProjectionYScale();
+  if (scale != 1.0f) {
+    f7.f64 = double(float(f7.f64 * double(scale)));
+  }
+}
+static r3hd_subbg::Mode SubtitleBgModeOnce() {
+  const auto mode = r3hd_subbg::ActiveMode();
+  static std::once_flag logged;
+  std::call_once(logged, [mode] {
+    REXLOG_INFO("R3HD_SUBBG mode={}", r3hd_subbg::ModeName(mode));
+  });
+  return mode;
+}
+void SubtitleBgGameplayGate(PPCRegister& r11) {
+  if (r3hd_subbg::ShouldSkipBackground(SubtitleBgModeOnce())) r11.u64 = 0;
+}
+void SubtitleBgGameplayAlpha(PPCRegister& f1) {
+  const auto mode = SubtitleBgModeOnce();
+  if (mode == r3hd_subbg::Mode::kSubtle) {
+    f1.f64 = double(r3hd_subbg::ApplyAlpha(mode, float(f1.f64)));
+  }
+}
+void SubtitleBgBinkGate(PPCRegister& r3) {
+  if (r3hd_subbg::ShouldSkipBackground(SubtitleBgModeOnce())) r3.u64 = 0;
+}
+void SubtitleBgBinkAlpha(PPCRegister& f1) {
+  const auto mode = SubtitleBgModeOnce();
+  if (mode == r3hd_subbg::Mode::kSubtle) {
+    f1.f64 = double(r3hd_subbg::ApplyAlpha(mode, float(f1.f64)));
+  }
+}
 #endif
 #if !defined(_WIN32)
 // Linux (LM-1): the Windows vectored exception handler, the fatal-log fault record, the M8 crash report and the
@@ -690,20 +722,23 @@ void M2ObjectCallA(PPCRegister& r31, PPCRegister& r3, PPCRegister& r1) { M2Objec
 void M2ObjectCallB(PPCRegister& r31, PPCRegister& r3, PPCRegister& r1) { M2Object("823E4BF0", r31, r3, r1); }
 void M2ObjectRead(PPCRegister& r31, PPCRegister& r3, PPCRegister& r1) { M2Object("823E4BFC", r31, r3, r1); }
 void M11GpuWaitStep(PPCRegister&) {
-  static const bool logged = [] { REXLOG_INFO("M11 gpu_wait timed sleep unavailable on Linux: the guest spin loop runs unmodified"); return true; }();
-  (void)logged;
+  // G6-P206 (D-433): POSIX counterpart of D-037 timed GPU wait sleep (R3HD_GPU_WAIT=spin restores unmodified spin).
+  static const bool spin = [] { const char* v = std::getenv("R3HD_GPU_WAIT"); return v && !std::strcmp(v, "spin"); }();
+  if (spin) return;
+  static std::atomic<unsigned long long> sleeps{0};
+  thread_local long long last_ns = 0;
+  thread_local unsigned streak = 0;
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  const long long now_ns = static_cast<long long>(ts.tv_sec) * 1000000000ll + static_cast<long long>(ts.tv_nsec);
+  if (now_ns - last_ns > 200000ll) streak = 0;
+  last_ns = now_ns;
+  if (++streak <= 256) return;
+  timespec req{0, 100000L};  // 100 us
+  clock_nanosleep(CLOCK_MONOTONIC, 0, &req, nullptr);
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  last_ns = static_cast<long long>(ts.tv_sec) * 1000000000ll + static_cast<long long>(ts.tv_nsec);
+  auto n = ++sleeps;
+  if ((n & (n - 1)) == 0) REXLOG_INFO("M11 gpu_wait mode=timed sleeps={}", n);
 }
-void Native120StepFloor(PPCRegister&) {}
-bool Native120SimGate() { return false; }
-bool Native120TimerGate() { return false; }
-void Native120PreRender() {}
-void Native120PostRender() {}
-bool Native120PostGpuGate() { return false; }
-bool Native120HudUpdateGate() { return false; }
-bool Native120MenuUpdateGate() { return false; }
-bool Native120MenuAnimGate() { return false; }
-bool Native120InputEdgeGate() { return false; }
-void Native120RandSeedProbe(PPCRegister&) {}
-void Native120SkelColorPre(PPCRegister&) {}
-void Native120SkelShadowPre(PPCRegister&) {}
 #endif

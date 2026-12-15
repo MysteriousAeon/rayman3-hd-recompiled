@@ -23,6 +23,14 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <ctime>
+#include <mutex>
+#include <sched.h>
 #endif
 
 #if defined(__has_include) && __has_include(<rex/g6p196_frame_rate_config.h>)
@@ -207,6 +215,20 @@ inline void SleepUntilVblank(uint64_t deadline_ticks, uint64_t tick_frequency, Q
     ::Sleep(sleep_us > 0 ? 1 : 0);
   }
 }
+#else
+// G6-P206 (D-433): POSIX counterpart of SleepUntilVblank (CLOCK_MONOTONIC sleep, at most 4 ms per call, no spin).
+template <typename QueryTicks>
+inline void SleepUntilVblank(uint64_t deadline_ticks, uint64_t tick_frequency, QueryTicks&& query) {
+  const uint64_t now = query();
+  if (now >= deadline_ticks || !tick_frequency) return;
+  const uint64_t remaining_us = (deadline_ticks - now) * 1000000ull / tick_frequency;
+  const uint64_t sleep_us = (std::min)(remaining_us, uint64_t(4000));
+  if (sleep_us > 0) {
+    timespec ts{time_t(sleep_us / 1000000ull), long((sleep_us % 1000000ull) * 1000ull)};
+    while (clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, &ts) == EINTR) {
+    }
+  }
+}
 #endif
 
 // ---------------------------------------------------------------------------------------------
@@ -309,6 +331,32 @@ inline HANDLE PullInEvent() {
   static const HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   return ev;
 }
+#else
+// G6-P206 (D-433): POSIX pull-in wakeup for capped native high-FPS vblank worker.
+struct PosixPullInEvent {
+  std::mutex mu;
+  std::condition_variable cv;
+  bool signaled = false;
+
+  void Signal() {
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      signaled = true;
+    }
+    cv.notify_one();
+  }
+
+  void WaitUs(uint64_t sleep_us) {
+    std::unique_lock<std::mutex> lock(mu);
+    cv.wait_for(lock, std::chrono::microseconds(sleep_us), [&] { return signaled; });
+    signaled = false;
+  }
+};
+
+inline PosixPullInEvent& PullInEventPosix() {
+  static PosixPullInEvent ev;
+  return ev;
+}
 #endif
 
 // CP hooks (no-ops unless PullInEnabled()).
@@ -317,6 +365,8 @@ inline void CpWaitBegin() {
   if (PullIn().OnWaitBegin()) {
 #if defined(_WIN32)
     SetEvent(PullInEvent());
+#else
+    PullInEventPosix().Signal();
 #endif
   }
 }
@@ -420,6 +470,93 @@ inline void RunCappedVblankLoop(Running&& running, Fire&& fire, Late&& late, Que
     }
   }
   if (timer) CloseHandle(timer);
+}
+#else
+// G6-P206 (D-433): POSIX counterpart of RunCappedVblankLoop (exact rational grid + late-slot pull-in).
+template <typename Running, typename Fire, typename Late, typename Query, typename VsyncOn>
+inline void RunCappedVblankLoop(Running&& running, Fire&& fire, Late&& late, Query&& query,
+                                VsyncOn&& vsync_on, uint64_t freq, uint32_t rate_x2,
+                                uint64_t spin_us) {
+  VblankGrid grid;
+  grid.Configure(freq, rate_x2, query());
+  const bool pull = PullInEnabled();
+  PullInState& st = PullIn();
+  uint64_t fires = 0, pulls = 0, last_requests = 0, catchups = 0, windows = 0;
+  auto deliver = [&]() {
+    st.OnFire();
+    fire();
+    ++fires;
+#if defined(REXLOG_INFO)
+    if (fires % 1200 == 0) {
+      const uint64_t req = st.requests.load(std::memory_order_relaxed);
+      REXLOG_INFO("G6P196 native_vblank window={} fires=1200 pulls={} requests={} catchups={} "
+                  "rate_x2={} pullin={}",
+                  ++windows, pulls, req - last_requests, catchups, rate_x2, pull ? 1 : 0);
+      pulls = 0;
+      catchups = 0;
+      last_requests = req;
+    }
+#endif
+  };
+  while (running()) {
+    if (!vsync_on()) {
+      deliver();
+      timespec ts{0, 1000000L};
+      while (clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, &ts) == EINTR) {
+      }
+      grid.Reanchor(query());
+      continue;
+    }
+    uint64_t now = query();
+    const uint64_t due = grid.Deadline();
+    if (now >= due) {
+      if (now - due > 8 * grid.PeriodTicks()) {
+        late(now - due);
+        deliver();
+        grid.Reanchor(now);
+        ++catchups;
+        continue;
+      }
+      while (now >= grid.Deadline() && running()) {
+        late(now - grid.Deadline());
+        deliver();
+        grid.Advance();
+      }
+      continue;
+    }
+    if (pull && st.TakeValidRequest()) {
+      deliver();
+      ++pulls;
+      st.pulls.fetch_add(1, std::memory_order_relaxed);
+      grid.Reanchor(query());
+      continue;
+    }
+    const uint64_t remaining_us = (due - now) * 1000000ull / (freq ? freq : 1);
+    if (remaining_us > spin_us) {
+      const uint64_t sleep_us = (std::min)(remaining_us - spin_us, uint64_t(4000));
+      if (pull) {
+        PullInEventPosix().WaitUs(sleep_us);
+      } else {
+        timespec ts{time_t(sleep_us / 1000000ull), long((sleep_us % 1000000ull) * 1000ull)};
+        while (clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, &ts) == EINTR) {
+        }
+      }
+      continue;
+    }
+    timespec t0{}, t{};
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    while (now < due) {
+      if (pull && st.request_seq.load(std::memory_order_relaxed) != 0) break;
+#if defined(__x86_64__) || defined(__i386__)
+      __builtin_ia32_pause();
+#else
+      sched_yield();
+#endif
+      clock_gettime(CLOCK_MONOTONIC, &t);
+      if ((t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec) > 3000000ll) break;
+      now = query();
+    }
+  }
 }
 #endif
 

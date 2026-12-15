@@ -42,6 +42,10 @@ expected_hooks = {
     "Native120SkelColorPre", "Native120SkelShadowPre",
     # G6-P197 (D-419): CRT rand() seed probe for render-only random-stream replay.
     "Native120RandSeedProbe",
+    # G6-P210 (D-437): native 16:10 Vert+ 3D projection & frustum culling (f7 only; inert on 16:9 and Bink).
+    "Aspect1610ProjectionY",
+    # G6-P211 (D-438, Issue #18): optional subtitle background (Subtitle_dark_frame.tga) gate & alpha hooks.
+    "SubtitleBgGameplayGate", "SubtitleBgGameplayAlpha", "SubtitleBgBinkGate", "SubtitleBgBinkAlpha",
 }
 check(set(by_name) == expected_hooks and len(compat) == len(expected_hooks),
       "compatibility hook allowlist is exact and has no duplicate names")
@@ -51,6 +55,16 @@ check(by_name.get("HudPlayerHealthGate") == dict(address=0x821E4F3C, name="HudPl
       "player health bar HUD toggle (G6-P189): site 821E4F3C, r11 only, no return / jump flag")
 check(by_name.get("HudBossHealthGate") == dict(address=0x821E5C40, name="HudBossHealthGate", registers=["r11"]),
       "boss health bar HUD toggle (G6-P189): site 821E5C40, r11 only, no return / jump flag")
+check(by_name.get("Aspect1610ProjectionY") == dict(address=0x821C0EFC, name="Aspect1610ProjectionY", registers=["f7"]),
+      "native 16:10 3D projection hook (G6-P210, D-437): site 821C0EFC, f7 only, no return / jump flag")
+check(by_name.get("SubtitleBgGameplayGate") == dict(address=0x8218C268, name="SubtitleBgGameplayGate", registers=["r11"]),
+      "subtitle background gameplay gate (G6-P211, D-438): site 8218C268, r11 only, no return / jump flag")
+check(by_name.get("SubtitleBgGameplayAlpha") == dict(address=0x8218C2C0, name="SubtitleBgGameplayAlpha", registers=["f1"]),
+      "subtitle background gameplay alpha (G6-P211, D-438): site 8218C2C0, f1 only, no return / jump flag")
+check(by_name.get("SubtitleBgBinkGate") == dict(address=0x8222CF84, name="SubtitleBgBinkGate", registers=["r3"]),
+      "subtitle background Bink gate (G6-P211, D-438): site 8222CF84, r3 only, no return / jump flag")
+check(by_name.get("SubtitleBgBinkAlpha") == dict(address=0x8222CFA0, name="SubtitleBgBinkAlpha", registers=["f1"]),
+      "subtitle background Bink alpha (G6-P211, D-438): site 8222CFA0, f1 only, no return / jump flag")
 check(by_name.get("Native120RandSeedProbe") == dict(address=0x826BA5D0, name="Native120RandSeedProbe",
       registers=["r3"]), "rand seed probe (G6-P197): after _getptd in sub_826BA5C0, r3 only, no return / jump flag")
 check(by_name.get("SkyClearTest") == dict(address=0x821C354C, name="SkyClearTest", registers=["r7"]),

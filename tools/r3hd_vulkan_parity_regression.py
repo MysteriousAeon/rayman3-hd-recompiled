@@ -46,14 +46,17 @@ def main() -> int:
     # D-362 adds the test-only Grand Minimus crown blend_byte diagnostic (host_path_file.cpp and one D3D12 mode line only).
     # D-370 integrates the native 3:2 (1.5x) D3D12 renderer (g6p89_scale32_patch.py; D3D12/shared scale sites only).
     # D-396 adds the experimental D3D12 frame synthesis prototype.
-    # G6-P190 and G6-P191 follow it with diagnostics and native timing.
+    # G6-P190 and G6-P191 follow it with diagnostics and native timing; G6-P202 (D-428, D3D12), G6-P206 (D-433, Vulkan),
+    # G6-P208 (D-435, Vulkan 3:2 scale) and G6-P209 (D-436, Vulkan FrameGen) last.
     expected_tail = ["r3hd_thread_teardown_patch.py", "r3hd_vulkan_parity_patch.py", "r3hd_xex_case_patch.py",
                 "r3hd_button_prompts_patch.py", "r3hd_beam_runtime_patch.py", "r3hd_display_vsync_patch.py",
                 "r3hd_lockon_runtime_patch.py", "r3hd_pad_motors_patch.py", "g6p152_sdl_order_runtime_patch.py",
                 "g6p154_sdl_watch_runtime_patch.py", "g6p79_profile_handoff_patch.py",
                 "g6p106_sdl_audio_migration_patch.py", "g6p109_audio_client_lifetime_patch.py",
                 "g6p127_crown_blend_patch.py", "g6p89_scale32_patch.py", "g6p182_framegen_patch.py",
-                "g6p190_diag_runtime_patch.py", "g6p191_native120_patch.py"]
+                "g6p190_diag_runtime_patch.py", "g6p191_native120_patch.py", "g6p202_texture_replace_patch.py",
+                "g6p206_vulkan_modern_patch.py", "g6p208_vulkan_scale32_patch.py", "g6p209_framegen_vulkan_patch.py",
+                "g6p210_aspect_patch.py"]
     tail = [c.split("\\")[1].split()[0] for c in chain[-len(expected_tail):]]
     if tail != expected_tail:
         fails.append(f"chain tail {tail}")

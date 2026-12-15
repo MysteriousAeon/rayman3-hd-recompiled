@@ -8,8 +8,21 @@ assert subprocess.check_output(['git', '-C', str(SDK), 'rev-parse', 'HEAD'], tex
 # vblank branch sits in the M16 deadline-wait block), so a replay on an already-built tree cannot find M16's text.
 # Like the command processors below, the file starts every build from the pin; the chain then rebuilds it exactly as
 # it does for a fresh clone.
-(SDK/'src/graphics/graphics_system.cpp').write_bytes(
-    subprocess.check_output(['git', '-C', str(SDK), 'show', 'HEAD:src/graphics/graphics_system.cpp']))
+for reset_rel in (
+    'src/graphics/graphics_system.cpp',
+    'src/kernel/xboxkrnl/xboxkrnl_video.cpp',
+    'src/ui/presenter.cpp',
+    'include/rex/ui/vulkan/presenter.h',
+    'src/ui/vulkan/vulkan_presenter.cpp',
+    'include/rex/graphics/vulkan/command_processor.h',
+    'src/graphics/vulkan/command_processor.cpp',
+    'include/rex/graphics/vulkan/texture_cache.h',
+    'src/graphics/vulkan/texture_cache.cpp',
+    'include/rex/graphics/vulkan/render_target_cache.h',
+    'src/graphics/vulkan/render_target_cache.cpp',
+):
+    (SDK/reset_rel).write_bytes(
+        subprocess.check_output(['git', '-C', str(SDK), 'show', 'HEAD:' + reset_rel]))
 p = SDK/'include/rex/hook.h'
 original = subprocess.check_output(['git', '-C', str(SDK), 'show', 'HEAD:include/rex/hook.h']).decode()
 text = original.replace('#include <rex/logging.h>', '#include <rex/logging.h>\n#include <rex/m2_import_trace.h>')

@@ -38,7 +38,6 @@ inline bool CompatibleScenes(uint32_t previous, uint32_t current) {
 
 }  // namespace r3hd_fg
 
-#if defined(_WIN32)
 extern "C" bool R3HDFGTrackScene();
 extern "C" void R3HDFGRecordScene(uint32_t reasons);
 extern "C" void R3HDFGSetSwapScene(uint32_t scene);
@@ -49,4 +48,3 @@ extern "C" void R3HDFGLogSceneBoundary(uint64_t source, uint32_t previous, uint3
 extern "C" void R3HDFGLogCadenceEvent(const char* kind, uint64_t source, int64_t source_dt_us,
                                       int64_t due_in_us, int64_t last_present_call_us,
                                       int64_t since_last_present_us);
-#endif

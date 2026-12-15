@@ -16,6 +16,10 @@ What this does:
   * guards the input desktop for the whole run (20 ms poll of GetForegroundWindow + its process, and an EnumWindows
     census of top-level windows): a foreground change to a process of the job, or ANY top-level window (visible or
     not) of a job process on the input desktop, is a violation;
+  * attributes a window to the job by process identity, not by id alone (G6-P203, D-430): an id in the job's current
+    list is a job process; an id seen in the job earlier is one unless the process now holding it provably started
+    at another time than the job process first recorded under that id (Windows reuses ids). Unknown or unreadable
+    creation times count as job processes; ignored matches are listed under pid_reuse_ignored in the report;
   * monitors the private desktop with an out-of-context EVENT_SYSTEM_FOREGROUND hook, so activation that the
     isolation contained is recorded as evidence (the positive control of the regression);
   * records the input desktop's foreground HWND / PID before and after; refuses rather than falling back to a
@@ -119,6 +123,36 @@ kernel32.ResumeThread.argtypes = [wt.HANDLE]
 kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
 kernel32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
 kernel32.CloseHandle.argtypes = [wt.HANDLE]
+kernel32.OpenProcess.restype = wt.HANDLE
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.GetProcessTimes.argtypes = [wt.HANDLE] + [ctypes.POINTER(wt.FILETIME)] * 4
+
+
+def creation_time(pid):
+    """A live process's creation time (FILETIME ticks), or None when it cannot be read."""
+    h = kernel32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        t = [wt.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
+            return None
+        return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def is_job_owner(pid, live, seen, born, ctime_of=creation_time):
+    """Does the live process `pid` (it owns a window now) belong to the job? Fail closed: a pid in the job's current
+    list is ours; a pid seen in the job earlier is ours unless the process now holding that id provably started at
+    another time than the job process recorded under it (the id was reused by an unrelated program). Unknown
+    creation times (never read, or unreadable now) count as ours."""
+    if pid in live:
+        return True
+    if pid not in seen:
+        return False
+    first, now = born.get(pid), ctime_of(pid)
+    return first is None or now is None or now == first
 
 
 def object_info(h, kind):
@@ -185,6 +219,7 @@ class Job:
                                                 ctypes.sizeof(info)):
             raise OSError(ctypes.get_last_error(), "SetInformationJobObject")
         self.seen = set()
+        self.born = {}   # pid -> creation time when first listed (None: exited before it could be read)
 
     def pids(self):
         buf = (ctypes.c_ulonglong * 2050)()
@@ -192,6 +227,8 @@ class Job:
             return set(self.seen)
         n = ctypes.cast(buf, ctypes.POINTER(wt.DWORD))[1]
         now = {int(buf[1 + i]) for i in range(n)} - {0}   # ULONG_PTR ids follow the two DWORD counts
+        for pid in now - self.seen:
+            self.born[pid] = creation_time(pid)
         self.seen |= now
         return now
 
@@ -213,7 +250,7 @@ class Isolated:
 
 def run(cmd, log, report, timeout=7200, cwd=None, guard_only=False):
     rec = {"command": [str(c) for c in cmd], "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "violations": [],
-           "input_foreground_changes": [], "private_activations": [], "mode": "guard-only" if guard_only else "isolated"}
+           "pid_reuse_ignored": [], "input_foreground_changes": [], "private_activations": [], "mode": "guard-only" if guard_only else "isolated"}
     try:
         desk = None if guard_only else Isolated()
         job = Job()
@@ -241,7 +278,10 @@ def run(cmd, log, report, timeout=7200, cwd=None, guard_only=False):
             fg = user32.GetForegroundWindow()
             if fg != last:
                 pid = window_pid(fg) if fg else 0
-                ev = {"t": round(time.time(), 3), "hwnd": int(fg or 0), "pid": pid, "ours": pid in job.seen}
+                ev = {"t": round(time.time(), 3), "hwnd": int(fg or 0), "pid": pid,
+                      "ours": bool(pid) and is_job_owner(pid, pids, job.seen, job.born)}
+                if pid in job.seen and not ev["ours"]:
+                    rec["pid_reuse_ignored"].append({**ev, "kind": "foreground"})
                 rec["input_foreground_changes"].append(ev)
                 if ev["ours"]:
                     rec["violations"].append({"kind": "input_foreground_to_job_process", **ev,
@@ -250,11 +290,15 @@ def run(cmd, log, report, timeout=7200, cwd=None, guard_only=False):
             if n % 12 == 0:  # ~250 ms window census of the input desktop (the runner thread's desktop)
                 for h in enum_windows():
                     pid = window_pid(h)
-                    if pid in job.seen and pid != my_pid:
-                        v = {"kind": "job_window_on_input_desktop", "hwnd": int(h), "pid": pid,
-                             "class": class_name(h), "visible": bool(user32.IsWindowVisible(h))}
-                        if v not in rec["violations"]:
-                            rec["violations"].append(v)
+                    if pid == my_pid or pid not in job.seen:
+                        continue
+                    v = {"kind": "job_window_on_input_desktop", "hwnd": int(h), "pid": pid,
+                         "class": class_name(h), "visible": bool(user32.IsWindowVisible(h)), "live": pid in pids}
+                    if not is_job_owner(pid, pids, job.seen, job.born):
+                        if len(rec["pid_reuse_ignored"]) < 200 and v not in rec["pid_reuse_ignored"]:
+                            rec["pid_reuse_ignored"].append(v)   # recorded, not a violation
+                    elif v not in rec["violations"]:
+                        rec["violations"].append(v)
             n += 1
             time.sleep(0.02)
 
@@ -316,6 +360,7 @@ def run(cmd, log, report, timeout=7200, cwd=None, guard_only=False):
         print(f"R3HD_ISOLATED_RUN REFUSED {rec['refused']}", flush=True)
         return NO_ISOLATION
     job.seen.add(pi.dwProcessId)
+    job.born[pi.dwProcessId] = creation_time(pi.dwProcessId)   # the handle stays open: this id cannot be reused
     rec["root_pid"] = pi.dwProcessId
     kernel32.ResumeThread(pi.hThread)
     t0 = time.time()
