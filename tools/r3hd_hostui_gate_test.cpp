@@ -409,7 +409,8 @@ int main() {
         if (s.key == "display_vsync") vsync_label = T(s.label), vsync_help = T(s.help);
       check("tooltip: real localized V-Sync label and help exist",
             !vsync_help.empty() && vsync_label == (std::string(lang) == "tr" ? "V-Sync (Dikey E\xC5\x9Fitleme)" : "V-Sync") &&
-                vsync_help.find(std::string(lang) == "tr" ? "Yaln\xC4\xB1zca Windows'ta" : "Windows only") != std::string::npos);
+                vsync_help.find(std::string(lang) == "tr" ? "Ekran y\xC4\xB1rt\xC4\xB1lmas\xC4\xB1n\xC4\xB1" : "Prevents screen tearing") != std::string::npos &&
+                vsync_help.find(std::string(lang) == "tr" ? "Yaln\xC4\xB1zca Windows'ta" : "Windows only") == std::string::npos);
       bool inside = true, text_fits = true, wrapped = true, short_unchanged = true, triggers = true;
       io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
       io.BackendFlags |= ImGuiBackendFlags_HasGamepad;

@@ -143,6 +143,8 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '    draw_resolution_scale_y = g6p89::kNum;\n'
             '    draw_resolution_scale_not_clamped = true;\n'
             '  }\n'
+            '  REXGPU_INFO("M15 draw_scale x={} y={} as_requested={}", draw_resolution_scale_x,\n'
+            '              draw_resolution_scale_y, draw_resolution_scale_not_clamped ? "true" : "false");\n'
             '  if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {\n'
             '    REXGPU_WARN(\n'
             '        "Vulkan draw resolution scaling is experimental and may not affect all "\n'
@@ -300,7 +302,10 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled_cs.h"\n',
             '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_cs.h"\n'
             '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled_cs.h"\n'
-            '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled32_cs.h"  // G6-P208\n',
+            '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled32_cs.h"  // G6-P208\n'
+            '#include "../shaders/vulkan_spirv/host_depth_store_1xmsaa_scaled32_cs.h"  // G6-P215\n'
+            '#include "../shaders/vulkan_spirv/host_depth_store_2xmsaa_scaled32_cs.h"  // G6-P215\n'
+            '#include "../shaders/vulkan_spirv/host_depth_store_4xmsaa_scaled32_cs.h"  // G6-P215\n',
         ),
         (
             '  if (path_ == Path::kPixelShaderInterlock) {\n'
@@ -311,6 +316,99 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '  }\n'
             '  if (path_ == Path::kPixelShaderInterlock) {\n'
             '    // Interlocking between fragments with common sample coverage is enough, but\n',
+        ),
+        (
+            '  depth_unorm24_vulkan_format_supported_ = (depth_unorm24_properties.optimalTilingFeatures &\n'
+            '                                            kUsedDepthFormatFeatures) == kUsedDepthFormatFeatures;\n',
+            '  depth_unorm24_vulkan_format_supported_ = (depth_unorm24_properties.optimalTilingFeatures &\n'
+            '                                            kUsedDepthFormatFeatures) == kUsedDepthFormatFeatures;\n'
+            '  if (std::getenv("R3HD_NONINTRUSIVE") && std::getenv("R3HD_TEST_VK_NO_D24S8") &&\n'
+            '      std::strcmp(std::getenv("R3HD_TEST_VK_NO_D24S8"), "1") == 0) {\n'
+            '    // G6-P215: hidden-test-only capability override to exercise !D24_UNORM_S8_UINT (RADV) path.\n'
+            '    depth_unorm24_vulkan_format_supported_ = false;\n'
+            '    REXGPU_INFO("G6P215 test_override vk_no_d24s8=1 depth_unorm24=false");\n'
+            '  }\n',
+        ),
+        (
+            '    const std::pair<const uint32_t*, size_t> host_depth_store_shaders[] = {\n'
+            '        {shaders::host_depth_store_1xmsaa_cs, sizeof(shaders::host_depth_store_1xmsaa_cs)},\n'
+            '        {shaders::host_depth_store_2xmsaa_cs, sizeof(shaders::host_depth_store_2xmsaa_cs)},\n'
+            '        {shaders::host_depth_store_4xmsaa_cs, sizeof(shaders::host_depth_store_4xmsaa_cs)},\n'
+            '    };\n',
+            '    const std::pair<const uint32_t*, size_t> host_depth_store_shaders[] = {\n'
+            '        draw_scale().Rational()\n'
+            '            ? std::make_pair(shaders::host_depth_store_1xmsaa_scaled32_cs,\n'
+            '                             sizeof(shaders::host_depth_store_1xmsaa_scaled32_cs))\n'
+            '            : std::make_pair(shaders::host_depth_store_1xmsaa_cs,\n'
+            '                             sizeof(shaders::host_depth_store_1xmsaa_cs)),\n'
+            '        draw_scale().Rational()\n'
+            '            ? std::make_pair(shaders::host_depth_store_2xmsaa_scaled32_cs,\n'
+            '                             sizeof(shaders::host_depth_store_2xmsaa_scaled32_cs))\n'
+            '            : std::make_pair(shaders::host_depth_store_2xmsaa_cs,\n'
+            '                             sizeof(shaders::host_depth_store_2xmsaa_cs)),\n'
+            '        draw_scale().Rational()\n'
+            '            ? std::make_pair(shaders::host_depth_store_4xmsaa_scaled32_cs,\n'
+            '                             sizeof(shaders::host_depth_store_4xmsaa_scaled32_cs))\n'
+            '            : std::make_pair(shaders::host_depth_store_4xmsaa_cs,\n'
+            '                             sizeof(shaders::host_depth_store_4xmsaa_cs)),\n'
+            '    };\n',
+        ),
+        (
+            '        // Render target constant.\n'
+            '        HostDepthStoreRenderTargetConstant host_depth_store_render_target_constant =\n'
+            '            GetHostDepthStoreRenderTargetConstant(dest_rt_key.pitch_tiles_at_32bpp,\n'
+            '                                                  msaa_2x_attachments_supported_);\n',
+            '        // Render target constant.\n'
+            '        HostDepthStoreRenderTargetConstant host_depth_store_render_target_constant;\n'
+            '        if (draw_scale().Rational()) {\n'
+            '          // G6-P215: 3:2 Vulkan host_depth_store shaders hardcode 120x24 tiles; sentinel 0 scale.\n'
+            '          host_depth_store_render_target_constant.pitch_tiles = dest_rt_key.pitch_tiles_at_32bpp;\n'
+            '          host_depth_store_render_target_constant.resolution_scale_x = 0;\n'
+            '          host_depth_store_render_target_constant.resolution_scale_y = 0;\n'
+            '          host_depth_store_render_target_constant.msaa_2x_supported =\n'
+            '              uint32_t(msaa_2x_attachments_supported_);\n'
+            '        } else {\n'
+            '          host_depth_store_render_target_constant =\n'
+            '              GetHostDepthStoreRenderTargetConstant(dest_rt_key.pitch_tiles_at_32bpp,\n'
+            '                                                    msaa_2x_attachments_supported_);\n'
+            '        }\n',
+        ),
+        (
+            '        uint32_t group_count_x, group_count_y;\n'
+            '        GetHostDepthStoreRectangleInfo(transfer_rectangles[j], dest_rt_key.msaa_samples,\n'
+            '                                       host_depth_store_rectangle_constant, group_count_x,\n'
+            '                                       group_count_y);\n',
+            '        uint32_t group_count_x, group_count_y;\n'
+            '        if (draw_scale().Rational()) {\n'
+            '          // G6-P215: 3:2 host_depth_store (16x4 workgroup = 64x4 host samples; 8 guest px = 12 host px).\n'
+            '          const Transfer::Rectangle& g6p215_r = transfer_rectangles[j];\n'
+            '          if ((g6p215_r.x_pixels | g6p215_r.y_pixels | g6p215_r.width_pixels | g6p215_r.height_pixels) & 7 ||\n'
+            '              !g6p215_r.width_pixels || !g6p215_r.height_pixels) {\n'
+            '            g6p89::Refuse(g6p89::kHostDepthStore, g6p215_r.width_pixels, g6p215_r.height_pixels);\n'
+            '          }\n'
+            '          host_depth_store_rectangle_constant = {};\n'
+            '          host_depth_store_rectangle_constant.x_pixels_div_8 = g6p215_r.x_pixels >> 3;\n'
+            '          host_depth_store_rectangle_constant.y_pixels_div_8 = g6p215_r.y_pixels >> 3;\n'
+            '          host_depth_store_rectangle_constant.width_pixels_div_8_minus_1 =\n'
+            '              (g6p215_r.width_pixels >> 3) - 1;\n'
+            '          uint32_t g6p215_w_samples = draw_scale().X(g6p215_r.width_pixels) <<\n'
+            '                                      uint32_t(dest_rt_key.msaa_samples >= xenos::MsaaSamples::k4X);\n'
+            '          uint32_t g6p215_h_samples = draw_scale().Y(g6p215_r.height_pixels) <<\n'
+            '                                      uint32_t(dest_rt_key.msaa_samples >= xenos::MsaaSamples::k2X);\n'
+            '          group_count_x = (g6p215_w_samples + 63) >> 6;\n'
+            '          group_count_y = g6p215_h_samples >> 2;\n'
+            '          static bool g6p215_hds_logged = false;\n'
+            '          if (!g6p215_hds_logged) {\n'
+            '            g6p215_hds_logged = true;\n'
+            '            REXGPU_INFO("G6P215 host_depth_store_32 pitch_tiles={} msaa={} rect={}x{} groups={}x{}",\n'
+            '                        uint32_t(dest_rt_key.pitch_tiles_at_32bpp), uint32_t(dest_rt_key.msaa_samples),\n'
+            '                        g6p215_r.width_pixels, g6p215_r.height_pixels, group_count_x, group_count_y);\n'
+            '          }\n'
+            '        } else {\n'
+            '          GetHostDepthStoreRectangleInfo(transfer_rectangles[j], dest_rt_key.msaa_samples,\n'
+            '                                         host_depth_store_rectangle_constant, group_count_x,\n'
+            '                                         group_count_y);\n'
+            '        }\n',
         ),
         (
             '  if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(\n'

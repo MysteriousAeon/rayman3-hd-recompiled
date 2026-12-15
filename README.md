@@ -46,7 +46,7 @@ Rayman 3 was one of my favorite games growing up, and I wanted my wife to experi
 | Graphics | Direct3D 12 | Vulkan 1.2+ driver with the required device features; Wayland or X11 desktop |
 | Dependencies | [Visual C++ Redistributable 2015–2022 (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) for the installer; included in the portable ZIP | Python 3.10+, Tkinter for the GUI, desktop X11/XCB and Wayland client libraries, and PulseAudio-compatible desktop audio |
 
-The Linux package is built against Ubuntu 24.04. Python/Tkinter and graphics/audio libraries come from your distribution; compiler tools are not needed to play. Earlier Linux builds were tested on CachyOS with KDE Wayland and NVIDIA graphics. The v1.7.0 Linux build has passed automated testing, but has not yet been separately tested on a native Linux desktop or Steam Deck.
+The Linux package is built against Ubuntu 24.04. Python/Tkinter and graphics/audio libraries come from your distribution; compiler tools are not needed to play. Earlier Linux builds were tested on CachyOS with KDE Wayland and NVIDIA graphics. The v1.7.1 Linux build has passed automated testing, but has not yet been separately tested on a native Linux desktop or Steam Deck.
 
 Both platforms need:
 
@@ -88,7 +88,7 @@ The Windows portable ZIP includes its required Visual C++ runtime libraries. A c
 
 To try the native Linux edition on Steam Deck, extract the archive to a writable folder in Desktop Mode and run `./Settings.sh` to prepare the game data. Add `Play.sh` to Steam as a Non-Steam Game. The Linux edition does not require Proton; leave forced compatibility tools disabled for this entry.
 
-These instructions are provided for users who wish to try the Linux build. Steam Deck hardware and Gaming Mode compatibility have not yet been verified for v1.7.0.
+These instructions are provided for users who wish to try the Linux build. v1.7.1 addresses a startup issue reported on Steam Deck when using native 1080p rendering, as well as an unintended RenderDoc overlay. The fixes have passed controlled testing, but Steam Deck hardware and Gaming Mode compatibility have not yet been verified for this release.
 
 ### Windows installer updates, repairs, and uninstalling
 
@@ -102,7 +102,7 @@ Settings is available in English and Turkish. Use **Interface language / Arayüz
 
 A fresh installation follows the language selected during setup. Updates preserve your existing preference.
 
-This setting changes only the Settings interface. The game's language is controlled separately through the Turkish translation mod.
+This setting changes only the Settings interface. The game's language is controlled separately through Game Language and any enabled translation mod.
 
 **Türkçe kurulum rehberi:** [docs/KURULUM.md](docs/KURULUM.md)
 
@@ -230,7 +230,7 @@ Under **Settings → Display → Rendering resolution**, choose **Auto** (defaul
 
 **1080p (1.5x)** renders the game natively at 1920x1080 on Windows with Direct3D 12 and on Linux with Vulkan. It is a manual option, available independently of the Vanilla, HD+, and Custom profiles.
 
-Auto selects from the supported integer rendering scales. For example, in fullscreen on a 1080p display, Auto still selects 1440p. You can manually select 1080p for native 1080p rendering, or 720p if performance is poor.
+Auto selects from the supported integer rendering scales using the same policy on Windows and Linux. For example, in fullscreen on a 1280x800 display, Auto selects 720p; on a 1920x1080 display, it selects 1440p. You can manually select 1080p for native 1080p rendering, or 720p if performance is poor.
 
 ### Aspect ratio
 
@@ -423,7 +423,9 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 
 **The game does not reach the selected frame rate.** The Frame Rate Limit is a maximum, not a guaranteed result. Try lowering the rendering resolution or selecting a sustainable frame rate. With Frame Generation enabled, the GPU must be able to sustain half the selected output rate. Frame Generation may temporarily fall back to native presentation.
 
-**The game closes unexpectedly.** Diagnostic files are stored under `sessions/<date-time>/` in the installation folder. Local `support_report.txt` files include information about the selected GPU, driver, and recent errors where available. Attach the report to your bug report if needed. Diagnostics remain local and are not uploaded automatically. Check the report before sharing: automatic redaction may not remove all personal information.
+**The Linux game closes unexpectedly when using 1080p.** Update to v1.7.1 or later, which addresses a startup failure reported on Steam Deck. If the problem persists, try **720p (1x, original)** under Settings → Display and include a support report when reporting the issue.
+
+**The game closes unexpectedly.** Diagnostic files are stored under `sessions/<date-time>/` in the installation folder. Local `support_report.txt` files include information about the selected GPU, driver, rendering scale, and recent errors where available. Attach the report to your bug report if needed. Diagnostics remain local and are not uploaded automatically. Check the report before sharing: automatic redaction may not remove all personal information.
 
 **Achievements are not unlocking.** A mod that changes gameplay, such as a level remix, is enabled. Disable it in Settings → Mods.
 
@@ -435,12 +437,12 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 
 - The game was completed from beginning to end during Windows human playtesting of v1.0.1. Automated regression and installation testing is also performed for subsequent releases, but a separate full playthrough of every release has not been completed.
 - Hardware compatibility testing is limited. The port has been exercised on the developer's Windows 11 and CachyOS systems and in limited external testing; this does not establish compatibility with every GPU, driver, controller, or display configuration.
-- **Linux support remains experimental.** The v1.7.0 Linux build has passed automated compilation, packaging, and software Vulkan runtime tests. Shared Vulkan rendering features have also been tested on an NVIDIA GeForce RTX 4070 SUPER under Windows. This does not verify native Linux graphics drivers, Wayland/X11 presentation, desktop audio, physical controllers, or Steam Deck Gaming Mode. Feedback from Linux users is welcome.
+- **Linux support remains experimental.** The v1.7.1 Linux build has passed automated compilation, packaging, and software Vulkan runtime tests. Shared Vulkan rendering features have also been tested on an NVIDIA GeForce RTX 4070 SUPER under Windows. This does not verify native Linux graphics drivers, Wayland/X11 presentation, desktop audio, physical controllers, or Steam Deck Gaming Mode. Feedback from Linux users is welcome.
 - Discord Rich Presence, save history, the level remix tools, the PC save converter, and the graphical keyboard/controller binding editor remain Windows-only. Linux preserves stored bindings.
 - Some visual differences and issues inherited from the Xbox 360 HD release remain. HD+ addresses several of these, including the Clearleaf sky, Bog of Murk clouds, and lighting colors in Hoodlum Headquarters and the Tower of the Leptys.
 - A rare audio-initialization crash has been observed during testing. Its cause has not been established.
 - Holding Walk while swimming may prevent forward movement. Release Walk to continue swimming.
-- On earlier Linux builds, animations were observed to slow down while navigating the in-game pause menu. This has not been separately retested on a native Linux desktop for v1.7.0.
+- On earlier Linux builds, animations were observed to slow down while navigating the in-game pause menu. This has not been separately retested on a native Linux desktop for v1.7.1.
 - Changing Windows display scaling while Settings is open can leave a minor visual artifact. Reopening Settings resolves it.
 - Button prompts are chosen when the game starts and do not switch while it is running.
 - Reduced controller camera sensitivity may introduce slight stepping, particularly at lower values. Subjective feel on a physical controller has not yet been separately verified.

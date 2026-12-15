@@ -40,11 +40,9 @@ TABS = (("display", "Display"), ("corrections", "Corrections"), ("controller", "
         ("advanced", "Troubleshooting"))
 LINUX_NOTES = {
     "discord_presence": "Windows only: no effect on Linux yet.",
+    "display_vsync": "On Linux it selects Vulkan FIFO presentation. Takes effect the next time the game starts.",
 }
-# G6-P59 (D-310): registry help that says "Windows only." for a preference the Linux launcher now applies. The
-# registry (and so the Windows and Turkish text) is unchanged; only this English-only window shows the Linux wording.
-LINUX_REPLACES = {"display_vsync": ("Windows only.", "On Linux it selects Vulkan FIFO presentation. "
-                                    "Takes effect the next time the game starts.")}
+LINUX_REPLACES = {}
 
 
 def linux_help(key, text):

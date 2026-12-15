@@ -50,7 +50,206 @@ TARGETS = [
     ("resolve_fast_32bpp_1x2xmsaa_scaled32_cs", "resolve_fast_32bpp_1x2xmsaa_scaled32.cs.xesl"),
     ("texture_load_32bpb_scaled32_cs", "texture_load_32bpb_scaled32.cs.xesl"),
     ("texture_load_depth_unorm_scaled32_cs", "texture_load_depth_unorm_scaled32.cs.xesl"),
+    ("host_depth_store_1xmsaa_scaled32_cs", "host_depth_store_1xmsaa_scaled32.cs.xesl"),
+    ("host_depth_store_2xmsaa_scaled32_cs", "host_depth_store_2xmsaa_scaled32.cs.xesl"),
+    ("host_depth_store_4xmsaa_scaled32_cs", "host_depth_store_4xmsaa_scaled32.cs.xesl"),
 ]
+
+# G6-P215: Exact 3:2 (1.5x) Vulkan host_depth_store compute shaders (1x/2x/4x MSAA).
+# Needed on GPUs where VK_FORMAT_D24_UNORM_S8_UINT is unsupported (e.g. AMD RADV / Steam Deck),
+# which makes IsHostDepthEncodingDifferent(kD24S8) == true and invokes host_depth_store during
+# EDRAM ownership transfers. At 3:2, a 32bpp EDRAM tile is 120x24 host samples and every 8-pixel
+# guest transfer rectangle maps to 12 host pixels (exact multiple of 4 samples = 1 uint4 per thread;
+# 16x4 workgroup = 64x4 host samples).
+G6P215_EXTRA_XESL = {
+    "host_depth_store_scaled32.xesli": """\
+#ifndef R3HD_G6P215_HOST_DEPTH_STORE_SCALED32_XESLI_
+#define R3HD_G6P215_HOST_DEPTH_STORE_SCALED32_XESLI_
+
+#include "edram.xesli"
+#include "host_depth_store.xesli"
+
+uint2_xe XeHostDepthStoreRectOriginHost32(uint rect_constant) {
+  return ((uint_x2_xe(rect_constant) >> uint2_xe(0u, 10u)) & 0x3FFu) * 12u;
+}
+
+uint XeHostDepthStoreRectWidthHost32(uint rect_constant) {
+  return XeHostDepthStoreRectUnscaledWidthDiv8(rect_constant) * 12u;
+}
+
+uint XeEdramOffsetInts32(uint2_xe pixel_index, uint pitch_tiles,
+                         uint msaa_samples, uint pixel_sample_index) {
+  uint2_xe rt_sample_index =
+      pixel_index <<
+      uint2_xe(greater_than_equal_xe(
+          uint_x2_xe(msaa_samples),
+          uint2_xe(kXenosMsaaSamples_4X, kXenosMsaaSamples_2X)));
+  rt_sample_index += (uint_x2_xe(pixel_sample_index) >> uint2_xe(1u, 0u)) & 1u;
+  uint2_xe tile_size_at_32bpp = uint2_xe(120u, 24u);
+  uint2_xe tile_offset_xy = rt_sample_index / tile_size_at_32bpp;
+  uint tile_index = tile_offset_xy.y * pitch_tiles + tile_offset_xy.x;
+  rt_sample_index -= tile_offset_xy * tile_size_at_32bpp;
+  return tile_index * (120u * 24u) +
+         (rt_sample_index.y * 120u + rt_sample_index.x);
+}
+
+#endif  // R3HD_G6P215_HOST_DEPTH_STORE_SCALED32_XESLI_
+""",
+    "host_depth_store_1xmsaa_scaled32.cs.xesl": """\
+#include "host_depth_store_scaled32.xesli"
+
+array_buffer_wo_declare_xe(uint4_xe, xe_host_depth_store_dest, set=0, binding=0,
+                           u0, space0)
+#define LOCAL_SIZE_X_XE 16
+#define LOCAL_SIZE_Y_XE 4
+#define LOCAL_SIZE_Z_XE 1
+entry_bindings_begin_compute_xe
+  XE_HOST_DEPTH_STORE_PUSH_CONSTANTS_BINDING
+  entry_binding_next_xe
+  array_buffer_wo_binding_xe(uint4_xe, xe_host_depth_store_dest, buffer(1))
+  entry_binding_next_xe
+  texture_xe(texture_2d_xe, xe_host_depth_store_source, set=1, binding=0, t0,
+             space0, texture(0))
+entry_bindings_end_inputs_begin_compute_xe
+  entry_in_global_thread_id_xe
+entry_inputs_end_code_begin_compute_xe
+{
+  uint rect_constant = push_const_xe(xe_host_depth_store_rectangle);
+  uint rt_constant = push_const_xe(xe_host_depth_store_render_target);
+  dont_flatten_xe
+  if ((in_global_thread_id_xe.x << 2u) >=
+      XeHostDepthStoreRectWidthHost32(rect_constant)) {
+    return;
+  }
+  int2_xe pixel_index = int2_xe(
+      XeHostDepthStoreRectOriginHost32(rect_constant) +
+      uint2_xe(in_global_thread_id_xe.x << 2u, in_global_thread_id_xe.y));
+  uint edram_address_int4s =
+      XeEdramOffsetInts32(uint2_xe(pixel_index),
+                          XeHostDepthStoreRTPitchTiles(rt_constant),
+                          kXenosMsaaSamples_1X, 0u) >> 2u;
+  array_buffer_store_xe(
+      xe_host_depth_store_dest, edram_address_int4s,
+      float_bits_to_uint_xe(float4_xe(
+          texel_fetch_2d_xe(xe_host_depth_store_source, pixel_index, 0).r,
+          texel_fetch_2d_xe(xe_host_depth_store_source,
+                            pixel_index + int2_xe(1, 0), 0).r,
+          texel_fetch_2d_xe(xe_host_depth_store_source,
+                            pixel_index + int2_xe(2, 0), 0).r,
+          texel_fetch_2d_xe(xe_host_depth_store_source,
+                            pixel_index + int2_xe(3, 0), 0).r)));
+}
+entry_code_end_compute_xe
+""",
+    "host_depth_store_2xmsaa_scaled32.cs.xesl": """\
+#include "host_depth_store_scaled32.xesli"
+
+array_buffer_wo_declare_xe(uint4_xe, xe_host_depth_store_dest, set=0, binding=0,
+                           u0, space0)
+#define LOCAL_SIZE_X_XE 16
+#define LOCAL_SIZE_Y_XE 4
+#define LOCAL_SIZE_Z_XE 1
+entry_bindings_begin_compute_xe
+  XE_HOST_DEPTH_STORE_PUSH_CONSTANTS_BINDING
+  entry_binding_next_xe
+  array_buffer_wo_binding_xe(uint4_xe, xe_host_depth_store_dest, buffer(1))
+  entry_binding_next_xe
+  texture_xe(texture_2d_ms_xe, xe_host_depth_store_source, set=1, binding=0,
+             t0, space0, texture(0))
+entry_bindings_end_inputs_begin_compute_xe
+  entry_in_global_thread_id_xe
+entry_inputs_end_code_begin_compute_xe
+{
+  uint rect_constant = push_const_xe(xe_host_depth_store_rectangle);
+  uint rt_constant = push_const_xe(xe_host_depth_store_render_target);
+  dont_flatten_xe
+  if ((in_global_thread_id_xe.x << 2u) >=
+      XeHostDepthStoreRectWidthHost32(rect_constant)) {
+    return;
+  }
+  int2_xe pixel_index = int2_xe(
+      XeHostDepthStoreRectOriginHost32(rect_constant) +
+      uint2_xe(in_global_thread_id_xe.x << 2u, in_global_thread_id_xe.y >> 1u));
+  uint dest_sample_index = in_global_thread_id_xe.y & 1u;
+  uint edram_address_int4s =
+      XeEdramOffsetInts32(uint2_xe(pixel_index),
+                          XeHostDepthStoreRTPitchTiles(rt_constant),
+                          kXenosMsaaSamples_2X, dest_sample_index) >> 2u;
+  int source_sample_index =
+      XeHostDepthStoreRTMsaa2xSupported(rt_constant)
+          ? (bool(dest_sample_index) ? 0 : 1)
+          : (bool(dest_sample_index) ? 3 : 0);
+  array_buffer_store_xe(
+      xe_host_depth_store_dest, edram_address_int4s,
+      float_bits_to_uint_xe(float4_xe(
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source, pixel_index,
+                               source_sample_index).r,
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                               pixel_index + int2_xe(1, 0),
+                               source_sample_index).r,
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                               pixel_index + int2_xe(2, 0),
+                               source_sample_index).r,
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                               pixel_index + int2_xe(3, 0),
+                               source_sample_index).r)));
+}
+entry_code_end_compute_xe
+""",
+    "host_depth_store_4xmsaa_scaled32.cs.xesl": """\
+#include "host_depth_store_scaled32.xesli"
+
+array_buffer_wo_declare_xe(uint4_xe, xe_host_depth_store_dest, set=0, binding=0,
+                           u0, space0)
+#define LOCAL_SIZE_X_XE 16
+#define LOCAL_SIZE_Y_XE 4
+#define LOCAL_SIZE_Z_XE 1
+entry_bindings_begin_compute_xe
+  XE_HOST_DEPTH_STORE_PUSH_CONSTANTS_BINDING
+  entry_binding_next_xe
+  array_buffer_wo_binding_xe(uint4_xe, xe_host_depth_store_dest, buffer(1))
+  entry_binding_next_xe
+  texture_xe(texture_2d_ms_xe, xe_host_depth_store_source, set=1, binding=0,
+             t0, space0, texture(0))
+entry_bindings_end_inputs_begin_compute_xe
+  entry_in_global_thread_id_xe
+entry_inputs_end_code_begin_compute_xe
+{
+  uint rect_constant = push_const_xe(xe_host_depth_store_rectangle);
+  uint rt_constant = push_const_xe(xe_host_depth_store_render_target);
+  dont_flatten_xe
+  if ((in_global_thread_id_xe.x << 1u) >=
+      XeHostDepthStoreRectWidthHost32(rect_constant)) {
+    return;
+  }
+  int2_xe pixel_index = int2_xe(
+      XeHostDepthStoreRectOriginHost32(rect_constant) +
+      uint2_xe(in_global_thread_id_xe.x << 1u, in_global_thread_id_xe.y >> 1u));
+  uint edram_address_int4s =
+      XeEdramOffsetInts32(
+          uint2_xe(uint(pixel_index.x) << 1u,
+                   (uint(pixel_index.y) << 1u) | (in_global_thread_id_xe.y & 1u)),
+          XeHostDepthStoreRTPitchTiles(rt_constant),
+          kXenosMsaaSamples_1X, 0u) >> 2u;
+  int source_sample_left = int((in_global_thread_id_xe.y & 1u) << 1u);
+  int source_sample_right = source_sample_left + 1;
+  array_buffer_store_xe(
+      xe_host_depth_store_dest, edram_address_int4s,
+      float_bits_to_uint_xe(float4_xe(
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source, pixel_index,
+                               source_sample_left).r,
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source, pixel_index,
+                               source_sample_right).r,
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                               pixel_index + int2_xe(1, 0),
+                               source_sample_left).r,
+          texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                               pixel_index + int2_xe(1, 0),
+                               source_sample_right).r)));
+}
+entry_code_end_compute_xe
+""",
+}
 
 
 def _sha256_bytes(b: bytes) -> str:
@@ -83,6 +282,9 @@ def _prepare_xesl_tree(src_root: Path, work_dir: Path) -> Path:
         p.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
 
     for rel, body in g89.NEW_FILES.items():
+        (dst_gpu / rel).write_text(body, encoding="utf-8", newline="\n")
+
+    for rel, body in G6P215_EXTRA_XESL.items():
         (dst_gpu / rel).write_text(body, encoding="utf-8", newline="\n")
 
     return dst_gpu

@@ -77,7 +77,7 @@ def run_settings_and_profile_checks() -> None:
     check("1.5" in rs_spec["values"], "registry: render_scale includes '1.5'")
     check(rs_spec["values"] == ["auto", "1", "1.5", "2", "3"], f"registry: render_scale order {rs_spec['values']}")
     lbl15 = rs_spec["value_labels"].get("1.5", "")
-    check("1920" in lbl15 and "1080" in lbl15 and "1.5" in lbl15, f"registry: 1.5 label clear ({lbl15!r})")
+    check(lbl15 == "1080p (1.5x)", f"registry: 1.5 label clear ({lbl15!r})")
 
     # Localization strings exist in EN and TR.
     ui = json.loads((ROOT / "config" / "settings" / "ui_strings.json").read_text(encoding="utf-8"))["strings"]

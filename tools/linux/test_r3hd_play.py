@@ -263,7 +263,11 @@ class FirstLaunch(unittest.TestCase):
         self.assertIn("source = 'primary display mode'", PS1)  # play.ps1 takes the primary display mode
         self.assertEqual(P.primary_mode(self.TWO), (2560, 1440))
         self.assertEqual(P.render_scale("auto", P.primary_mode(self.TWO)), 2)  # 2560x1440 internal, not 3840x2160
-        self.assertEqual(P.render_scale("auto", (4480, 1440)), 3)  # what the combined screen gave (LX2B)
+        self.assertEqual(P.render_scale("auto", (1280, 800)), 1)  # D-333 Policy A: 16:10 Steam Deck -> 1x (720p)
+        self.assertEqual(P.render_scale("auto", (1920, 1200)), 2)
+        self.assertEqual(P.render_scale("auto", (2560, 1600)), 2)
+        self.assertEqual(P.render_scale("auto", (4480, 1440)), 2)  # D-333 Policy A: 16:9 inside 4480x1440 is 2560x1440 (2x)
+        self.assertEqual(P.render_scale("auto", (3840, 2160)), 3)
 
     def test_primary_mode_without_a_primary_flag(self):
         xwayland = ("Screen 0: minimum 16 x 16, current 4480 x 1440, maximum 32767 x 32767\n"
@@ -322,10 +326,66 @@ class ModernFeaturesG6P206(unittest.TestCase):
         p = plan(("set", ["render_scale=1.5", "diagnostics=detailed"]))
         self.assertIn("--resolution_scale=1", p["arguments"])
         self.assertEqual(p["env"]["R3HD_RENDER_SCALE_3_2"], "1")
+        self.assertEqual(p["render_scale"], 1.5)
+        self.assertEqual(p["render_scale_option"], "1.5")
+        self.assertIn("1920x1080 internal (scale 1.5)", p["render"])
         self.assertEqual(p["env"]["R3HD_TEXTURE_REPLACE_LOG"], "1")
         p_def = plan()
         self.assertEqual(p_def["env"]["R3HD_RENDER_SCALE_3_2"], "")
+        self.assertEqual(p_def["render_scale"], 1)
+        self.assertEqual(p_def["render_scale_option"], "auto")
         self.assertEqual(p_def["env"]["R3HD_TEXTURE_REPLACE_LOG"], "")
+
+    def test_scale_consistency_session_support_report_and_env_scrub(self):
+        """G6-P215: requested/configured/reported render_scale consistency and inherited env scrubbing."""
+        import r3hd_installer as installer
+        # 1. Explicit 1.5 -> finalize_session and support_report must report render_scale: 1.5 + draw_scale 3/2x3/2.
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            p15 = plan(("home", str(home)), ("set", ["render_scale=1.5", "display=fullscreen"]))
+            sess = Path(p15["session"])
+            sess.mkdir(parents=True, exist_ok=True)
+            (sess / "runtime.log").write_text(
+                "[00:00:01] [info] [gpu] M15 draw_scale x=3 y=3 as_requested=true\n"
+                "[00:00:01] [info] [gpu] G6P89 active=1 scale=3/2 path=host_render_targets backend=vulkan\n",
+                encoding="utf-8",
+            )
+            rec = P.finalize_session(p15, 0)
+            self.assertEqual(rec["render_scale"], 1.5)
+            self.assertEqual(rec["render_scale_option"], "1.5")
+            self.assertEqual(rec["log"]["draw_scale"], {"x": 3, "y": 3, "den": 2, "as_requested": True})
+            rep = installer.support_report(home, sess.name)
+            rep_txt = rep.read_text(encoding="utf-8")
+            self.assertIn("render_scale: 1.5", rep_txt)
+            self.assertIn("render_scale_option: 1.5", rep_txt)
+            self.assertIn("draw_scale: 3/2x3/2 (1920x1080; requested 1.5x via manual, as_requested=true)", rep_txt)
+
+        # 2. Explicit 720p (1), 1440p (2), 2160p (3), and auto must never activate 3:2 even if inherited env has it.
+        for opt, expected_scale in (("1", 1), ("2", 2), ("3", 3), ("auto", 1)):
+            with tempfile.TemporaryDirectory() as td:
+                home = Path(td)
+                p = plan(("home", str(home)), ("set", [f"render_scale={opt}"]))
+                self.assertEqual(p["env"]["R3HD_RENDER_SCALE_3_2"], "")
+                self.assertEqual(p["render_scale"], expected_scale)
+                self.assertEqual(p["render_scale_option"], opt)
+                self.assertIn(f"--resolution_scale={expected_scale}", p["arguments"])
+                captured_env = {}
+                def fake_call(argv, env=None, cwd=None):
+                    captured_env.update(env or {})
+                    return 0
+                with mock.patch.dict(P.os.environ, {
+                    "R3HD_RENDER_SCALE_3_2": "1",
+                    "R3HD_TEST_G6P89_SCALE_3_2": "1",
+                    "R3HD_TEST_VK_NO_D24S8": "1",
+                    "R3HD_NONINTRUSIVE": "1",
+                }, clear=False):
+                    with mock.patch.object(P, "prepare_button_prompt_plan"), \
+                         mock.patch.object(P.subprocess, "call", side_effect=fake_call):
+                        P.launch(p, home / "bin")
+                self.assertNotIn("R3HD_RENDER_SCALE_3_2", captured_env)
+                self.assertNotIn("R3HD_TEST_G6P89_SCALE_3_2", captured_env)
+                self.assertNotIn("R3HD_TEST_VK_NO_D24S8", captured_env)
+                self.assertNotIn("R3HD_NONINTRUSIVE", captured_env)
 
     def test_vulkan_log_census_extracts_gpu_swapchain_and_errors(self):
         with tempfile.TemporaryDirectory() as td:
@@ -333,6 +393,7 @@ class ModernFeaturesG6P206(unittest.TestCase):
             (sess / "runtime.log").write_text(
                 "[00:00:01] [info] R3HD_GPU vulkan_selected name=\"NVIDIA GeForce RTX 4070 SUPER\" "
                 "vendor=0x10DE device=0x2783 driver=0x8D4B8000 api=1.3.289 explicit_index=-1\n"
+                "[00:00:01] [info] M15 draw_scale x=2 y=2 as_requested=true\n"
                 "[00:00:02] [info] VulkanPresenter: Created 2560x1440 swapchain with presentation mode 2\n"
                 "[00:00:03] [error] sample error 1\n",
                 encoding="utf-8",
@@ -341,6 +402,7 @@ class ModernFeaturesG6P206(unittest.TestCase):
             self.assertEqual(c["gpu_adapter"], "NVIDIA GeForce RTX 4070 SUPER")
             self.assertIn("vulkan 1.3.289", c["gpu_driver"])
             self.assertIn("presentation mode 2", c["swapchain"])
+            self.assertEqual(c["draw_scale"], {"x": 2, "y": 2, "den": 1, "as_requested": True})
             self.assertEqual(c["error"], 1)
             self.assertEqual(len(c["error_lines"]), 1)
 

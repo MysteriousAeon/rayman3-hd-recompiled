@@ -1,7 +1,7 @@
-Rayman 3 HD Recompiled 1.7.0 - Linux portable edition (Experimental)
+Rayman 3 HD Recompiled 1.7.1 - Linux portable edition (Experimental)
 ====================================================================
 
-This is the native Linux port of Rayman 3 HD Recompiled 1.7.0 (Experimental).
+This is the native Linux port of Rayman 3 HD Recompiled 1.7.1 (Experimental).
 No game files are included. Use your own legally obtained Xbox 360
 Rayman 3 HD package (title ID 5841123F), without a title update.
 
@@ -47,8 +47,8 @@ Features and platform parity
 - Native High-FPS rendering (60-360 FPS or Unlimited) with 60 Hz gameplay
   simulation, skeletal interpolation, and Vulkan Present-boundary pacing.
 - Vulkan V-Sync (FIFO presentation) and discrete GPU auto-preference.
-- Native internal resolution scaling: 1x (720p), 1.5x (1080p), 2x (1440p),
-  3x (2160p), and Auto on Vulkan.
+- Native internal resolution scaling: 720p (1x), 1080p (1.5x), 1440p (2x),
+  2160p (3x), and Auto on Vulkan, plus automatic 16:10 display presentation.
 - Optional image-based Frame Generation on Vulkan (60 -> 120 FPS and hybrid 2x
   up to 360 FPS, disabled by default; preserves original 30 FPS Bink movies and
   60 Hz simulation, with the same latency and motion-artifact trade-offs as Windows).
@@ -56,7 +56,8 @@ Features and platform parity
   the same mod workflow, manifest format, and memory budget as Windows.
 - Controller stick deadzones (left/right) and camera sensitivity, button prompts
   (Auto/Xbox/PlayStation), DualSense light bar and triggers (USB for speaker),
-  and F5 HUD toggle (scoreboard, Combo Meter, player and boss health bars).
+  subtitle background toggle, and F5 HUD toggle (scoreboard, Combo Meter, player
+  and boss health bars).
 - HD+ corrections (water layers, lit UV scroll, HD lighting, sky colors, texture
   orientation, power swirl, canister beam, lock-on color, Grand Minimus crown,
   and Combo Meter exit animation).

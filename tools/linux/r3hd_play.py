@@ -69,7 +69,7 @@ GAME_LANGUAGE_ID = {"en": 1, "fr": 4, "es": 5, "it": 6, "de": 3}  # play.ps1 $ga
 TEST_ONLY = ("R3HD_NONINTRUSIVE", "R3HD_TEST_SECONDS", "R3HD_INPUT_SCHEDULE", "R3HD_INPUT_FOLLOW", "R3HD_M5_CAPTURE",
              "R3HD_FRAME_REQUEST", "R3HD_AUDIO_CAPTURE", "R3HD_AUDIO_AFTER", "R3HD_M5_VB_RESIDENCY_CACHE", "R3HD_PLAY",
              "R3HD_TRIAL", "R3HD_FRAME_TRACE", "R3HD_VBLANK_SPIN_US", "R3HD_TEST_WORLD_END", "R3HD_TEST_COMBO_CLOSE",
-             "R3HD_TEST_COMBO_PLAYTEST", "R3HD_TEST_COMBO_CAPTURE", "R3HD_TEST_SKY_CLEAR", "R3HD_TEST_CROWN_BLEND", "R3HD_TEST_G6P89_SCALE_3_2", "R3HD_HUD_INPUT_TEST", "R3HD_SAVE_FAULT",
+             "R3HD_TEST_COMBO_PLAYTEST", "R3HD_TEST_COMBO_CAPTURE", "R3HD_TEST_SKY_CLEAR", "R3HD_TEST_CROWN_BLEND", "R3HD_TEST_G6P89_SCALE_3_2", "R3HD_TEST_VK_NO_D24S8", "R3HD_HUD_INPUT_TEST", "R3HD_SAVE_FAULT",
              "R3HD_SAVE_COMMIT", "R3HD_CURSOR", "R3HD_TIMEZONE", "R3HD_M22_DRAW_TRACE", "R3HD_M22_AUDIO",
              "R3HD_AUDIO_AUDIBLE", "R3HD_M24_EVENTS", "R3HD_DIAGNOSTICS", "R3HD_KEYMAP_TEST", "R3HD_PADMAP_TEST",
              "R3HD_PAD_MAP", "R3HD_PADTUNE_TEST", "R3HD_PADTUNE_TEST_DUTY", "R3HD_PAD_LEFT_DEADZONE", "R3HD_PAD_RIGHT_DEADZONE",
@@ -154,7 +154,13 @@ def render_scale(setting, target):
     if setting != "auto":
         return int(setting)
     import math
-    scale = max(math.ceil(target[0] / 1280.0), math.ceil(target[1] / 720.0))
+    # D-333 Policy A (matching play.ps1 Get-AutoRenderScale): smallest integer N covering the 16:9 picture inside
+    # target (min(ceil(W/1280), ceil(H/720)), clamped 1..3). On 1280x800 (16:10 Steam Deck) this selects 1 (720p),
+    # not 2 (1440p).
+    w, h = target
+    if w <= 0 or h <= 0:
+        return 1
+    scale = min(math.ceil(w / 1280.0), math.ceil(h / 720.0))
     return int(min(3, max(1, scale)))
 
 
@@ -278,6 +284,9 @@ def build_plan(a, now=None):
         notes.append("window size is passed as is (no work-area fitting or display scaling on Linux)")
     scale_3_2 = v["RenderScale"] == "1.5"
     scale = 1 if scale_3_2 else render_scale(v["RenderScale"], target)
+    scale_record = 1.5 if scale_3_2 else scale
+    render_w = 1920 if scale_3_2 else 1280 * scale
+    render_h = 1080 if scale_3_2 else 720 * scale
     args.append(f"--resolution_scale={scale}")
     keyboard = resolved.get("keyboard") or {}
     controller = resolved.get("controller") or {}
@@ -337,7 +346,9 @@ def build_plan(a, now=None):
         "installed": installed, "pc_settings": pcset_text, "prune_sessions": prune,
         "settings": {"label": resolved.get("label"), "file": str(settings_file) if settings_file else "",
                      "values": resolved["values"], "warnings": resolved.get("warnings", [])},
-        "render": f"{1280 * scale}x{720 * scale} internal (scale {scale}), target {target[0]}x{target[1]} ({target_source})",
+        "render_scale": scale_record,
+        "render_scale_option": v["RenderScale"],
+        "render": f"{render_w}x{render_h} internal (scale {scale_record}), target {target[0]}x{target[1]} ({target_source})",
         "keyboard": f"{keyboard.get('layout_name')} ({keyboard.get('state')})" if not a.no_keyboard else "none",
         "controller": f"{controller.get('state')}{': ' + controller['env'] if controller.get('env') else ''}",
         "mods": mods_text, "notes": notes,
@@ -548,6 +559,7 @@ def log_census(session):
     bounded error lines, and the last 15 lines. Windows-only parts (m2_faults.log, licence masks) are left out."""
     census = {"lines": 0, "warning": 0, "error": 0, "critical": 0, "stub_imports": 0, "last_lines": [],
               "error_lines": [], "gpu_adapter": None, "gpu_driver": None, "swapchain": None, "last_stage": None}
+    draw_scale = None
     err_first, err_last = [], []
     rotated = sorted(session.glob("runtime.*.log"), key=lambda p: int(p.name.split(".")[1])
                      if p.name.split(".")[1].isdigit() else -1, reverse=True)
@@ -578,7 +590,21 @@ def log_census(session):
                         census["gpu_driver"] = f"vulkan {dm.group(2)} driver={dm.group(1)}"
                 elif "VulkanPresenter: Created " in line:
                     census["swapchain"] = line.split("VulkanPresenter: ", 1)[1].strip()
+                if "M15 draw_scale " in line:
+                    dsm = re.search(r"\bM15 draw_scale x=(\d{1,2}) y=(\d{1,2}) as_requested=(true|false)\b", line)
+                    if dsm:
+                        draw_scale = {"x": int(dsm.group(1)), "y": int(dsm.group(2)), "den": 1,
+                                      "as_requested": dsm.group(3) == "true"}
+                if "G6P89 active=1" in line:
+                    draw_scale = {"x": 3, "y": 3, "den": 2, "as_requested": True}
+                elif "G6P89 active=0 requested=1" in line:
+                    if draw_scale is not None:
+                        draw_scale["as_requested"] = False
+                    else:
+                        draw_scale = {"x": 1, "y": 1, "den": 1, "as_requested": False}
                 census["last_lines"] = (census["last_lines"] + [line])[-15:]
+    if draw_scale is not None:
+        census["draw_scale"] = draw_scale
     census["error_lines"] = err_first + err_last
     return census
 
@@ -591,11 +617,14 @@ def finalize_session(plan, exit_code, ended=None):
     ended = ended or datetime.datetime.now()
     record = dict(plan)
     values = plan.get("settings", {}).get("values", {})
+    scale_3_2 = plan.get("env", {}).get("R3HD_RENDER_SCALE_3_2") == "1"
     scale = next((a.split("=", 1)[1] for a in plan.get("arguments", []) if a.startswith("--resolution_scale=")), None)
+    scale_record = 1.5 if scale_3_2 else (int(scale) if scale and scale.isdigit() else scale)
     record.update({
         "platform": "linux", "preset": plan.get("settings", {}).get("label"),
         "license_mode": "trial" if plan.get("env", {}).get("R3HD_TRIAL") else "full",
-        "render_scale": int(scale) if scale and scale.isdigit() else scale,
+        "render_scale": scale_record,
+        "render_scale_option": values.get("render_scale"),
         **{k: values[k] for k in ("display", "pacing", "display_vsync", "frame_rate_limit", "frame_gen",
                                   "diagnostics", "game_language", "controller_prompts",
                                   "controller_camera_sensitivity", "controller_left_deadzone",

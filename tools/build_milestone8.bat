@@ -129,6 +129,8 @@ rem G6-P209 (D-436): optional Vulkan image-based Frame Generation (inert unless 
 python tools\g6p209_framegen_vulkan_patch.py || exit /b 1
 rem G6-P210 (D-437): native 16:10 aspect ratio support (auto on 16:10 surfaces; inert on 16:9 and during Bink).
 python tools\g6p210_aspect_patch.py || exit /b 1
+rem G6-P215: probe RenderDoc only when already loaded (RTLD_NOLOAD / GetModuleHandleExW).
+python tools\g6p215_renderdoc_noload_patch.py || exit /b 1
 rem M29 (D-066): the binaries carry no absolute path of the build machine. Source paths (__FILE__, debug info) are
 rem written relative to the repository and the PDB reference is the file name only. A repository path with a space
 rem cannot be one compiler argument inside CMAKE_*_FLAGS, so there the map is left out (the binaries then keep it).
@@ -280,7 +282,9 @@ python tools\g6p182_framegen_regression.py || exit /b 1
 python tools\g6p190_crash_diagnostics_regression.py || exit /b 1
 python tools\g6p202_texture_replace_regression.py || exit /b 1
 python tools\g6p206_vulkan_modern_regression.py || exit /b 1
+python tools\g6p208_vulkan_scale32_regression.py || exit /b 1
 python tools\g6p210_aspect_regression.py || exit /b 1
 python tools\g6p211_subtitle_bg_regression.py || exit /b 1
+python tools\g6p215_renderdoc_regression.py || exit /b 1
 echo M8_BUILD_OK
 exit /b 0

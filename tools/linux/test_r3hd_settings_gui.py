@@ -85,11 +85,11 @@ class SettingsModel(unittest.TestCase):
         """G6-P59 (D-310): the registry still says "Windows only." (Windows / Turkish text unchanged); this window
         replaces exactly that sentence for V-Sync and leaves every other help text as the registry has it."""
         reg = REGISTRY["settings"]["display_vsync"]["help"]
-        self.assertIn("Windows only.", reg)
+        self.assertNotIn("Windows only", reg)
         shown = G.linux_help("display_vsync", reg)
         self.assertNotIn("Windows only", shown)
         self.assertIn("Vulkan FIFO", shown)
-        self.assertTrue(shown.startswith(reg.split("Windows only.")[0]))
+        self.assertTrue(shown.startswith(reg))
         self.assertEqual(G.linux_help("discord_presence", "x"), "x Windows only: no effect on Linux yet.")
         self.assertEqual(G.linux_help("combo_close", "y"), "y")
 

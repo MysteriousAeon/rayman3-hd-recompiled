@@ -37,9 +37,11 @@ DEV_FLAG = "R3HD_RENDER_SCALE_3_2"
 # G6-P141: R3HD_RENDER_SCALE_3_2 is wired by play.ps1 exclusively for explicit -RenderScale 1.5 (cleared otherwise);
 # legacy hidden-test flag R3HD_TEST_G6P89_SCALE_3_2 stays strictly out of run_milestone6.ps1, the launcher, and registry
 # (and is scrubbed in play.ps1 $testOnly).
-ALLOWED_FLAG_PREFIXES = ("tools/g6p89_", "tools/g6p141_", "tools/play.ps1", "tools/linux/r3hd_play.py", "reports/post_release/G6P89_",
+ALLOWED_FLAG_PREFIXES = ("tools/g6p89_", "tools/g6p141_", "tools/play.ps1", "tools/linux/r3hd_play.py",
+                         "tools/linux/test_r3hd_play.py", "reports/post_release/G6P89_",
                          "tools/g6p90_", "tools/g6p91_", "reports/post_release/G6P90_", "reports/post_release/G6P91_",
                          "reports/post_release/G6P92_", "reports/post_release/G6P140_", "reports/post_release/G6P141_",
+                         "reports/post_release/G6P215_",
                          "PROJECT_STATE.md", "CURRENT_TASK.md",
                          "DECISIONS.md", "EXPERIMENTS.md", "RE_NOTES.md", "KNOWLEDGE_INDEX.md", "AGENT_WORKFLOWS.md",
                          "config/release/production_identity.json")

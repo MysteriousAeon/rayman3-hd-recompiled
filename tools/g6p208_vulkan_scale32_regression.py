@@ -63,8 +63,13 @@ def check_sdk_hunks() -> None:
     # Guard against accidental D3D12-only hardcoding in Vulkan activation
     cp_txt = (SDK / 'src' / 'graphics' / 'vulkan' / 'command_processor.cpp').read_text(encoding='utf-8')
     assert 'g6p89::Activate("vulkan")' in cp_txt, 'VulkanCommandProcessor missing Activate("vulkan")'
+    assert 'M15 draw_scale x={} y={} as_requested={}' in cp_txt, 'VulkanCommandProcessor missing M15 draw_scale log'
     rt_txt = (SDK / 'src' / 'graphics' / 'vulkan' / 'render_target_cache.cpp').read_text(encoding='utf-8')
     assert 'resolve_fast_32bpp_1x2xmsaa_scaled32_cs' in rt_txt
+    assert 'host_depth_store_1xmsaa_scaled32_cs' in rt_txt
+    assert 'host_depth_store_2xmsaa_scaled32_cs' in rt_txt
+    assert 'host_depth_store_4xmsaa_scaled32_cs' in rt_txt
+    assert 'G6P215 host_depth_store_32' in rt_txt
     assert '!draw_scale().Rational()' in rt_txt, 'Vulkan direct_host_resolve must be skipped when Rational()'
     tc_txt = (SDK / 'src' / 'graphics' / 'vulkan' / 'texture_cache.cpp').read_text(encoding='utf-8')
     assert 'texture_load_32bpb_scaled32_cs' in tc_txt

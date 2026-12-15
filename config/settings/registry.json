@@ -73,12 +73,12 @@
     },
     "render_scale": {
       "label": "Rendering resolution",
-      "help": "Auto selects 720p, 1440p, or 2160p to cover the 16:9 game picture on your screen or window, not counting black bars. On a 1080p display, Auto renders at 1440p; you can select 1920x1080 (1.5x) manually on Windows (D3D12), or 720p if performance is poor.",
+      "help": "Auto selects 720p, 1440p, or 2160p to cover the 16:9 game picture on your screen or window, not counting black bars. On a 1080p display, Auto renders at 1440p; you can select 1080p (1.5x) manually, or 720p if performance is poor.",
       "group": "display",
       "category": "enhancement",
       "scope": "preference",
       "values": ["auto", "1", "1.5", "2", "3"],
-      "value_labels": {"auto": "Auto", "1": "720p (1x, original)", "1.5": "1920x1080 (1.5x)", "2": "1440p (2x)", "3": "2160p (3x)"},
+      "value_labels": {"auto": "Auto", "1": "720p (1x, original)", "1.5": "1080p (1.5x)", "2": "1440p (2x)", "3": "2160p (3x)"},
       "vanilla": "auto",
       "hdplus": "auto",
       "launcher": "RenderScale",
@@ -87,7 +87,7 @@
     },
     "display_vsync": {
       "label": "V-Sync",
-      "help": "Prevents screen tearing; can add slight input delay. Graphics driver settings may override it. Windows only.",
+      "help": "Prevents screen tearing; can add slight input delay. Graphics driver settings may override it.",
       "group": "display",
       "category": "platform",
       "scope": "preference",
@@ -121,7 +121,7 @@
     },
     "frame_gen": {
       "label": "Frame Generation (Experimental)",
-      "help": "Inserts a generated frame between rendered frames, for a Frame Rate Limit of 120 to 360 FPS: the game renders half of it (165 FPS renders 82.5) while gameplay simulation stays at 60 Hz. At 120 FPS this is the 120 Hz Frame Generation of earlier versions. Adds display latency, may show artifacts on fast motion or moving HUD elements, and pauses when the GPU lacks headroom. Above 120 FPS it turns V-Sync off; your V-Sync choice returns at 120 FPS or with it off. Windows D3D12 only; applies next launch.",
+      "help": "Inserts a generated frame between rendered frames, for a Frame Rate Limit of 120 to 360 FPS: the game renders half of it (165 FPS renders 82.5) while gameplay simulation stays at 60 Hz. At 120 FPS this is the 120 Hz Frame Generation of earlier versions. Adds display latency, may show artifacts on fast motion or moving HUD elements, and pauses when the GPU lacks headroom. Above 120 FPS it turns V-Sync off; your V-Sync choice returns at 120 FPS or with it off. Applies next launch.",
       "group": "display",
       "category": "enhancement",
       "scope": "preference",
@@ -502,7 +502,7 @@
     },
     "dualsense_light": {
       "label": "DualSense light bar",
-      "help": "The light bar takes the colour of the current world. DualSense only; other controllers are never changed.",
+      "help": "The light bar takes the color of the current world. DualSense only; other controllers are never changed.",
       "group": "advanced",
       "category": "enhancement",
       "scope": "preference",
