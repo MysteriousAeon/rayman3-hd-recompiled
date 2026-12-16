@@ -11,9 +11,9 @@ The commands below use the Python that comes with the game. Open a command promp
 
 The Settings app has a **Game language** choice, separate from **Settings language**.
 It selects shipped game text, subtitles and voices for the next game launch.
-**The current Turkish and PINHATT PT-BR translation mods need Game language = English:** they replace the
+**The current Turkish, Brazilian Portuguese, and Polish translation mods need Game language = English:** they replace the
 English text and subtitle entries. Choosing another native language does not translate that language's entries
-with those mods. For native languages, disable conflicting translation mods yourself on the Mods page.
+with these mods. For native languages, disable conflicting translation mods yourself on the Mods page.
 Nothing automatically disables, removes or changes a mod. Settings language affects only the PC Settings app.
 
 ## What a mod can change

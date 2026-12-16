@@ -118,7 +118,7 @@ Under **Settings → Advanced → Game Language**, choose from the five language
 
 The selected language applies to the game's text, subtitles, and available voice audio. It is saved independently of the Settings interface language and game profile, and takes effect the next time the game starts.
 
-The Turkish and Brazilian Portuguese translation mods currently replace English-language content. Select **English** as the game language when using either mod, and avoid enabling multiple language mods simultaneously.
+The Turkish, Brazilian Portuguese, and Polish translation mods currently replace English-language content. Select **English** as the game language when using any of these mods, and avoid enabling multiple language mods simultaneously.
 
 French text, subtitles, and representative cinematic audio have been verified. Voice coverage throughout the full campaign has not yet been checked.
 
@@ -319,10 +319,11 @@ For complete Turkish instructions, see the [Türkçe Yama guide](docs/turkce-yam
 ## Community Translations
 
 - **Brazilian Portuguese — [PINHATT](https://github.com/crispinhatt/Rayman3HD-Traducao-PTBR):** An independently maintained community translation for Rayman 3 HD Recompiled. Follow the author's installation instructions.
+- **Polish — [Kerekkilb9](https://github.com/Kerekkilb9/Rayman3HD-pl):** An independently maintained community translation based on the original Polish PC localization, with additional translations for HD-exclusive content. Follow the author's installation instructions.
 
-The Brazilian Portuguese mod has passed target-data validation and limited runtime compatibility testing. Full-game translation review remains pending.
+The Brazilian Portuguese mod has passed target-data validation and limited runtime compatibility testing. The Polish mod has not yet been independently tested by the port's developer.
 
-Only one language translation mod should be enabled at a time. Restart the game after changing language mods.
+Both translations require English as the game language. Only one language translation mod should be enabled at a time. Restart the game after changing language mods.
 
 ## DualSense enhancements
 
