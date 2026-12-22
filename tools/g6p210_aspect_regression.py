@@ -15,6 +15,7 @@ Verifies:
    - R3HD_ASPECT_RATIO=16:10 -> forced active (y_scale = 0.9, DAR = 16:10).
    - Non-16:10 ratios (4:3 1024x768, 3:2 1440x960, 21:9 2560x1080) -> inactive in auto mode.
 4. Registry & launcher 16:10 window size options (1280x800, 1920x1200, 2560x1600).
+5. The top and bottom culling planes follow the 16:10 projection (tools/m2_host/r3hd_aspect_cull.h).
 """
 import json
 import math
@@ -56,6 +57,13 @@ def compute_y_scale(mode: str, w: int, h: int, bink: bool) -> float:
     if w * 10 == h * 16:
         return 0.9
     return max(0.87, min(0.93, (w / h) / GUEST_ASPECT))
+
+
+def widen_plane(y: float, z: float, y_scale: float):
+    """Mirror of r3hd_aspect_cull::WidenPlane."""
+    wide_z = z / y_scale
+    n = math.hypot(y, wide_z)
+    return (y / n, wide_z / n) if n > 1e-6 else (y, z)
 
 
 def main() -> int:
@@ -121,6 +129,23 @@ def main() -> int:
     check("mode=16:10 forces 0.9 on 1280x720", math.isclose(compute_y_scale("16:10", 1280, 720, False), 0.9))
     for w, h in [(1024, 768), (1440, 960), (2560, 1080), (3440, 1440)]:
         check(f"non-16:10 {w}x{h} stays inactive in auto", compute_y_scale("auto", w, h, False) == 1.0)
+
+    # Culling planes: a point on the edge of the 16:10 picture lies on the widened plane and was outside the 16:9 one
+    prep_txt = (ROOT / "tools" / "m2_prepare.py").read_text(encoding="utf-8")
+    check("culling plane header exists and is staged by m2_prepare",
+          (ROOT / "tools" / "m2_host" / "r3hd_aspect_cull.h").is_file() and "'r3hd_aspect_cull.h'" in prep_txt)
+    check("m2_trace hooks sub_821C0DC0 and widens the planes",
+          "REX_HOOK_RAW(sub_821C0DC0)" in trace_txt and "r3hd_aspect_cull::WidenPlane(" in trace_txt)
+    for half_deg in (20.0, 29.0, 40.0):
+        t = math.tan(math.radians(half_deg))  # y / z of the frustum edge at 16:9
+        for side in (1.0, -1.0):
+            y, z = -side * math.cos(math.atan(t)), math.sin(math.atan(t))  # inward unit normal
+            wy, wz = widen_plane(y, z, 0.9)
+            edge = (side * t / 0.9, 1.0)  # the edge of the 16:10 picture at depth 1
+            check(f"culling plane {half_deg:.0f} deg side {side:+.0f} reaches the 16:10 edge",
+                  abs(wy * edge[0] + wz * edge[1]) < 1e-6 and y * edge[0] + z * edge[1] < -0.01
+                  and math.isclose(math.hypot(wy, wz), 1.0, abs_tol=1e-6))
+    check("culling plane unchanged at 16:9", widen_plane(0.8, 0.6, 1.0) == (0.8, 0.6))
 
     # Registry and launcher window size checks
     reg_data = json.loads(reg.read_text(encoding="utf-8"))
