@@ -6,7 +6,11 @@
 #include <rex/g6p195_scene_history.h>
 #include <rex/g6p210_aspect.h>
 #include "r3hd_subtitle_bg.h"
+#include "r3hd_aspect_cull.h"
+#include <rex/hook.h>
 #include <spdlog/sinks/base_sink.h>
+#include <array>
+#include <map>
 #include <mutex>
 #include <windows.h>
 #include <atomic>
@@ -651,6 +655,40 @@ void Aspect1610ProjectionY(PPCRegister& f7) {
   if (scale != 1.0f) {
     f7.f64 = double(float(f7.f64 * double(scale)));
   }
+}
+// 16:10: widen the culling planes to match (r3hd_aspect_cull.h). A whole-function hook rather than a [[midasm_hook]],
+// so the translated code and its pinned digest stay the same. Main thread only, like the function itself.
+REX_EXTERN(__imp__sub_821C0DC0);
+REX_HOOK_RAW(sub_821C0DC0) {
+  const uint32_t camera = ctx.r5.u32;
+  __imp__sub_821C0DC0(ctx, base);
+  const float scale = R3HDAspectProjectionYScale();
+  if (scale == 1.0f || !camera) return;
+  auto load = [&](uint32_t offset) {
+    uint32_t v;
+    std::memcpy(&v, base + camera + offset, 4);
+    return _byteswap_ulong(v);
+  };
+  auto read = [&] {
+    const auto& at = r3hd_aspect_cull::kPlaneYOffsets;
+    return std::array<uint32_t, 4>{load(at[0]), load(at[0] + 4), load(at[1]), load(at[1] + 4)};
+  };
+  // The title does not rebuild the planes on every call: never widen our own result a second time.
+  static std::map<uint32_t, std::array<uint32_t, 4>> written;
+  auto& mine = written[camera];
+  if (read() == mine) return;
+  for (const uint32_t offset : r3hd_aspect_cull::kPlaneYOffsets) {
+    uint32_t bits[2] = {load(offset), load(offset + 4)};
+    float normal[2];
+    std::memcpy(normal, bits, sizeof(normal));
+    if (!r3hd_aspect_cull::WidenPlane(normal[0], normal[1], scale)) continue;
+    std::memcpy(bits, normal, sizeof(bits));
+    for (uint32_t& b : bits) b = _byteswap_ulong(b);
+    std::memcpy(base + camera + offset, bits, sizeof(bits));
+  }
+  mine = read();
+  static std::once_flag logged;
+  std::call_once(logged, [scale] { REXLOG_INFO("R3HD aspect culling planes widened y_scale={:.3f}", scale); });
 }
 static r3hd_subbg::Mode SubtitleBgModeOnce() {
   const auto mode = r3hd_subbg::ActiveMode();
