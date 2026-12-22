@@ -575,6 +575,38 @@ int main() {
     }
   }
 
+  // 26. A bone below a non-uniformly scaled parent: local = R * inverse(S), composed = local * S. The rows of the
+  //     local matrix are not orthogonal; the composed bone must stay a rotation (no stretch) on interpolated frames.
+  {
+    const float s[3] = {1.8f, 1.0f, 1.0f};
+    auto local = [&](float yaw) {
+      R3Matrix m = MakeMat(yaw, 1.0f, yaw, 0.0f, 0.0f);
+      for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+          m.raw[4 * r + 1 + c] = R3Matrix::F32ToWord(R3Matrix::WordToF32(m.raw[4 * r + 1 + c]) / s[c]);
+      return m;
+    };
+    const R3Matrix a = local(0.70f), b = local(0.80f);
+    Check(!RowsOrthogonal(a) && RowsOrthogonal(MakeMat(0.7f, 1.8f, 0.0f, 0.0f, 0.0f)), "shear_detected");
+    for (float alpha : {0.25f, 0.50f, 0.75f}) {
+      R3Matrix out{};
+      float td = 0.0f;
+      bool cut = false;
+      Check(InterpolateTransform(a, b, alpha, out, td, cut) && !cut, "shear_ok");
+      const R3Matrix want = MakeMat(0.70f + 0.10f * alpha, 1.0f, 0.70f + 0.10f * alpha, 0.0f, 0.0f);
+      bool same = true;
+      for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+          same &= Near(R3Matrix::WordToF32(out.raw[4 * r + 1 + c]) * s[c],
+                       R3Matrix::WordToF32(want.raw[4 * r + 1 + c]), 2e-3f);
+      Check(same && Near(R3Matrix::WordToF32(out.raw[13]), 0.70f + 0.10f * alpha), "shear_composed_bone_not_stretched");
+    }
+    R3Matrix out{};
+    float td = 0.0f;
+    bool cut = false;
+    Check(!InterpolateTransform(a, local(2.6f), 0.5f, out, td, cut) && cut, "shear_snap_is_a_cut");
+  }
+
   std::printf("G6P191_NATIVE120_TEST %s pass=%d fail=%d\n", g_fail == 0 ? "PASS" : "FAIL", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

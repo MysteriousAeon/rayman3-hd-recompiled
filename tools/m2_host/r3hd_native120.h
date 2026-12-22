@@ -629,6 +629,19 @@ inline bool DecomposeMat3(const R3Matrix& in, float rot[9], float scale[3]) {
   return det > 0.5f && det < 1.5f;
 }
 
+// True while the three rows of the 3x3 part are orthogonal (within 0.01 of a right angle), i.e. while the matrix is a
+// rotation with one scale per row, the only form DecomposeMat3 can represent.
+inline bool RowsOrthogonal(const R3Matrix& in) {
+  float v[3][3];
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) v[r][c] = R3Matrix::WordToF32(in.raw[4 * r + 1 + c]);
+  auto dot = [&](int a, int b) { return v[a][0] * v[b][0] + v[a][1] * v[b][1] + v[a][2] * v[b][2]; };
+  const float n0 = dot(0, 0), n1 = dot(1, 1), n2 = dot(2, 2);
+  const float d01 = dot(0, 1), d02 = dot(0, 2), d12 = dot(1, 2);
+  constexpr float kTol = 0.01f * 0.01f;
+  return d01 * d01 <= kTol * n0 * n1 && d02 * d02 <= kTol * n0 * n2 && d12 * d12 <= kTol * n1 * n2;
+}
+
 // Generalized transform interpolation for arbitrary normalized fraction alpha in [0, 1].
 // Supports 120 FPS (alpha=0.5) as well as future higher rates (e.g. 240 FPS: 0.25/0.50/0.75).
 inline bool InterpolateTransform(const R3Matrix& prev, const R3Matrix& curr, float alpha,
@@ -660,6 +673,30 @@ inline bool InterpolateTransform(const R3Matrix& prev, const R3Matrix& curr, flo
   out_t_delta = std::sqrt(d2);
 
   const float oma = 1.0f - alpha;
+  // A bone below a non-uniformly scaled parent has a local matrix with shear: the rotation times the inverse of the
+  // parent's scale, so its rows are not orthogonal. DecomposeMat3 keeps only a rotation and three row lengths and would
+  // drop that shear, and the bone composed with its parent comes out stretched on interpolated frames (up to 1.4x on
+  // Makuku's head and legs). Such matrices are blended element by element, which keeps the shear.
+  if (!RowsOrthogonal(prev) || !RowsOrthogonal(curr)) {
+    static constexpr int kIdx[9] = {1, 2, 3, 5, 6, 7, 9, 10, 11};
+    float m0[9], m1[9], d01 = 0.0f, d00 = 0.0f, d11 = 0.0f;
+    for (int i = 0; i < 9; ++i) {
+      m0[i] = R3Matrix::WordToF32(prev.raw[kIdx[i]]);
+      m1[i] = R3Matrix::WordToF32(curr.raw[kIdx[i]]);
+      d01 += m0[i] * m1[i];
+      d00 += m0[i] * m0[i];
+      d11 += m1[i] * m1[i];
+    }
+    if (!(d01 > 0.6f * std::sqrt(d00 * d11))) {  // a snap (or a non-finite value), not a motion
+      out_cut = true;
+      return false;
+    }
+    for (int i = 0; i < 9; ++i) out.raw[kIdx[i]] = R3Matrix::F32ToWord(oma * m0[i] + alpha * m1[i]);
+    out.raw[13] = R3Matrix::F32ToWord(oma * ptx + alpha * ctx);
+    out.raw[14] = R3Matrix::F32ToWord(oma * pty + alpha * cty);
+    out.raw[15] = R3Matrix::F32ToWord(oma * ptz + alpha * ctz);
+    return true;
+  }
   float r0[9], s0[3], r1[9], s1[3];
   if (!DecomposeMat3(prev, r0, s0) || !DecomposeMat3(curr, r1, s1)) {
     out.raw[13] = R3Matrix::F32ToWord(oma * ptx + alpha * ctx);
