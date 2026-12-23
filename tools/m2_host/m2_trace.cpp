@@ -6,11 +6,12 @@
 #include <rex/g6p195_scene_history.h>
 #include <rex/g6p210_aspect.h>
 #include "r3hd_subtitle_bg.h"
+#include "r3hd_music_splice.h"
+#include "r3hd_seamless_loops.h"
+#include "r3hd_settings_menu.h"
 #include "r3hd_aspect_cull.h"
 #include <rex/hook.h>
 #include <spdlog/sinks/base_sink.h>
-#include <array>
-#include <map>
 #include <mutex>
 #include <windows.h>
 #include <atomic>
@@ -333,13 +334,12 @@ void ComboTimedCloseTest(PPCRegister& object, PPCRegister& command,
 // its live reciprocal link or designer-buffer identity differs; never guess a
 // relocated buffer. Existing hidden experiments retain their original gates.
 static bool ComboProfileEnabled() {
-  static const bool enabled = [] {
-    const char* v = std::getenv("R3HD_COMBO_CLOSE");
-    const bool selected = v && !std::strcmp(v, "delayed");
+  static r3hd_live::Cached<bool> enabled;  // G6-P221 (D-450)
+  return enabled.Get([] {
+    const bool selected = r3hd_live::Env("R3HD_COMBO_CLOSE").text() == "delayed";
     REXLOG_INFO("ComboClose profile_mode={}", selected ? "delayed" : "original");
     return selected;
-  }();
-  return enabled;
+  });
 }
 
 static bool ComboPlayableTest() {
@@ -413,14 +413,15 @@ static void ComboDiagnostic(uint32_t object, int enabled) {
 }
 
 void ComboCountdownTest(PPCRegister& object) {
-  static const int enabled = [] {
+  static r3hd_live::Cached<int> cached;
+  const int enabled = cached.Get([] {
     const char* v = std::getenv("R3HD_TEST_COMBO_CLOSE");
     if (!v) return ComboProfileEnabled() ? 2 : 0;
     if ((!std::getenv("R3HD_NONINTRUSIVE") && !ComboPlayableTest()) || !v) return 0;
     if (!std::strcmp(v, "countdown")) return 1;
     if (!std::strcmp(v, "delayed-countdown")) return 2;
     return 0;
-  }();
+  });
   ComboDiagnostic(object.u32, enabled);
   if (!enabled) return;
   if (ComboPlayableTest() ? (!ComboPlayableObject(object.u32) || !ComboPlayableLayout()) :
@@ -464,15 +465,17 @@ void ComboCountdownTest(PPCRegister& object) {
 // current level name (82C06221, as in r3hd_ds_state.h) is wood_11 (Clearleaf Forest) or swamp_60 (Bog of Murk), the
 // two levels compared with 2003 PC screenshots; every other level keeps the title's black. Also reads that name.
 void SkyClearTest(PPCRegister& r7) {
-  static const int mode = [] {
+  static r3hd_live::Cached<int> cached;  // G6-P221 (D-450)
+  const int mode = cached.Get([] {
     const char* v = std::getenv("R3HD_TEST_SKY_CLEAR");
-    const char* p = std::getenv("R3HD_SKY_CLEAR");
+    const r3hd_live::Value live = r3hd_live::Env("R3HD_SKY_CLEAR");
+    const char* p = live.c_str();
     int m = !std::getenv("R3HD_NONINTRUSIVE") || !v ? 0 : !std::strcmp(v, "background") ? 1
         : !std::strcmp(v, "alternate") ? 2 : 0;
     if (!m && p && !std::strcmp(p, "background")) m = 3;
     REXLOG_INFO("SkyClearTest mode={}", m == 1 ? "background" : m == 2 ? "alternate" : m == 3 ? "levels" : "original");
     return m;
-  }();
+  });
   if (!mode) return;
   if (mode == 2) {
     static uint64_t calls = 0;
@@ -536,6 +539,9 @@ void Native120StepFloor(PPCRegister& f0) {
   f0.f64 = 1000.0 / 120.0;
 }
 bool Native120SimGate() {
+  if (r3hd_live::PresentEpoch() != r3hd_native120::InForce().epoch) {
+    r3hd_native120::Controller().AdoptAtFrameStart(M18Base());
+  }
   if (!r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode())) return false;
   return r3hd_native120::Controller().OnSimGate(M18Base());
 }
@@ -650,45 +656,82 @@ void Native120SkelShadowPre(PPCRegister& r29) {
       M18Base(), r29.u32, 1, ctrl.IsRenderOnlyPhase(), ctrl.CurrentAlpha(),
       ctrl.TargetFps(), ctrl.CanInterpThisFrame());
 }
+static r3hd_aspect_cull::ViewShape g_view_shape;
 void Aspect1610ProjectionY(PPCRegister& f7) {
-  const float scale = R3HDAspectProjectionYScale();
+  const float scale = g_view_shape.Build(R3HDAspectProjectionYScale());
   if (scale != 1.0f) {
     f7.f64 = double(float(f7.f64 * double(scale)));
   }
 }
+// Banks loaded so far with the option on (bit 0) and off (bit 1).
+static std::atomic<uint32_t> g_seamless_banks{0};
+// G6-P218 (D-447): the buffer sub_82173500 builds at r1 + 0x50 gets the region its wave declares.
+static r3hd_seamless::Region SeamlessRegion(uint32_t return_address, uint32_t sound, uint32_t bytes, bool loop) {
+  static std::once_flag logged;
+  std::call_once(logged, [] { REXLOG_INFO("R3HD_SEAMLESS_LOOPS mode={}", r3hd_seamless::Enabled() ? "seamless" : "original"); });
+  const auto region = r3hd_seamless::ForSubmission(M18Base(), return_address, sound, bytes, loop);
+  if (!region.play_begin && g_seamless_banks == 1) {  // every bank so far was loaded with the option on
+    static std::atomic<uint32_t> skipped{0};
+    if (skipped++ < 8) REXLOG_WARN("R3HD_SEAMLESS_LOOPS original submission kept: caller={:08X} sound={:08X}", return_address, sound);
+  }
+  return region;
+}
+// The loader sub_82173DC8 stores r11 = 0 for these fields of the format it builds; r31 = the bank's record.
+void SeamlessFormatLoopBegin(PPCRegister& r11, PPCRegister& r31) {
+  const bool on = r3hd_seamless::Enabled();
+  g_seamless_banks |= on ? 1 : 2;
+  if (on) r11.u64 = r3hd_seamless::Be32(M18Base() + r31.u32 + r3hd_seamless::kRecordLoopBegin);
+}
+void SeamlessFormatLoopLength(PPCRegister& r11, PPCRegister& r31) {
+  if (r3hd_seamless::Enabled()) r11.u64 = r3hd_seamless::Be32(M18Base() + r31.u32 + r3hd_seamless::kRecordLoopLength);
+}
+void SeamlessFormatLoopCount(PPCRegister& r11) { r11.u64 = 0; }
+// `stwu r9, 4(r11)` clears the structure word by word; r6 = loop flag, r5 = bytes.
+void SeamlessPlayRegion(PPCRegister& r1, PPCRegister& r5, PPCRegister& r6, PPCRegister& r9, PPCRegister& r11,
+                        PPCRegister& r12, PPCRegister& r30) {
+  const uint32_t field = r11.u32 + 4 - r1.u32 - 0x50;
+  r9.u64 = 0;
+  if (field != 0x0C && field != 0x10) return;
+  const auto region = SeamlessRegion(r12.u32, r30.u32, r5.u32, (r6.u32 & 0xFF) != 0);
+  // G6-P228 (D-457): a segment that follows another starts a little earlier; the decoder makes that part silent.
+  const uint32_t head = region.play_length ? r3hd_music_splice::StartHead(r30.u32) : 0;
+  r9.u64 = field == 0x0C ? region.play_begin - head : region.play_length + head;
+}
+// `stw r9, 0x64(r1)` and `stw r9, 0x68(r1)`; r8 = loop flag.
+void SeamlessLoopBegin(PPCRegister& r5, PPCRegister& r8, PPCRegister& r9, PPCRegister& r12, PPCRegister& r30) {
+  r9.u64 = SeamlessRegion(r12.u32, r30.u32, r5.u32, r8.u32 != 0).loop_begin;
+}
+void SeamlessLoopLength(PPCRegister& r5, PPCRegister& r8, PPCRegister& r9, PPCRegister& r12, PPCRegister& r30) {
+  r9.u64 = SeamlessRegion(r12.u32, r30.u32, r5.u32, r8.u32 != 0).loop_length;
+}
 // 16:10: widen the culling planes to match (r3hd_aspect_cull.h). A whole-function hook rather than a [[midasm_hook]],
-// so the translated code and its pinned digest stay the same. Main thread only, like the function itself.
+// so the translated code and its pinned digest stay the same.
 REX_EXTERN(__imp__sub_821C0DC0);
 REX_HOOK_RAW(sub_821C0DC0) {
   const uint32_t camera = ctx.r5.u32;
   __imp__sub_821C0DC0(ctx, base);
-  const float scale = R3HDAspectProjectionYScale();
-  if (scale == 1.0f || !camera) return;
-  auto load = [&](uint32_t offset) {
-    uint32_t v;
-    std::memcpy(&v, base + camera + offset, 4);
-    return _byteswap_ulong(v);
-  };
-  auto read = [&] {
-    const auto& at = r3hd_aspect_cull::kPlaneYOffsets;
-    return std::array<uint32_t, 4>{load(at[0]), load(at[0] + 4), load(at[1]), load(at[1] + 4)};
-  };
-  // The title does not rebuild the planes on every call: never widen our own result a second time.
-  static std::map<uint32_t, std::array<uint32_t, 4>> written;
-  auto& mine = written[camera];
-  if (read() == mine) return;
-  for (const uint32_t offset : r3hd_aspect_cull::kPlaneYOffsets) {
-    uint32_t bits[2] = {load(offset), load(offset + 4)};
-    float normal[2];
-    std::memcpy(normal, bits, sizeof(normal));
-    if (!r3hd_aspect_cull::WidenPlane(normal[0], normal[1], scale)) continue;
-    std::memcpy(bits, normal, sizeof(bits));
-    for (uint32_t& b : bits) b = _byteswap_ulong(b);
-    std::memcpy(base + camera + offset, bits, sizeof(bits));
-  }
-  mine = read();
+  const float scale = g_view_shape.InUse();  // the projection hook ran inside the call for every perspective camera
+  if (scale == 1.0f || !camera || !r3hd_aspect_cull::WidenCameraPlanes(base + camera, scale)) return;
   static std::once_flag logged;
   std::call_once(logged, [scale] { REXLOG_INFO("R3HD aspect culling planes widened y_scale={:.3f}", scale); });
+}
+// The title sets up a view again only when its field of view or its bars change (sub_8211DAA8, sub_82110270). When the
+// picture changes shape while the camera holds still (another window size, full screen, the end of a movie), projection
+// and planes would keep the old shape. sub_82110468 is the title's own "set up every active view with its camera", which
+// it also runs on every level load; it runs once per change, at the start of the camera update of a frame (E-740).
+REX_EXTERN(__imp__sub_8211DAA8);
+REX_EXTERN(sub_82110468);
+REX_HOOK_RAW(sub_8211DAA8) {
+  const float scale = R3HDAspectProjectionYScale();
+  if (g_view_shape.NeedsSetUp(scale)) {
+    const PPCContext saved = ctx;
+    sub_82110468(ctx, base);
+    const auto fpscr = ctx.fpscr;  // mirrors the host's rounding and flush mode, so it is not put back
+    ctx = saved;
+    ctx.fpscr = fpscr;
+    REXLOG_INFO("R3HD aspect views set up again y_scale={:.3f}", scale);
+  }
+  __imp__sub_8211DAA8(ctx, base);
 }
 static r3hd_subbg::Mode SubtitleBgModeOnce() {
   const auto mode = r3hd_subbg::ActiveMode();
@@ -714,6 +757,51 @@ void SubtitleBgBinkAlpha(PPCRegister& f1) {
   const auto mode = SubtitleBgModeOnce();
   if (mode == r3hd_subbg::Mode::kSubtle) {
     f1.f64 = double(r3hd_subbg::ApplyAlpha(mode, float(f1.f64)));
+  }
+}
+// G6-P227 (D-453): the Help & Options entry of the settings page. The label and its place: r3hd_settings_menu.h.
+static bool settings_menu_added = false;  // the guest's main thread only
+static r3hd_settings_menu::Place settings_menu_place = r3hd_settings_menu::Place::kOff;
+struct SettingsMenuGuest {
+  uint32_t Load(uint32_t a) { return M18Load(a); }
+  void Store(uint32_t a, uint32_t v) { M18Store(a, v); }
+  uint8_t* At(uint32_t a) { return M18Base() + a; }
+};
+void SettingsMenuAddEntry() {
+  const auto place = r3hd_settings_menu::PlaceFrom(std::getenv("R3HD_SETTINGS_MENU"));
+  if (place == r3hd_settings_menu::Place::kOff) {
+    REXLOG_INFO("R3HD settings_menu=off");
+    return;
+  }
+  const char* refused = r3hd_settings_menu::AddEntry(SettingsMenuGuest{}, place);
+  settings_menu_added = !refused;
+  settings_menu_place = place;
+  REXLOG_INFO("R3HD settings_menu={} place={}", refused ? refused : "added",
+              place == r3hd_settings_menu::Place::kTop ? "top" : "last");
+}
+// 0x8210906C, the A handler of the page type: the entry opens the host page; any other item is given the title's own
+// number, so its switch does what it did before the entry moved (D-454).
+bool SettingsMenuActivate(PPCRegister& r11) {
+  if (!settings_menu_added || !r3hd_settings_menu::OnHelpPage(SettingsMenuGuest{})) return false;
+  const uint32_t original = r3hd_settings_menu::OriginalItem(settings_menu_place, r11.u32);
+  if (original != r3hd_settings_menu::kNone) {
+    r11.u64 = original;
+    return false;
+  }
+  const bool asked = r3hd_settings_menu::opener.Call();
+  REXLOG_INFO("R3HD settings_menu=chosen asked={}", asked);
+  return true;
+}
+// 0x82106E44, `stbx r8, r6, r7` in sub_82106E20: r7 is the address of Save Options' skip byte less the page offset, r11
+// the cursor it then compares with Save Options' number. Both follow the item's new place; registers only (D-454).
+void SettingsMenuHideSave(PPCRegister& r7, PPCRegister& r11) {
+  if (!settings_menu_added || settings_menu_place != r3hd_settings_menu::Place::kTop) return;
+  const uint32_t shown = r3hd_settings_menu::ShownItem(settings_menu_place, r3hd_settings_menu::kSaveOptions);
+  r7.u64 = r7.u32 + (shown - r3hd_settings_menu::kSaveOptions);
+  // The title compares whatever page's cursor is current; only Help & Options' own cursor is renumbered.
+  if (r3hd_settings_menu::OnHelpPage(SettingsMenuGuest{})) {
+    const uint32_t original = r3hd_settings_menu::OriginalItem(settings_menu_place, r11.u32);
+    r11.u64 = original == r3hd_settings_menu::kNone ? r3hd_settings_menu::kTitleItems : original;
   }
 }
 #endif

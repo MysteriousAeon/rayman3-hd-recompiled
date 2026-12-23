@@ -148,8 +148,9 @@ hidden = read(TOOLS / "run_milestone6.ps1")
 check(read(SDK / "include/rex/m23_water_layers.h") == header, "m23_water_layers.h: installed copy equals tools/")
 
 # Off by default; one option under its current and its first name (D-054); one value.
-check('Selected(Value(std::getenv("R3HD_LAYER_COORDS"), std::getenv("R3HD_WATER_LAYERS")))' in header
-      and header.count("getenv") == 2, "header: the option's variable and its first name, nothing else")
+check('r3hd_live::Env("R3HD_LAYER_COORDS")' in header  # G6-P221 (D-450)
+      and 'Selected(Value(current.c_str(), std::getenv("R3HD_WATER_LAYERS")))' in header
+      and header.count("getenv") == 1 and header.count("r3hd_live::Env(") == 1, "header: the option's variable and its first name, nothing else")
 check("inline const char* Value(const char* current, const char* legacy) { return current ? current : legacy; }" in header,
       "header: the first name counts only when the current variable is absent")
 check('std::strcmp(value, "separate") == 0' in header, "header: only 'separate' selects the correction")

@@ -26,17 +26,15 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 
 namespace hdlred {
 constexpr uint64_t kPixelShaderHash = 0xDB19DF80422CD907ull;  // `psm/redcorrection.psh`
 constexpr float kBypassThreshold = 2.0f;                       // above any red share
 
 inline bool Selected() {
-  static const bool selected = [] {
-    const char* v = std::getenv("R3HD_RED_CORRECTION");
-    return v && !std::strcmp(v, "bypass");
-  }();
-  return selected;
+  static r3hd_live::Cached<bool> selected;
+  return selected.Get([] { return r3hd_live::Env("R3HD_RED_CORRECTION").text() == "bypass"; });
 }
 
 inline bool Split() {

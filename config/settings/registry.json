@@ -2,7 +2,7 @@
   "schema": 1,
   "note": "M27 (D-060): the one source of truth for the Vanilla / HD+ / Custom presets. tools/r3hd_settings.py resolves it; tools/play.ps1 parameter defaults must equal the vanilla column (m27_settings_regression.py). Categories: mandatory = native compatibility / safety, the same in every preset and not a preference (a different value is a diagnostic launch only); platform = native PC behaviour with a console-faithful default; hd_correction = reversible correction of an inherited Xbox 360 HD defect; enhancement = optional quality of life; experimental = insufficiently verified, Custom only and only with allow_experimental. M30 (D-067): scope 'preset' (the default) = decided by the preset, changed only in Custom; scope 'preference' = a per-installation choice, the same default in every preset, adjustable under any preset and kept when the preset changes. group / label / help / value_labels are what the installer and the Settings launcher show (tools/r3hd_installer.py launcher-model); the launcher holds no setting of its own. M31 (D-068): install_default = the value a brand-new installation stores (a preference only; upgrades and repairs keep their settings.json); ui 'hidden' = resolved and kept but not shown in the launcher or configure; requires = the setting applies only while another setting has that value (the launcher disables it otherwise). G6-P49 (D-303): ui 'left_column' = a two-value corrections preference drawn as a check box with its help at the end of the Settings page's left column, under the button prompts (at most one).",
   "presets": {
-    "vanilla": "Xbox 360 HD presentation and gameplay with the essential native PC compatibility and safety behaviour.",
+    "vanilla": "Xbox 360 HD presentation and gameplay with the essential native PC compatibility and safety behaviour, and seamless music and sound loops (D-457).",
     "hdplus": "Vanilla plus the curated, evidence-supported corrections whose validation gate has passed, and those marked provisional that the person chose to include before their in-game look (M43, D-080).",
     "custom": "A base preset (vanilla or hdplus) plus individually chosen overrides of adjustable settings."
   },
@@ -275,6 +275,20 @@
       "validation": "G6-P127 Windows human visual PASS on menu_00 (D-363); all 10 verified teensy_cour.dds bundles (menu_00 + 9 resource-equivalent levels, visual acceptance pending on the other 9) hash-gated fail-closed before M33 mods.",
       "why": "In the Xbox 360 HD release, the double-sided Teensie King crown material (charact\\teensy_cour.dds) uses alpha-blended blend_byte 0x03 with depth writes disabled instead of cutout 0x08, letting rear crown faces overwrite the front gold band."
     },
+    "seamless_loops": {
+      "label": "Seamless Music and Sound Loops",
+      "help": "Removes the short silence the HD release adds when music and looping sounds repeat.",
+      "group": "corrections",
+      "category": "hd_correction",
+      "values": ["original", "seamless"],
+      "value_labels": {"original": "Off (as on Xbox 360)", "seamless": "On"},
+      "vanilla": "seamless",
+      "hdplus": "seamless",
+      "launcher": "SeamlessLoops",
+      "decision": "D-447, D-457",
+      "validation": "E-718: mechanism VERIFIED in the title's code and all 7,496 bank waves; E-732: on in Vanilla too, because the padding with the repaired stream end made every join 37 ms late (v1.7.1: 2 ms, with music cut off); human listening: HD+ accepted for the menu, Vanilla's padded loops rejected (2026-12-22)",
+      "why": "Issue #20: the HD release's bank loader and its XAudio2 submission both drop the play and loop region each XMA wave declares, so 17-70 ms of encoder padding sound at each repetition and each join of a music chain"
+    },
     "gameplay_subtitles": {
       "label": "Gameplay subtitles",
       "help": "Also outside cutscenes. The game's Subtitles option still applies.",
@@ -322,7 +336,7 @@
     },
     "controller_prompts": {
       "label": "Controller button prompts",
-      "help": "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch; unknown or ambiguous controllers use Xbox. Restart after changing controllers.",
+      "help": "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch and when a controller is connected; unknown or ambiguous controllers use Xbox.",
       "group": "controller",
       "ui": "profile_radios",
       "category": "enhancement",
@@ -345,7 +359,7 @@
     },
     "controller_camera_sensitivity": {
       "label": "Camera Sensitivity",
-      "help": "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged. Applies the next time the game starts.",
+      "help": "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged.",
       "group": "controller",
       "category": "enhancement",
       "scope": "preference",
@@ -359,7 +373,7 @@
     },
     "controller_left_deadzone": {
       "label": "Left Stick Deadzone",
-      "help": "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full. Applies the next time the game starts.",
+      "help": "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full.",
       "group": "controller",
       "category": "enhancement",
       "scope": "preference",
@@ -373,7 +387,7 @@
     },
     "controller_right_deadzone": {
       "label": "Right Stick Deadzone",
-      "help": "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too. Applies the next time the game starts.",
+      "help": "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too.",
       "group": "controller",
       "category": "enhancement",
       "scope": "preference",
@@ -534,7 +548,7 @@
     },
     "dualsense_trigger_strength": {
       "label": "Adaptive Trigger Strength",
-      "help": "0% turns the resistance off. Applies the next time the game starts.",
+      "help": "0% turns the resistance off.",
       "group": "advanced",
       "category": "enhancement",
       "scope": "preference",
@@ -548,7 +562,7 @@
     },
     "dualsense_speaker": {
       "label": "DualSense controller speaker",
-      "help": "Plays the game's own power-up jingle through the DualSense speaker when Rayman gains a power. USB only; the game's normal sound is unchanged. Applies the next time the game starts.",
+      "help": "Plays the game's own power-up jingle through the DualSense speaker when Rayman gains a power. USB only; the game's normal sound is unchanged.",
       "group": "advanced",
       "category": "enhancement",
       "scope": "preference",
@@ -562,7 +576,7 @@
     },
     "dualsense_speaker_volume": {
       "label": "Controller Speaker Volume",
-      "help": "Volume of the controller speaker effect. 0% is silent. Applies the next time the game starts.",
+      "help": "Volume of the controller speaker effect. 0% is silent.",
       "group": "advanced",
       "category": "enhancement",
       "scope": "preference",

@@ -57,7 +57,8 @@ inline bool IsDecoupledMode(Mode m) {
 }
 
 inline bool IsFrameGenConflict() {
-  const char* fg = std::getenv("R3HD_EXP_FRAMEGEN");
+  const r3hd_live::Value env = r3hd_live::Env("R3HD_EXP_FRAMEGEN");
+  const char* fg = env.c_str();
   if (!fg || !fg[0]) return false;
   return std::strcmp(fg, "1") == 0 || std::strcmp(fg, "on") == 0 ||
          std::strcmp(fg, "true") == 0 || std::strcmp(fg, "ON") == 0;
@@ -127,8 +128,8 @@ inline NativeFpsTarget WithX2(NativeFpsTarget t) {
   return t;
 }
 
-inline NativeFpsTarget GetNativeFpsTarget() {
-  static const NativeFpsTarget tgt = []() {
+inline NativeFpsTarget ResolveNativeFpsTarget() {
+  return []() {
     const r3hd_rate::HybridSelection h = r3hd_rate::SelectHybridOutputFromEnv();
     if (h.kind != r3hd_rate::HybridOutput::kNotRequested) {
       if (h.kind == r3hd_rate::HybridOutput::kRefused) {
@@ -138,8 +139,9 @@ inline NativeFpsTarget GetNativeFpsTarget() {
       return t.unsupported ? NativeFpsTarget{} : t;
     }
     return WithX2([]() {
-    const char* fps_e = std::getenv("R3HD_EXP_NATIVE_FPS");
-    const char* mode_e = std::getenv("R3HD_EXP_NATIVE_120");
+    const r3hd_rate::RateEnv env;
+    const char* fps_e = env.fps.c_str();
+    const char* mode_e = env.mode.c_str();
     if (fps_e && fps_e[0]) {
       NativeFpsTarget t = ParseNativeFpsTarget(fps_e);
       if (t.unsupported) {
@@ -161,13 +163,13 @@ inline NativeFpsTarget GetNativeFpsTarget() {
     return NativeFpsTarget{};
     }());
   }();
-  return tgt;
 }
 
-inline Mode GetMode() {
-  static const Mode m = []() {
-    const char* fps_e = std::getenv("R3HD_EXP_NATIVE_FPS");
-    const char* e = std::getenv("R3HD_EXP_NATIVE_120");
+inline Mode ResolveMode(const NativeFpsTarget& tgt) {
+  return [&tgt]() {
+    const r3hd_rate::RateEnv env;
+    const char* fps_e = env.fps.c_str();
+    const char* e = env.mode.c_str();
     const bool mode_unset = (!e || !e[0] || std::strcmp(e, "0") == 0 || std::strcmp(e, "off") == 0);
     Mode parsed = Mode::kOff;
     if (!mode_unset) {
@@ -186,7 +188,6 @@ inline Mode GetMode() {
         return Mode::kOff;
       }
     }
-    const NativeFpsTarget tgt = GetNativeFpsTarget();
     const r3hd_rate::HybridSelection hsel = r3hd_rate::SelectHybridOutputFromEnv();
     if (hsel.kind != r3hd_rate::HybridOutput::kNotRequested) {
       if (!tgt.active) return Mode::kOff;
@@ -216,17 +217,31 @@ inline Mode GetMode() {
     }
     return parsed;
   }();
-  return m;
 }
 
+// G6-P221 (D-450): the choice in force. Every hook of one frame must see the same one, so a live change is taken only at
+// the start of a frame (DecoupledController::AdoptAtFrameStart), on the thread that runs the main loop.
+struct Latched {
+  uint32_t epoch = r3hd_live::PresentEpoch();
+  NativeFpsTarget target = ResolveNativeFpsTarget();
+  std::atomic<Mode> mode{ResolveMode(target)};
+};
+inline Latched& InForce() {
+  static Latched l;
+  return l;
+}
+inline NativeFpsTarget GetNativeFpsTarget() { return InForce().target; }
+inline Mode GetMode() { return InForce().mode.load(std::memory_order_relaxed); }
+
 inline bool IsSkeletalInterpEnabled() {
-  static const bool on = []() {
-    const char* e = std::getenv("R3HD_EXP_NATIVE_120_SKEL");
+  static r3hd_live::Presented<bool> on;  // G6-P221 (D-450)
+  return on.Get([]() {
+    const r3hd_live::Value env = r3hd_live::Env("R3HD_EXP_NATIVE_120_SKEL");
+    const char* e = env.c_str();
     if (!e || !e[0]) return false;
     return std::strcmp(e, "1") == 0 || std::strcmp(e, "on") == 0 ||
            std::strcmp(e, "true") == 0 || std::strcmp(e, "ON") == 0;
-  }();
-  return on;
+  });
 }
 
 // Returns >= 0.0f if an explicit override was set via R3HD_EXP_NATIVE_120_ALPHA, else -1.0f (auto).
@@ -1205,6 +1220,37 @@ class DecoupledController {
   void OnRandCall(uint32_t ptd) {
     if (ptd == 0 || main_tid_ == 0 || CurrentThreadIdHost() != main_tid_) return;
     rand_seed_addr_ = ptd + 20u;
+  }
+
+  // G6-P221 (D-450): called first in every frame, in every mode. Puts back what a render-only pass may still hold, gives
+  // the simulation its own camera, then starts the new mode without history: its first frame simulates.
+  void AdoptAtFrameStart(uint8_t* base) {
+    Latched& in_force = InForce();
+    const uint32_t epoch = r3hd_live::PresentEpoch();
+    if (epoch == in_force.epoch || !base) return;
+    in_force.epoch = epoch;
+    RestoreSavedDt(base);
+    RestoreRandAfterReplay(base);
+    if (has_post_sim_cam_ && pages_.Writable(base, saved_cam_mg_addr_, sizeof(R3Matrix))) {
+      std::memcpy(base + saved_cam_mg_addr_, post_even_cam_mg_.raw, sizeof(R3Matrix));
+    }
+    prev_list_.clear();
+    curr_list_.clear();
+    restore_list_.clear();
+    stamp_restore_list_.clear();
+    cam_saved_ = has_post_sim_cam_ = can_interp_this_frame_ = false;
+    rand_pre_valid_ = rand_post_valid_ = false;
+    in_force.target = ResolveNativeFpsTarget();
+    const Mode mode = ResolveMode(in_force.target);
+    in_force.mode.store(mode, std::memory_order_relaxed);
+    sched_.ConfigureX2(in_force.target.target_x2, in_force.target.unlimited);
+    last_log_clamps_ = last_log_reanchors_ = 0;
+    last_log_render_ = render_frames_;
+    last_log_sim_ = sim_frames_;
+    last_log_interp_ = interp_frames_;
+    log_window_start_us_ = 0.0;
+    REXLOG_INFO("R3HD live native mode={} target_x2={} unlimited={} epoch={}", int(mode), in_force.target.target_x2,
+                in_force.target.unlimited ? 1 : 0, epoch);
   }
 
   bool OnSimGate(uint8_t* base) {

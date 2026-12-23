@@ -27,7 +27,11 @@ class GamepadNavigation {
 
   static void Feed(ImGuiIO& io, const NavPad& p) {
     const struct { ImGuiKey key; uint16_t mask; } buttons[] = {
-        {ImGuiKey_GamepadFaceDown, 0x1000}, {ImGuiKey_GamepadFaceRight, 0x2000}};
+        {ImGuiKey_GamepadFaceDown, 0x1000}, {ImGuiKey_GamepadFaceRight, 0x2000},
+        // G6-P227: the settings page. X and Y go to Start and Back, which ImGui's own navigation gives no meaning
+        // (its FaceLeft opens a menu layer and its shoulders change the speed of a slider in the F4 panel).
+        {ImGuiKey_GamepadStart, 0x4000}, {ImGuiKey_GamepadBack, 0x8000},
+        {ImGuiKey_GamepadL1, 0x0100}, {ImGuiKey_GamepadR1, 0x0200}};
     for (const auto& b : buttons) io.AddKeyEvent(b.key, (p.buttons & b.mask) != 0);
     // A deliberate navigation dead zone; gameplay values are never changed.
     // ImGui's LStick keys scroll, whereas Dpad keys move focus and edit sliders.
@@ -67,9 +71,10 @@ class GamepadNavigation {
         NavPad raw;
         const SDL_GamepadButton buttons[] = {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
             SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
-            SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST};
-        const uint16_t masks[] = {1, 2, 4, 8, 0x1000, 0x2000};
-        for (int j = 0; j < 6; ++j) if (SDL_GetGamepadButton(pad, buttons[j])) raw.buttons |= masks[j];
+            SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST,
+            SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER};
+        const uint16_t masks[] = {1, 2, 4, 8, 0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200};
+        for (int j = 0; j < 10; ++j) if (SDL_GetGamepadButton(pad, buttons[j])) raw.buttons |= masks[j];
         raw.thumb_lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
         raw.thumb_ly = int16_t(std::clamp(-int(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY)), -32768, 32767));
         raw = Filter(ids[i], raw);

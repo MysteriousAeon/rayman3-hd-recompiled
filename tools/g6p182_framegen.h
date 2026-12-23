@@ -61,6 +61,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -77,14 +78,13 @@ enum class Mode : uint32_t {
 };
 
 inline bool Enabled() {
-  static const bool enabled = []() {
-    char buf[16]{};
-    DWORD n = GetEnvironmentVariableA("R3HD_EXP_FRAMEGEN", buf, sizeof(buf));
+  static r3hd_live::Presented<bool> enabled;  // G6-P221 (D-450)
+  return enabled.Get([]() {
+    const r3hd_live::Value fg = r3hd_live::Env("R3HD_EXP_FRAMEGEN");
     // G6-P196: a conflicting R3HD_EXP_FRAMEGEN_OUTPUT_FPS refuses the published path too.
-    return n == 1 && buf[0] == '1' &&
+    return fg.text() == "1" &&
            r3hd_rate::SelectHybridOutputFromEnv().kind != r3hd_rate::HybridOutput::kRefused;
-  }();
-  return enabled;
+  });
 }
 
 inline constexpr int kHybridSourceHz = 120;
@@ -106,10 +106,11 @@ inline uint32_t SelectHybridSourceX2(const char* fg, const char* output, const c
 }
 
 inline uint32_t HybridSourceX2() {
-  static const uint32_t x2 = SelectHybridSourceX2(
-      std::getenv("R3HD_EXP_FRAMEGEN"), std::getenv("R3HD_EXP_FRAMEGEN_OUTPUT_FPS"),
-      std::getenv("R3HD_EXP_NATIVE_FPS"), std::getenv("R3HD_EXP_NATIVE_120"));
-  return x2;
+  static r3hd_live::Presented<uint32_t> x2;  // G6-P221 (D-450)
+  return x2.Get([] {
+    const r3hd_rate::RateEnv env;
+    return SelectHybridSourceX2(env.fg.c_str(), env.output.c_str(), env.fps.c_str(), env.mode.c_str());
+  });
 }
 
 inline bool HybridEnabled() { return HybridSourceX2() != 0; }
@@ -119,13 +120,36 @@ inline double HybridSourceHz() { return double(HybridSourceX2()) * 0.5; }
 inline double HybridOutputHz() { return double(HybridSourceX2()); }
 
 inline bool HybridHiddenTest() {
-  static const bool enabled = [] {
+  static r3hd_live::Presented<bool> enabled;
+  return enabled.Get([] {
     const char* probe = std::getenv("R3HD_EXP_FRAMEGEN_HIDDEN_TEST");
     const char* hidden = std::getenv("R3HD_NONINTRUSIVE");
     return HybridEnabled() && hidden && std::strcmp(hidden, "1") == 0 &&
            probe && std::strcmp(probe, "1") == 0;
+  });
+}
+
+// G6-P228 (D-457): hidden runs only. A private desktop never makes a V-Sync present wait, so the guard would never act there.
+// R3HD_FG_TEST_SLOW="FROM:COUNT[,FROM:COUNT]" reports COUNT generated presents from the FROM-th on as 17 ms ones.
+inline bool SlowPresentTest(const char* spec, uint64_t n) {
+  while (spec && *spec) {
+    char* end = nullptr;
+    const uint64_t from = std::strtoull(spec, &end, 10);
+    if (end == spec || *end != ':') return false;
+    spec = end + 1;
+    const uint64_t count = std::strtoull(spec, &end, 10);
+    if (end == spec) return false;
+    if (n >= from && n - from < count) return true;
+    spec = *end == ',' ? end + 1 : nullptr;
+  }
+  return false;
+}
+inline const char* SlowPresentSpec() {
+  static const char* const spec = [] {
+    const char* hidden = std::getenv("R3HD_NONINTRUSIVE");
+    return hidden && std::strcmp(hidden, "1") == 0 ? std::getenv("R3HD_FG_TEST_SLOW") : nullptr;
   }();
-  return enabled;
+  return spec;
 }
 
 struct SourceFrame {
@@ -135,7 +159,8 @@ struct SourceFrame {
 };
 
 inline Mode SelectedMode() {
-  static const Mode mode = []() {
+  static r3hd_live::Presented<Mode> mode;
+  return mode.Get([]() {
     if (HybridEnabled()) return Mode::kFlow;
     char buf[32]{};
     DWORD n = GetEnvironmentVariableA("R3HD_EXP_FRAMEGEN_MODE", buf, sizeof(buf));
@@ -143,8 +168,7 @@ inline Mode SelectedMode() {
     if (std::strcmp(buf, "blend") == 0) return Mode::kBlend;
     if (std::strcmp(buf, "hold") == 0) return Mode::kHold;
     return Mode::kFlow;
-  }();
-  return mode;
+  });
 }
 
 inline const char* ModeName(Mode m) {
@@ -208,6 +232,10 @@ struct Summary {
 
 // Pure-CPU testable state machine for Policy F budget cooldown/backoff, sustained 60 Hz cadence lock,
 // closed-loop half-interval lead compensation, and V-Sync refresh guard.
+// D-457: with V-Sync a generated pair is two presents. A queue of one leaves no slack: a single late flip then blocks the
+// pair's second present until the next source frame replaces it, and every following pair is late as well.
+inline constexpr uint32_t kPairFrameLatency = 2;
+
 struct GuardState {
   static constexpr double kMaxSynthGpuBudgetUs = 10000.0;
   static constexpr uint32_t kCooldownStrike1 = 120;
@@ -218,6 +246,10 @@ struct GuardState {
   static constexpr uint32_t kCleanDecayMidpoints = 30;
   static constexpr int64_t kVsyncSlowThresholdUs = 11500;
   static constexpr uint32_t kVsyncSlowStrikes = 4;
+  // D-457: a trip pauses generation and probes again; only repeated trips without clean presents in between mean that the
+  // display really cannot show the generated rate.
+  static constexpr uint32_t kVsyncMaxTrips = 3;
+  static constexpr uint32_t kVsyncCleanPresents = 60;
   // G6-P186: Sustained 60 Hz cadence lock prevents isolated 16.7 ms Bink frames inside 30 FPS
   // cinematics from triggering spurious midpoints (36 FPS / 8.3 ms + 41.7 ms spikes).
   static constexpr int64_t kCadenceMinUs = 10000;
@@ -256,7 +288,33 @@ struct GuardState {
   double lead_us_ = 0.0;
 
   uint32_t vsync_slow_streak_ = 0;
+  uint32_t vsync_trips_ = 0;
+  uint32_t vsync_clean_ = 0;
+  uint32_t vsync_cooldown_ = 0;
   bool vsync_refresh_limited_ = false;
+
+  void ResetVsyncGuard() {
+    vsync_slow_streak_ = vsync_trips_ = vsync_clean_ = vsync_cooldown_ = 0;
+    vsync_refresh_limited_ = false;
+  }
+
+  // One present of a generated pair with V-Sync on. True when this one trips the guard.
+  bool RecordVsyncPair(int64_t us) {
+    if (vsync_refresh_limited_) return false;
+    if (us <= kVsyncSlowThresholdUs) {
+      vsync_slow_streak_ = 0;
+      if (++vsync_clean_ >= kVsyncCleanPresents) vsync_trips_ = 0;
+      return false;
+    }
+    if (++vsync_slow_streak_ < kVsyncSlowStrikes) return false;
+    vsync_slow_streak_ = vsync_clean_ = 0;
+    if (++vsync_trips_ >= kVsyncMaxTrips) {
+      vsync_refresh_limited_ = true;
+    } else {
+      vsync_cooldown_ = vsync_trips_ == 1 ? kCooldownStrike1 : kCooldownStrike3;
+    }
+    return true;
+  }
 
   void ResetCadenceLock() {
     cadence_streak_ = 0;
@@ -354,6 +412,10 @@ struct GuardState {
 
   bool CheckBudgetAndTick() {
     if (vsync_refresh_limited_) return false;
+    if (vsync_cooldown_ > 0) {
+      --vsync_cooldown_;
+      return false;
+    }
     if (budget_cooldown_ > 0) {
       --budget_cooldown_;
       return false;
@@ -363,19 +425,10 @@ struct GuardState {
 
   double GpuLimitUs() const { return hybrid_ ? source_period_us_ * 0.36 : kMaxSynthGpuBudgetUs; }
 
-  // Returns true if this call newly tripped vsync_refresh_limited_.
-  bool RecordPresentTiming(bool visible_ok, bool vsync_enabled, int64_t total_present_us) {
-    if (!vsync_enabled || !visible_ok || vsync_refresh_limited_) return false;
-    if (total_present_us > kVsyncSlowThresholdUs) {
-      ++vsync_slow_streak_;
-      if (vsync_slow_streak_ >= kVsyncSlowStrikes) {
-        vsync_refresh_limited_ = true;
-        return true;
-      }
-    } else {
-      vsync_slow_streak_ = 0;
-    }
-    return false;
+  // True when this call trips the guard. `generated`: the present showed a midpoint or its deferred original. Others say
+  // nothing about the display: right after a pause the waitable alone takes a whole source period (D-457).
+  bool RecordPresentTiming(bool visible_ok, bool vsync_enabled, bool generated, int64_t total_present_us) {
+    return vsync_enabled && visible_ok && generated && RecordVsyncPair(total_present_us);
   }
 };
 
@@ -390,6 +443,8 @@ class Engine {
 
   ~Engine() { Shutdown(); }
 
+  r3hd_live::FrameGenWatch watch_;  // G6-P228 (D-457)
+
   void InvalidateHistory() {
     CancelPacer();
     pending_orig_ = false;
@@ -402,6 +457,15 @@ class Engine {
   bool SkipRepaint(uint64_t seq) const {
     return HybridEnabled() && !failed_ && !was_occluded_ && has_prev_ &&
            seq == last_guest_seq_ && (!pending_orig_ || std::chrono::steady_clock::now() < pending_due_);
+  }
+
+  // G6-P221 (D-450): the guard is built around the source rate, which a live change can move. Called at each connection;
+  // the rate can only differ after a Shutdown(), so a resize keeps its guard.
+  void RearmGuard() {
+    const double hz = HybridEnabled() ? HybridSourceHz() : 60.0;
+    if (guard_.source_period_us_ == 1000000.0 / hz) return;
+    std::destroy_at(&guard_);
+    std::construct_at(&guard_, hz);
   }
 
   void Shutdown() {
@@ -422,8 +486,9 @@ class Engine {
     was_occluded_ = false;
     last_guest_seq_ = 0;
     guard_.ResetForResolutionChange();
-    guard_.vsync_slow_streak_ = 0;
-    guard_.vsync_refresh_limited_ = false;
+    guard_.ResetVsyncGuard();
+    watch_.Reset();
+    r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kOff);
   }
 
   // G6-P184: Prewarm precompiled DXBC compute PSOs off the presentation critical path
@@ -466,8 +531,9 @@ class Engine {
 
   // Called on UI thread immediately after swap_chain->Present().
   // Handles device loss, occluded->visible Alt-Tab recovery, and V-Sync 60 Hz refresh mismatch.
-  // Returns true if V-Sync refresh limitation just tripped (for one-time logging).
+  // Returns true when the V-Sync guard trips (for logging); IsVsyncLimited() tells a pause from the lasting limit.
   bool NotifyPresentResult(HRESULT hr, int64_t present_call_us, int64_t wait_us, bool vsync_enabled) {
+    const bool generated = current_present_is_mid_ || current_present_is_deferred_orig_;
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
       CancelPacer();
       pending_orig_ = false;
@@ -478,6 +544,11 @@ class Engine {
     }
     if (SUCCEEDED(hr)) {
       const auto p_now = std::chrono::steady_clock::now();
+      recent_presents_[recent_present_count_++ % recent_presents_.size()] = {
+          current_present_is_mid_ ? 'm' : current_present_is_deferred_orig_ ? 'o' : 'p', present_call_us, wait_us,
+          has_last_present_return_
+              ? std::chrono::duration_cast<std::chrono::microseconds>(p_now - last_present_return_).count()
+              : 0};
       if (present_call_us >= 0) present_call_samples_.push_back(present_call_us);
       last_present_call_us_ = present_call_us;
       last_present_return_ = p_now;
@@ -497,6 +568,8 @@ class Engine {
       current_present_is_mid_ = false;
       current_present_is_deferred_orig_ = false;
     }
+    if (generated && SlowPresentSpec() && SlowPresentTest(SlowPresentSpec(), generated_presents_++))
+      return guard_.RecordPresentTiming(true, vsync_enabled, true, 17000);
     if (hr == DXGI_STATUS_OCCLUDED) {
       ++occluded_count_;
       // The approved private desktop can submit work but has no display retirement.
@@ -517,13 +590,26 @@ class Engine {
         has_last_mid_present_ = false;
         guard_.ResetCadenceLock();
       }
-      return guard_.RecordPresentTiming(true, vsync_enabled, present_call_us + wait_us);
+      return guard_.RecordPresentTiming(true, vsync_enabled, generated, present_call_us + wait_us);
     }
     return false;
   }
 
   bool IsBudgetLocked() const { return guard_.budget_locked_; }
   bool IsVsyncLimited() const { return guard_.vsync_refresh_limited_; }
+
+  // The presents before a guard trip, oldest first: kind (m midpoint, o its original, p plain):call+wait/interval in us.
+  std::string RecentPresents() const {
+    std::string out;
+    const size_t n = recent_presents_.size();
+    for (size_t i = recent_present_count_ > n ? recent_present_count_ - n : 0; i < recent_present_count_; ++i) {
+      const auto& p = recent_presents_[i % n];
+      if (!out.empty()) out += ' ';
+      out += p.kind;
+      out += ':' + std::to_string(p.call_us) + '+' + std::to_string(p.wait_us) + '/' + std::to_string(p.interval_us);
+    }
+    return out;
+  }
 
   // Called on UI thread inside D3D12Presenter::PaintAndPresentImpl.
   // Returns the effective R10G10B10A2_UNORM resource (in PIXEL_SHADER_RESOURCE state)
@@ -536,6 +622,7 @@ class Engine {
       const std::function<void()>& await_gpu_idle, bool& summary_ready_out, Summary& summary_out) {
     summary_ready_out = false;
     const bool hybrid = HybridEnabled();
+    if (failed_ && (Enabled() || hybrid)) r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kFailed);
     if ((!Enabled() && !hybrid) || failed_ || !guest_output) return nullptr;
     const uint64_t guest_seq = source.sequence;
     const auto cpu_start = std::chrono::steady_clock::now();
@@ -669,6 +756,8 @@ class Engine {
       cl->ResourceBarrier(2, bs_back);
     }
 
+    r3hd_live::ReportFrameGen(watch_.Source(scene_ok && cadence_ok && budget_ok, guard_.vsync_refresh_limited_,
+                                            guard_.vsync_cooldown_ > 0, guard_.budget_cooldown_ > 0));
     if (!scene_ok || !cadence_ok || !budget_ok) {
       if (has_prev_ && !cadence_ok) ++mid_skipped_cadence_;
       if (cadence_ok && !budget_ok) ++mid_skipped_budget_;
@@ -1625,6 +1714,13 @@ class Engine {
   int64_t last_present_call_us_ = -1;
   std::chrono::steady_clock::time_point last_present_return_{};
   bool has_last_present_return_ = false;
+  struct RecentPresent {
+    char kind;
+    int64_t call_us, wait_us, interval_us;
+  };
+  std::array<RecentPresent, 12> recent_presents_{};
+  size_t recent_present_count_ = 0;
+  uint64_t generated_presents_ = 0;  // counted for SlowPresentTest only
   uint32_t cadence_events_logged_ = 0;
   static constexpr uint32_t kMaxCadenceEvents = 48;
 

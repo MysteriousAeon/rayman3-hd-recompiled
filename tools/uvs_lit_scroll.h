@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 #include <vector>
 
 namespace uvslit {
@@ -47,8 +48,8 @@ constexpr Plan kVertexPlan = {120, kVertexEdits, sizeof(kVertexEdits) / sizeof(E
 // "applied" selects the correction; anything else, or no variable, is the title's own behaviour.
 inline bool Selected(const char* value) { return value && std::strcmp(value, "applied") == 0; }
 inline bool Enabled() {
-  static const bool on = Selected(std::getenv("R3HD_LIT_UV_SCROLL"));
-  return on;
+  static r3hd_live::Cached<bool> on;
+  return on.Get([] { return Selected(r3hd_live::Env("R3HD_LIT_UV_SCROLL").c_str()); });
 }
 
 constexpr uint32_t ByteSwap(uint32_t v) {

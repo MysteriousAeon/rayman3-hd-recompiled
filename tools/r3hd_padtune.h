@@ -30,11 +30,13 @@
 // (percent, default 30), R3HD_PAD_CAMERA = 20 .. 100 (percent, default 100). Read once per process.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 
 namespace r3hd_padtune {
 
@@ -131,7 +133,7 @@ inline int DutyFor(int percent) {
 
 // The camera's horizontal stick time, per guest user (D-325: a pad is a guest user of its own).
 class CameraTurn {
-  int duty_;  // per mille of a push's polls that carry it; 1000 = all (the original)
+  std::atomic<int> duty_;  // per mille of a push's polls that carry it; 1000 = all (the original)
   int sweep_[32] = {};
   int sweep_n_ = 0, sweep_i_ = 0;
   int acc_[kUsers] = {};
@@ -151,6 +153,9 @@ class CameraTurn {
     }
   }
   int Duty() const { return duty_; }
+  // G6-P221 (D-450): a new camera speed from the next poll on. The running share keeps its place, so a held push
+  // neither jumps nor stops.
+  void SetPercent(int percent) { duty_ = percent >= 100 ? 1000 : DutyFor(percent); }
 
   // One guest poll of `user`: the guest right stick's horizontal value to send. live = gameplay and not Look Mode.
   int16_t Apply(uint32_t user, int16_t rx, bool live) {
@@ -180,11 +185,15 @@ inline std::string Describe(const Config& c) {
          " camera=" + std::to_string(c.camera);
 }
 
-// The configuration of this process: read once.
+// The configuration in force: the launch one, or the one chosen while the game runs (G6-P221).
 inline const Config& Get() {
-  static const Config config = Config::Parse(std::getenv("R3HD_PAD_LEFT_DEADZONE"),
-                                             std::getenv("R3HD_PAD_RIGHT_DEADZONE"), std::getenv("R3HD_PAD_CAMERA"));
-  return config;
+  static r3hd_live::Cached<Config> config;
+  return config.Get([] {
+    const r3hd_live::Value left = r3hd_live::Env("R3HD_PAD_LEFT_DEADZONE");
+    const r3hd_live::Value right = r3hd_live::Env("R3HD_PAD_RIGHT_DEADZONE");
+    const r3hd_live::Value camera = r3hd_live::Env("R3HD_PAD_CAMERA");
+    return Config::Parse(left.c_str(), right.c_str(), camera.c_str());
+  });
 }
 
 
@@ -205,6 +214,7 @@ inline CameraTurn& Camera() {
     return true;
   }();
   (void)swept;
+  if (!ScheduleTest() || !std::getenv("R3HD_PADTUNE_TEST_DUTY")) camera.SetPercent(Get().camera);
   return camera;
 }
 

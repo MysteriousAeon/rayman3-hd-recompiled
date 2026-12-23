@@ -211,6 +211,8 @@ class Policy {
   void FailedLight() { light_ok_ = false, light_custom_ = false; }
   void FailedTrigger() { trigger_ok_ = false, trigger_on_ = false; }
   bool TriggerOn() const { return trigger_on_; }
+  // G6-P221 (D-450): the resistance moved to the other trigger; the next step arms it there.
+  void ForgetTrigger() { trigger_on_ = trigger_known_ = false; }
   bool LightCustom() const { return light_custom_; }
   // Wrote the light bar during this attachment: SDL's color_set then stays on the last colour written, and SDL
   // repeats that colour itself when it renumbers the pads.

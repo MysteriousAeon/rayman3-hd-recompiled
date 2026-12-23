@@ -131,6 +131,10 @@ rem G6-P210 (D-437): native 16:10 aspect ratio support (auto on 16:10 surfaces; 
 python tools\g6p210_aspect_patch.py || exit /b 1
 rem G6-P215: probe RenderDoc only when already loaded (RTLD_NOLOAD / GetModuleHandleExW).
 python tools\g6p215_renderdoc_noload_patch.py || exit /b 1
+rem G6-P218 (D-447): XMA streams start at the guest's subframe and play to their end (R3HD_XMA_STREAM_END=legacy: SDK behaviour).
+python tools\g6p218_xma_stream_end_patch.py || exit /b 1
+rem G6-P221 (D-450): settings that change while the game runs (last; installs r3hd_live.h for the consumers above).
+python tools\g6p221_live_settings_patch.py || exit /b 1
 rem M29 (D-066): the binaries carry no absolute path of the build machine. Source paths (__FILE__, debug info) are
 rem written relative to the repository and the PDB reference is the file name only. A repository path with a space
 rem cannot be one compiler argument inside CMAKE_*_FLAGS, so there the map is left out (the binaries then keep it).
@@ -250,6 +254,7 @@ python tools\m44_regression.py || exit /b 1
 python tools\m45_regression.py --build-tree || exit /b 1
 python tools\m46_lgpl.py check --build-tree || exit /b 1
 python tools\m49_regression.py || exit /b 1
+python tools\g6p191_native120_unit.py || exit /b 1
 python tools\r3hd_modkit.py selftest || exit /b 1
 python tools\r3hd_bundled_mods.py selftest || exit /b 1
 call tools\build_discord_test.bat || exit /b 1
@@ -264,6 +269,9 @@ python tools\r3hd_pcset_regression.py || exit /b 1
 call tools\build_button_prompt_test.bat || exit /b 1
 python tools\button_prompt_module_test.py --bin private\work\rex\out\build\win-amd64-release || exit /b 1
 python tools\button_prompt_settings_test.py || exit /b 1
+python tools\button_prompt_bundle_test.py || exit /b 1
+python tools\mod_prompt_precedence_test.py || exit /b 1
+python tools\g6p220_glyphs_regression.py || exit /b 1
 call tools\build_swirl_test.bat || exit /b 1
 call tools\build_beam_test.bat || exit /b 1
 call tools\build_display_vsync_test.bat || exit /b 1
@@ -286,5 +294,6 @@ python tools\g6p208_vulkan_scale32_regression.py || exit /b 1
 python tools\g6p210_aspect_regression.py || exit /b 1
 python tools\g6p211_subtitle_bg_regression.py || exit /b 1
 python tools\g6p215_renderdoc_regression.py || exit /b 1
+python tools\g6p218_seamless_loops_regression.py || exit /b 1
 echo M8_BUILD_OK
 exit /b 0

@@ -57,7 +57,8 @@ struct NativeFpsConfig {
 };
 
 inline bool IsFrameGenEnvActive() {
-  const char* fg = std::getenv("R3HD_EXP_FRAMEGEN");
+  const r3hd_live::Value env = r3hd_live::Env("R3HD_EXP_FRAMEGEN");
+  const char* fg = env.c_str();
   if (!fg || !fg[0]) return false;
   return std::strcmp(fg, "1") == 0 || std::strcmp(fg, "on") == 0 ||
          std::strcmp(fg, "true") == 0 || std::strcmp(fg, "ON") == 0;
@@ -128,8 +129,9 @@ inline NativeFpsConfig ResolveNativeFpsConfig() {
 }
 
 inline NativeFpsConfig ResolveLegacyNativeFpsConfig() {
-  const char* fps_env = std::getenv("R3HD_EXP_NATIVE_FPS");
-  const char* mode_env = std::getenv("R3HD_EXP_NATIVE_120");
+  const r3hd_rate::RateEnv env;
+  const char* fps_env = env.fps.c_str();
+  const char* mode_env = env.mode.c_str();
   const bool mode_unset = (!mode_env || !mode_env[0] || std::strcmp(mode_env, "0") == 0 ||
                            std::strcmp(mode_env, "off") == 0);
   const bool mode_sim = (!mode_unset && (std::strcmp(mode_env, "sim_floor") == 0 ||
@@ -190,9 +192,11 @@ inline bool UnlimitedVblankSleepOnlyFor(const NativeFpsConfig& cfg, const char* 
 }
 
 inline bool UnlimitedVblankSleepOnly() {
-  static const bool on = UnlimitedVblankSleepOnlyFor(
-      ResolveNativeFpsConfig(), std::getenv("R3HD_EXP_NATIVE_UNLIMITED_VBLANK_SPIN"));
-  return on;
+  static r3hd_live::Presented<bool> on;  // G6-P221 (D-450)
+  return on.Get([] {
+    return UnlimitedVblankSleepOnlyFor(ResolveNativeFpsConfig(),
+                                       std::getenv("R3HD_EXP_NATIVE_UNLIMITED_VBLANK_SPIN"));
+  });
 }
 
 #if defined(_WIN32)
@@ -312,13 +316,13 @@ inline PullInState& PullIn() {
 
 // Capped native modes only (includes the hybrid frame-generation source).
 inline bool PullInEnabled() {
-  static const bool on = [] {
+  static r3hd_live::Presented<bool> on;  // G6-P221 (D-450)
+  return on.Get([] {
     const char* e = std::getenv("R3HD_EXP_NATIVE_VBLANK_PULLIN");
     if (e && (std::strcmp(e, "0") == 0 || std::strcmp(e, "off") == 0)) return false;
     const NativeFpsConfig cfg = ResolveNativeFpsConfig();
     return cfg.active && !cfg.unlimited && !cfg.refused_conflict;
-  }();
-  return on;
+  });
 }
 
 inline uint32_t VblankRateX2() {
@@ -371,7 +375,8 @@ inline void CpWaitBegin() {
   }
 }
 inline void CpWaitEnd() {
-  if (!PullInEnabled()) return;
+  // A wait that began before a live change ends here too, so the waiting mark never outlives its mode.
+  if (!PullInEnabled() && !PullIn().cp_waiting.load(std::memory_order_relaxed)) return;
   PullIn().OnWaitEnd();
 }
 

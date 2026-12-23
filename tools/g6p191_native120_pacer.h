@@ -179,22 +179,19 @@ inline int64_t DefaultSpinForHz(double /*hz*/) {
 
 #if !defined(REX_LOGGING_H_STUB)
 
+// The override is fixed for the process; the default follows the rate, which a live change can move (G6-P221).
+inline int64_t PacerOverrideUs(const char* name) {
+  const char* e = std::getenv(name);
+  return e && e[0] ? int64_t(std::clamp<long>(std::atol(e), 0, 2000)) : -1;
+}
 inline int64_t PacerHeadroomUs(double hz) {
-  static const int64_t v = [hz]() {
-    const char* e = std::getenv("R3HD_NATIVE120_PACE_HEADROOM_US");
-    if (!e || !e[0]) return DefaultHeadroomForHz(hz);
-    return int64_t(std::clamp<long>(std::atol(e), 0, 2000));
-  }();
-  return v;
+  static const int64_t v = PacerOverrideUs("R3HD_NATIVE120_PACE_HEADROOM_US");
+  return v < 0 ? DefaultHeadroomForHz(hz) : v;
 }
 
 inline int64_t PacerSpinUs(double hz) {
-  static const int64_t v = [hz]() {
-    const char* e = std::getenv("R3HD_NATIVE120_PACE_SPIN_US");
-    if (!e || !e[0]) return DefaultSpinForHz(hz);
-    return int64_t(std::clamp<long>(std::atol(e), 0, 2000));
-  }();
-  return v;
+  static const int64_t v = PacerOverrideUs("R3HD_NATIVE120_PACE_SPIN_US");
+  return v < 0 ? DefaultSpinForHz(hz) : v;
 }
 
 #if defined(_WIN32)
@@ -264,7 +261,13 @@ class PresentPacer {
   static constexpr size_t kWindow = 600;
 
   void PaceBeforePresent(int sync_interval) {
-    static const NativeFpsConfig cfg = ResolveNativeFpsConfig();
+    // G6-P221 (D-450): follows the presenter; a new choice starts from an unlocked state.
+    static r3hd_live::Presented<NativeFpsConfig> configured;
+    const NativeFpsConfig& cfg = configured.Get([] { return ResolveNativeFpsConfig(); });
+    if (&cfg != cfg_) {
+      if (cfg_) state_ = PacerState{};
+      cfg_ = &cfg;
+    }
     // Completely inert in 60 Hz, FrameGen, and Unlimited modes (Unlimited never inserts waits).
     if (!cfg.active || cfg.unlimited || cfg.target_fps <= 60) return;
     const double hz = double(cfg.target_x2) * 0.5;  // G6-P196: exact half-FPS target
@@ -333,6 +336,7 @@ class PresentPacer {
   int64_t freq_ = 0;
 #endif
   PacerState state_;
+  const NativeFpsConfig* cfg_ = nullptr;
   std::array<int32_t, kWindow> waits_{};
   std::array<int32_t, kWindow> slacks_{};
   size_t used_ = 0;

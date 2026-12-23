@@ -130,7 +130,7 @@ int main() {
     for (int p = 1; p <= 100; ++p) round &= r3hd_pcset::SensitivityPercent(r3hd_pcset::SensitivityScale(p)) == p;
     check("sensitivity percent round-trips 1..100", round);
     check("live settings", r3hd_pcset::IsLive("display") && r3hd_pcset::IsLive("mouse_buttons") &&
-                               !r3hd_pcset::IsLive("render_scale") && !r3hd_pcset::IsLive("window_size"));
+                               !r3hd_pcset::IsLive("render_scale") && r3hd_pcset::IsLive("window_size"));  // G6-P221
     check("quoting", r3hd_pcset::Quote(L"C:\\a b\\") == L"\"C:\\a b\\\\\"" && r3hd_pcset::Quote(L"x\"y") == L"\"x\\\"y\"");
   }
 

@@ -76,41 +76,65 @@ int main() {
     CHECK(g.CheckBudgetAndTick(), "admitted again after resolution change");
   }
 
-  // 5. V-Sync 60 Hz refresh mismatch (Present+wait > 11.5 ms for 4 consecutive visible frames)
+  // 5. V-Sync guard (Present + wait > 11.5 ms for 4 consecutive generated frames); D-457: a trip is a pause, not a latch
   {
     GuardState g{};
-    // 120 Hz V-Sync (~8.3 ms) never trips
-    for (int i = 0; i < 10; ++i) {
-      CHECK(!g.RecordPresentTiming(true, true, 8350), "120 Hz V-Sync does not trip");
+    const auto present = [&g](int64_t us, bool visible = true, bool vsync = true, bool generated = true) {
+      return g.RecordPresentTiming(visible, vsync, generated, us);
+    };
+    const auto pause = [&g] {
+      uint32_t n = 0;
+      while (n < 10000 && !g.CheckBudgetAndTick()) ++n;
+      return n;
+    };
+    for (int i = 0; i < 10; ++i) CHECK(!present(8350), "120 Hz V-Sync does not trip");
+    for (int i = 0; i < 10; ++i) CHECK(!present(16667, false), "occluded frames do not trip");
+    for (int i = 0; i < 10; ++i) CHECK(!present(16667, true, false), "V-Sync Off does not trip");
+    for (int i = 0; i < 10; ++i) CHECK(!present(18426, true, true, false), "presents without generation do not trip");
+    CHECK(g.CheckBudgetAndTick(), "still admitted");
+
+    for (int i = 0; i < 3; ++i) CHECK(!present(16600), "3 slow frames do not trip");
+    CHECK(!present(8200), "a fast frame resets the streak");
+    for (int i = 0; i < 3; ++i) CHECK(!present(16600), "3 more slow frames do not trip");
+    CHECK(present(16600), "the 4th consecutive slow frame trips");
+    CHECK(!g.vsync_refresh_limited_ && !g.CheckBudgetAndTick(), "the first trip only pauses");
+    CHECK(pause() == GuardState::kCooldownStrike1 - 1, "for 120 source frames");
+    for (uint32_t i = 0; i < GuardState::kVsyncCleanPresents; ++i) CHECK(!present(8350), "generation is back");
+    CHECK(g.vsync_trips_ == 0, "clean presents forget the trip");
+
+    // A display that cannot show the rate: every probe trips; the third one is final until the next connection.
+    for (uint32_t trip = 1; trip <= GuardState::kVsyncMaxTrips; ++trip) {
+      for (int i = 0; i < 3; ++i) CHECK(!present(16600), "60 Hz slow");
+      CHECK(present(16600), "60 Hz trips");
+      CHECK(g.vsync_refresh_limited_ == (trip == GuardState::kVsyncMaxTrips), "limited at the third trip only");
+      if (trip < GuardState::kVsyncMaxTrips) {
+        CHECK(pause() == (trip == 1 ? GuardState::kCooldownStrike1 : GuardState::kCooldownStrike3), "growing pause");
+      }
     }
-    CHECK(!g.vsync_refresh_limited_, "not limited at 120 Hz");
+    CHECK(pause() == 10000 && !present(16600), "limited: no more probes or reports");
+    g.ResetVsyncGuard();
+    CHECK(g.CheckBudgetAndTick(), "a new connection starts over");
+  }
 
-    // Occluded frames never trip V-Sync mismatch
-    for (int i = 0; i < 10; ++i) {
-      CHECK(!g.RecordPresentTiming(false, true, 16667), "occluded frames do not trip");
-    }
-    CHECK(!g.vsync_refresh_limited_, "not limited while occluded");
+  // 5b. Attended failure of 2026-12-22 (E-732): after one source frame without a midpoint every present waited 14..18 ms;
+  // the fourth turned generation off for the rest of the session. Plain presents must not count, a trip must not last.
+  {
+    r3hd_fg::Engine eng;
+    for (int i = 0; i < 8; ++i) CHECK(!eng.NotifyPresentResult(S_OK, 543, 17883, true), "plain frames after a resume do not trip");
+    CHECK(!eng.IsVsyncLimited(), "generation stays available");
+    const std::string recent = eng.RecentPresents();
+    CHECK(recent.rfind("p:543+17883/0 p:543+17883/", 0) == 0, "a trip can name the presents before it");
+    CHECK(r3hd_fg::kPairFrameLatency == 2, "a generated pair fits the V-Sync queue");
+    eng.Shutdown();
+  }
 
-    // V-Sync Off never trips even on slow Present
-    for (int i = 0; i < 10; ++i) {
-      CHECK(!g.RecordPresentTiming(true, false, 16667), "V-Sync Off does not trip");
-    }
-    CHECK(!g.vsync_refresh_limited_, "not limited with V-Sync Off");
-
-    // 3 slow visible V-Sync frames + 1 fast frame resets streak
-    CHECK(!g.RecordPresentTiming(true, true, 16600), "slow 1");
-    CHECK(!g.RecordPresentTiming(true, true, 16600), "slow 2");
-    CHECK(!g.RecordPresentTiming(true, true, 16600), "slow 3");
-    CHECK(!g.RecordPresentTiming(true, true, 8200), "fast resets streak");
-    CHECK(!g.vsync_refresh_limited_, "still not limited after streak reset");
-
-    // 4 consecutive slow visible V-Sync frames trip vsync_refresh_limited_
-    CHECK(!g.RecordPresentTiming(true, true, 16600), "60 Hz slow 1");
-    CHECK(!g.RecordPresentTiming(true, true, 16600), "60 Hz slow 2");
-    CHECK(!g.RecordPresentTiming(true, true, 16600), "60 Hz slow 3");
-    CHECK(g.RecordPresentTiming(true, true, 16600), "60 Hz slow 4 trips mismatch guard");
-    CHECK(g.vsync_refresh_limited_, "vsync_refresh_limited_ active");
-    CHECK(!g.CheckBudgetAndTick(), "synthesis skipped when V-Sync refresh limited");
+  // 5c. The hidden-run hook: exact ranges, nothing for a malformed or missing one.
+  {
+    const char* spec = "10:4,20:12";
+    CHECK(!r3hd_fg::SlowPresentTest(spec, 9) && r3hd_fg::SlowPresentTest(spec, 10) && r3hd_fg::SlowPresentTest(spec, 13), "first range");
+    CHECK(!r3hd_fg::SlowPresentTest(spec, 14) && r3hd_fg::SlowPresentTest(spec, 31) && !r3hd_fg::SlowPresentTest(spec, 32), "second range");
+    CHECK(!r3hd_fg::SlowPresentTest(nullptr, 0) && !r3hd_fg::SlowPresentTest("5", 5) && !r3hd_fg::SlowPresentTest("x:1", 0), "no range");
+    CHECK(!r3hd_fg::SlowPresentSpec(), "never without a hidden run");
   }
 
   // 6. Engine NotifyPresentResult device loss & occlusion recovery

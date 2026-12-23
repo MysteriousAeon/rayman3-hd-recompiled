@@ -50,6 +50,7 @@ struct PadOutput {
   bool bluetooth = false;
   uint32_t light_writes = 0, light_restores = 0, trigger_writes = 0;
   bool light_failed_logged = false, trigger_failed_logged = false;
+  bool trigger_side = false;  // the side the last trigger report went to (true: L2)
   // D-141 / E-332: the controller speaker's audio route as this pad last received it.
   uint32_t route_seen = 0, route_writes = 0;
   bool routed = false, route_failed_logged = false;
@@ -83,10 +84,11 @@ inline void StepRoute(SDL_Gamepad* pad, PadOutput& o) {
 }
 
 // One trigger effect (EffectBlock): R2's, or L2's when the controller map exchanges the triggers (D-116), so the
-// resistance is on the trigger that locks on; the side is fixed for the process, so a release clears the same one.
-inline bool SendTrigger(SDL_Gamepad* pad, const Trigger& t) {
+// resistance is on the trigger that locks on. G6-P221: the map can change while the game runs, so the side of the
+// last report is kept and Step clears it before the other side is armed.
+inline bool SendTrigger(SDL_Gamepad* pad, const Trigger& t, bool left) {
   uint8_t block[47];
-  EffectBlock(t, r3hd_padmap::Get().TriggersSwapped(), block);
+  EffectBlock(t, left, block);
   return SDL_SendGamepadEffect(pad, block, sizeof(block));
 }
 
@@ -107,7 +109,7 @@ inline void Apply(SDL_Gamepad* pad, PadOutput& o, const Output& out) {
     }
   }
   if (out.send_trigger) {
-    if (SendTrigger(pad, out.trigger)) {
+    if (SendTrigger(pad, out.trigger, o.trigger_side)) {
       if (o.trigger_writes++ == 0) REXLOG_INFO("R3HD dualsense trigger=written first=1");
     } else {
       o.policy.FailedTrigger();
@@ -130,6 +132,11 @@ void Step(Pad& pad, const std::vector<Pad>& all, int player_index, bool input_ac
   static std::atomic<bool> logged{false};
   if (s.trigger && !logged.exchange(true)) {
     REXLOG_INFO("R3HD dualsense trigger_strength={} force={}", s.trigger_strength, TriggerForce(s));
+  }
+  if (const bool side = r3hd_padmap::Get().TriggersSwapped(); side != o.trigger_side) {
+    if (o.policy.TriggerOn()) SendTrigger(pad.sdl, ClearTrigger(), o.trigger_side);
+    o.policy.ForgetTrigger();
+    o.trigger_side = side;
   }
   Device d;
   d.attached = true;

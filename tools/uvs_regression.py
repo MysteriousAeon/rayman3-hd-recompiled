@@ -68,7 +68,7 @@ if len(edits) == 3:
     m23 = read(ROOT / "tools/m23_water_layers.h")
     check("0xA0030B00u" in m23 and (new ^ 0xA0030B00) == 0x00000100,
           "same encoding as the M23 `add ..., c11` apart from the constant index")
-check('std::strcmp(value, "applied") == 0' in header and 'std::getenv("R3HD_LIT_UV_SCROLL")' in header,
+check('std::strcmp(value, "applied") == 0' in header and 'Selected(r3hd_live::Env("R3HD_LIT_UV_SCROLL").c_str())' in header,
       "selected only by R3HD_LIT_UV_SCROLL=applied")
 check("Corrected(" in header and "return {};" in header, "unexpected microcode is drawn as issued")
 

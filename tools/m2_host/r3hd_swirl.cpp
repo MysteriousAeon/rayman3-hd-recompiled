@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <rex/logging.h>
+#include <rex/r3hd_live.h>
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 
@@ -15,7 +16,10 @@ extern "C" void sub_8231A6E0(PPCContext&, uint8_t*);
 extern "C" void sub_821D1BE8(PPCContext&, uint8_t*);
 
 namespace {
-bool Enabled() { static const bool on = r3hd::swirl::Enabled(std::getenv("R3HD_POWER_SWIRL")); return on; }
+bool Enabled() {  // G6-P221 (D-450): asked at every submission, so a live change acts on the next one
+  static r3hd_live::Cached<bool> on;
+  return on.Get([] { return r3hd::swirl::Enabled(r3hd_live::Env("R3HD_POWER_SWIRL").c_str()); });
+}
 bool Trace() { static const bool on = [] { auto p = std::getenv("R3HD_SWIRL_TRACE"); return p && !std::strcmp(p,"1"); }(); return on; }
 uint32_t Load(const uint8_t* base, uint32_t a) { uint32_t v; std::memcpy(&v,base+a,4); return __builtin_bswap32(v); }
 void Store(uint8_t* base, uint32_t a, uint32_t v) { v=__builtin_bswap32(v); std::memcpy(base+a,&v,4); }

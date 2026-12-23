@@ -75,6 +75,7 @@ def main():
         print("DISPLAY_VSYNC_CHECK FAIL no swap-chain mode line (unpatched build?)")
         return 2
     fails = []
+    latencies = ("1", "2") if "R3HD_FG active=1" in text else ("1",)  # D-457: a generated pair is two presents
     for tid, mode, flags, tearing, interval, pflags, latency, hr, waitable, implicit in modes:
         flags, pflags, interval = int(flags, 16), int(pflags, 16), int(interval)
         if mode != a.expect:
@@ -86,7 +87,7 @@ def main():
         else:
             if interval != 1 or pflags != 0:
                 fails.append(f"on: Present({interval}, 0x{pflags:X})")
-            if not flags & SC_WAITABLE or latency != "1" or waitable != "1" or hr != "00000000":
+            if not flags & SC_WAITABLE or latency not in latencies or waitable != "1" or hr != "00000000":
                 fails.append(f"on: latency object sc=0x{flags:X} latency={latency} hr={hr} waitable={waitable}")
             if implicit != "1":
                 fails.append("on: implicit V-Sync not reported")

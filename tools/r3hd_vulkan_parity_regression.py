@@ -56,7 +56,8 @@ def main() -> int:
                 "g6p127_crown_blend_patch.py", "g6p89_scale32_patch.py", "g6p182_framegen_patch.py",
                 "g6p190_diag_runtime_patch.py", "g6p191_native120_patch.py", "g6p202_texture_replace_patch.py",
                 "g6p206_vulkan_modern_patch.py", "g6p208_vulkan_scale32_patch.py", "g6p209_framegen_vulkan_patch.py",
-                "g6p210_aspect_patch.py", "g6p215_renderdoc_noload_patch.py"]
+                "g6p210_aspect_patch.py", "g6p215_renderdoc_noload_patch.py",
+                "g6p218_xma_stream_end_patch.py", "g6p221_live_settings_patch.py"]
     tail = [c.split("\\")[1].split()[0] for c in chain[-len(expected_tail):]]
     if tail != expected_tail:
         fails.append(f"chain tail {tail}")

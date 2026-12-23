@@ -269,6 +269,8 @@ def glyph_overrides(src: dict, base: Path) -> list:
             if ly.pop("breve", None):
                 ly["bitmap"] = list(breve)
         out.append(o)
+    if doc.get("release"):   # D-449: letters of the game's font given up for these glyphs
+        out.append({"type": "glyph-release", "chars": doc["release"]})
     return out
 
 
@@ -364,7 +366,7 @@ def cmd_check(paths, source: Path, include=("approved",), src=None):
     recs = list(font["ray"])
     for o in m["overrides"]:
         if o["type"] == "glyph":
-            recs[rm.GLYPH_CODES[o["char"]]] = (0, 0, o["height"], o["width"], 1, o["descent"], 0, 1)
+            recs[glyphs[o["char"]]] = (0, 0, o["height"], o["width"], 1, o["descent"], 0, 1)
     moved = 0
     texts = [o for o in m["overrides"] if o["type"] == "text"]
     subs = [o for o in m["overrides"] if o["type"] == "subtitle"]
@@ -482,7 +484,7 @@ def cmd_preview(paths, source: Path, out: Path, ids):
             if what.endswith("#base"):
                 b0 = data
             elif what.startswith("glyph ") and what.endswith(f"@{rm.FONT['fontray'][0]:#x}"):
-                recs[rm.GLYPH_CODES[what.split()[1][0]]] = struct.unpack(">6H2B", data)
+                recs[rm.glyph_chars(m)[what.split()[1][0]]] = struct.unpack(">6H2B", data)
     atlas = rm.decode_level(w, h, rm.level_rows((b0, b1), rm.layout(w, h, fmt)[2][0], fmt), fmt)
     glyphs = rm.glyph_chars(m)
     order = sorted(src["strings"], key=sid_key)

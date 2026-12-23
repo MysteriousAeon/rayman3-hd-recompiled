@@ -52,14 +52,18 @@ consts = dict(re.findall(r"constexpr uint32_t (k\w+) = (0x[0-9A-F]+);", header))
 check(consts.get("kRestriction") == "0x82837348" and consts.get("kGuardAddress") == "0x8212F1F4",
       "header: restriction word and guard address")
 check("kGuard[2] = {0x3D608283u, 0x816B7348u}" in header, "header: guard = lis r11,-0x7d7d ; lwz r11,0x7348(r11)")
-check('std::strcmp(value, "all") == 0' in header and 'std::getenv("R3HD_GAMEPLAY_SUBTITLES")' in header,
+check('std::strcmp(value, "all") == 0' in header and 'r3hd_live::Env("R3HD_GAMEPLAY_SUBTITLES")' in header,
       "header: only R3HD_GAMEPLAY_SUBTITLES=all selects it")
-check(header.count("write(") == 1 and "write(kRestriction, 0u);" in header and header.count("std::memcpy(guest_base") == 1,
-      "header: one guest store, 0 into the restriction word")
+check(header.count("write(") == 1 and "write(kRestriction, 0u);" in header and header.count("std::memcpy(guest_base") == 2
+      and "if (s.zeroed && LoadBE(guest_base, kRestriction) == 0) {" in header and "const uint32_t one = 0x01000000u;" in header,
+      "header: one guest store, 0 into the restriction word; turned off live, only a word it zeroed gets its 1 back")
 check("if (value == 0) return Result::kKept;" in header and "if (value != 1) return Result::kRefusedValue;" in header,
       "header: stores only over the image's value 1; another value refuses")
-check("if (!Enabled()) return;" in header and "if (s.done) return;" in header, "header: off = nothing; a refusal is final")
-check("s.applied++ == 0 && log" in header, "header: one applied line per process, never per frame")
+off = header.split("if (!Enabled()) {", 1)[1].split("\n  }\n", 1)[0]
+check(off.count("std::memcpy") == 1 and off.index("if (s.zeroed") < off.index("std::memcpy") and off.rstrip().endswith("return;")
+      and "if (s.done) return;" in header, "header: off = nothing without an earlier store of its own; a refusal is final")
+check("const bool first = !s.zeroed;" in header and "if (first && log)" in header,
+      "header: one applied line each time it is turned on, never per frame")
 
 
 def step(image: dict, enabled: bool):

@@ -16,7 +16,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 # G6-P206 (D-433): moved from 68a28bd (G6-P59) to 4d21247 (G6-P205, verified Windows M8_BUILD_OK) after
 # legitimate Windows v1.3..v1.6.0 + G6-P205 changes (early crash handler, frame rate slider, controller sticks).
-REFERENCE = "4d21247"
+# G6-P227: moved to df50084 (G6-P221 live settings and E-724, verified Windows M8_BUILD_OK, build_c) after legitimate
+# Windows changes: the panel's model, the live session's host hooks and the job lifetime fix.
+# G6-P227 (D-453): moved to e5cb326 (the settings page; headers as built by the verified Windows build_e, M8_BUILD_OK)
+# after legitimate Windows changes: the shared Editor, the page and its menu entry in r3hd_app.h.
+# G6-P227 acceptance 1 (D-454): moved to 4d2d950 (headers as built by the verified Windows build_i, M8_BUILD_OK) after
+# legitimate Windows changes: the live values re-read after Apply, refused keys, the session revision, the prompt plan.
+# G6-P228 (D-457): moved to 78e236b (headers as built by the Windows build_k: compile and codegen pass; its regression list
+# passed in two parts, see E-732) after legitimate Windows changes: the Frame Generation status and its texts.
+REFERENCE = "78e236b"
 HOSTUPDATE_COMMIT = "662b505"  # LX-4 (E-375): the r3hd_pc_settings.h that r3hd_linux_build.py hostupdate installs
 FILES = ("tools/m2_host/r3hd_pc_settings.h", "tools/m2_host/r3hd_app.h")
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\w+|\S')

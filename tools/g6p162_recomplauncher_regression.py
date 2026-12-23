@@ -27,7 +27,10 @@ SDK_SHA256S = {"934a222fad604a6bd3e76929a72e62f40e58290a735c4ffda1b94c26b9fd5dbd
                "f4278dd536a746367b8346be8aa5f5654ca6b6eb261383e1577d5747b5b03d34",
                # G6-P200: live 2026-12-12; vs f4278dd5 only description text and two optional properties
                # (games[].console, retroachievements); the manifest validates unchanged
-               "2aa7108f445df95a85c143f6dac6a1bd1eeea22589dfefd1d5865dfa6cc66144"}
+               "2aa7108f445df95a85c143f6dac6a1bd1eeea22589dfefd1d5865dfa6cc66144",
+               # G6-P228: live 2026-12-22; vs f4278dd5 the mods section changed shape and optional keys were added, none of
+               # them used by our manifest
+               "910331c85fa9881d1c1d3df2038d2f6bc072519f8a9d367194aad43a893b0cb2"}
 XEX = b"Synthetic executable content, used only for the intake hashes."
 SCRIPT = "app/tools/play.ps1"
 TEST_FLAGS = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0

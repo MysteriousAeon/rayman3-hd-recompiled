@@ -349,7 +349,8 @@ def runtime_checks():
           "padmap" not in sdl and "r3hd_ds::Step(*controller, controllers_" in sdl)
     check("runtime (D-116): the DualSense resistance follows the trigger that locks on: the glue reads only "
           "TriggersSwapped() of the map and builds the block with EffectBlock (R2 at 10, L2 at 21)",
-          ds_sdl.count("r3hd_padmap::") == 1 and "EffectBlock(t, r3hd_padmap::Get().TriggersSwapped(), block)" in ds_sdl
+          ds_sdl.count("r3hd_padmap::") == 1 and "side = r3hd_padmap::Get().TriggersSwapped(); side != o.trigger_side" in ds_sdl
+          and "EffectBlock(t, left, block)" in ds_sdl and "SendTrigger(pad, out.trigger, o.trigger_side)" in ds_sdl
           and ds_sdl == (TOOLS / "r3hd_ds_sdl.h").read_text(encoding="utf-8"))
     chain = (TOOLS / "build_milestone8.bat").read_text(encoding="utf-8")
     check("runtime: the patch replays last in the build chain and the regression and host test run in the build",

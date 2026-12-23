@@ -59,9 +59,15 @@ def source_keys():
     for m in re.finditer(r'\b(?:T|F)\((L"(?:[^"\\]|\\.)*"(?:\s*L"(?:[^"\\]|\\.)*")*)', source):
         keys.add(''.join(json.loads('"' + s + '"') for s in re.findall(r'L"((?:[^"\\]|\\.)*)"', m[1])))
     # D-139: the in-game PC Settings panel uses the same catalog (UTF-8 literals, T("...")).
-    panel = (ROOT / 'tools/m2_host/r3hd_pc_settings.h').read_text(encoding='utf-8')
-    for m in re.finditer(r'\bT\("((?:[^"\\]|\\.)*)"\)', panel):
-        keys.add(json.loads('"' + m[1] + '"'))
+    # G6-P227: and the in-game settings page.
+    for name in ('r3hd_pc_settings.h', 'r3hd_settings_page.h'):
+        panel = (ROOT / 'tools/m2_host' / name).read_text(encoding='utf-8')
+        for m in re.finditer(r'\bT\("((?:[^"\\]|\\.)*)"\)', panel):
+            keys.add(json.loads('"' + m[1] + '"'))
+    # G6-P228 (D-457): the Frame Generation state texts, a {state, text} table that r3hd_pc_settings.h translates.
+    apply = (ROOT / 'tools/m2_host/r3hd_live_apply.h').read_text(encoding='utf-8')
+    table = apply[apply.index('* FrameGenText('):]
+    keys |= set(re.findall(r'\{"\w+", "([^"]+)"\}', table[:table.index('for (')]))
     return keys
 
 

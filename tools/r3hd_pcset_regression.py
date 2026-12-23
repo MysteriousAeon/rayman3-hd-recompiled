@@ -108,8 +108,8 @@ check("CREATE_NO_WINDOW" in panel_code and panel_code.count("CreateProcessW(") =
 check('if (std::getenv("R3HD_NONINTRUSIVE")) return e;' in panel_code, "a hidden run never starts the engine")
 check('L"set-preferences", L"--expect-revision"' in panel_code,
       "panel saves through set-preferences with the revision it read")
-check(sorted(re.findall(r'SetFlagByName\("(\w+)"', panel_code)) ==
-      ["fullscreen", "mnk_mouse", "mnk_mouse_buttons", "mnk_sensitivity"], "panel: the four live runtime settings only")
+# G6-P221 (D-450): the panel asks the live session (r3hd_live_session.h) and sets nothing in the runtime itself.
+check("SetFlagByName" not in panel_code and "r3hd_live::Change" not in panel_code, "panel: only the live session acts")
 check("kConfirmSeconds = 15.0" in panel_code and "RevertDisplay(\"timeout\")" in panel_code and
       "RevertDisplay(\"close\")" in panel_code, "display: confirm or revert after 15 s, also when the panel closes")
 check('RegisterBind("bind_pc_settings", "F4"' in host and host.index("SetHostUiInputBlocked(true);") <
@@ -137,6 +137,13 @@ built = ROOT / "private/work/rex/src/r3hd_pc_settings.h"
 check(not built.exists() or built.read_bytes() == (TOOLS / "m2_host/r3hd_pc_settings.h").read_bytes(),
       "the build tree's panel equals tools/m2_host/r3hd_pc_settings.h")
 
+# E-724: a job freed while its own mutex was locked could give its address to the next one, whose worker then waited
+# for ever: "Loading settings..." never ended after Save. Every job polled here is held until its lock is gone.
+panel_text = read(TOOLS / "m2_host/r3hd_pc_settings.h")
+check(panel_text.count("std::lock_guard lock(job->mutex);") >= 3 and "lock(load_->mutex)" not in panel_text and
+      "lock(save_->mutex)" not in panel_text and "const auto job = load_;" in panel_text and
+      "const auto job = save_;" in panel_text, "a finished engine job outlives the lock on its own mutex")
+
 # --- 2. native test --------------------------------------------------------------------------------------------
 # B10 (E-319): the layout part draws the engine's own EN and TR models (an HD+ home shows all 16 settings).
 def layout_models(out):
@@ -161,9 +168,15 @@ def layout_models(out):
 if "--skip-native" not in sys.argv:
     layout_dir = ROOT / "private/work/pcset/layout"
     layout_models(layout_dir)
+    nav_home = Path(tempfile.mkdtemp(prefix="nav_", dir=layout_dir))  # the real panel saves here (G6-P221)
+    (nav_home / "installer.json").write_text(json.dumps({"schema": 1, "version": "test", "files": {}, "data": {}}),
+                                             encoding="utf-8")
+    (nav_home / "settings.json").write_text(json.dumps({"schema": 1, "preset": "hdplus"}) + "\n", encoding="utf-8")
     r = subprocess.run(["cmd", "/c", str(TOOLS / "devenv.bat"), str(TOOLS / "build_hostui_test.bat")], cwd=ROOT,
                        capture_output=True, text=True, errors="replace",
-                       env={**os.environ, "R3HD_PCSET_LAYOUT_DIR": str(layout_dir)})
+                       env={**os.environ, "R3HD_PCSET_LAYOUT_DIR": str(layout_dir), "R3HD_PCSET_NAV_HOME": str(nav_home),
+                            "R3HD_PCSET_NAV_PYTHON": sys.executable, "R3HD_PCSET_NAV_TOOLS": str(TOOLS)})
+    shutil.rmtree(nav_home, ignore_errors=True)
     log = ROOT / "private/work/pcset/hostui_test.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(r.stdout + r.stderr, encoding="utf-8")
@@ -175,6 +188,16 @@ if "--skip-native" not in sys.argv:
     check(n is not None and n[1] == "PASS", "native real-ImGui controller navigation / source switching")
     if n:
         print(f"native: {n[0]}")
+    # G6-P227 (D-453): the settings page in English and Turkish, and its Help & Options entry.
+    menu = re.search(r"SETTINGS_MENU (PASS|FAIL) checks=(\d+) failures=(\d+)", r.stdout)
+    check(menu is not None and menu[1] == "PASS", "native: the Help & Options entry on a synthetic page table")
+    pages = re.findall(r"SETTINGS_PAGE (PASS|FAIL) checks=(\d+) failures=(\d+)", r.stdout)
+    check(len(pages) == 2 and all(p[0] == "PASS" for p in pages),
+          "native: the settings page, English and Turkish (every setting once, layout at eight sizes, input, saving)")
+    for line in [menu[0]] if menu else []:
+        print(f"native: {line}")
+    for p in pages:
+        print(f"native: SETTINGS_PAGE {p[0]} checks={p[1]} failures={p[2]}")
 
 # --- 3. engine on synthetic homes ------------------------------------------------------------------------------
 ENGINE = [sys.executable, "-B", str(TOOLS / "r3hd_installer.py")]

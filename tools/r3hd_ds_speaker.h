@@ -49,15 +49,15 @@ struct Config {
 };
 
 inline Config Configured() {
-  static const Config c = [] {
+  static r3hd_live::Cached<Config> c;
+  return c.Get([] {
     Config x;
     x.on = r3hd_ds::state::On("R3HD_DS_SPEAKER");
     x.volume = r3hd_ds::state::Percent("R3HD_DS_SPEAKER_VOLUME", x.volume);
     const char* t = std::getenv("R3HD_DS_SPEAKER_TRACE");
     x.trace = t && !std::strcmp(t, "1");
     return x;
-  }();
-  return c;
+  });
 }
 
 struct Clip {

@@ -20,6 +20,11 @@
 //                                       or started it again (read position BITS went back): its physical address,
 //                                       size and the FNV-1a 64 of its first 2048 bytes, which names the sound-bank
 //                                       asset it plays (E-334)
+//      xma T_US CTX par SDC BLOCKS PADDING LOOPS START END SUBEND SUBSKIP   the stream's output geometry and loop data,
+//                                       written at its first block (G6-P218)
+//      xma T_US CTX tail FRAMES WRITTEN STALE_CLEARS STALE_BLOCKS   at the reset: frames decoded, output blocks
+//                                       (256 bytes) written, times an idle context was reported as "ring full", and
+//                                       how many of those old blocks the guest then consumed (G6-P218)
 //    It never changes what is decoded, mixed or submitted.
 #pragma once
 #include <algorithm>
@@ -79,6 +84,11 @@ struct Context {
   bool started = false, starving = false;
   long long start_us = 0, starve_us = 0;
   unsigned frames = 0;
+  // G6-P218: stream end.
+  bool par = false, stale = false;
+  uint32_t read = 0, blocks = 0;
+  unsigned written = 0, stale_clears = 0, stale_blocks = 0;
+  bool had_input = false;
 };
 inline Context& Ctx(uint32_t id) { static Context c[512]; return c[id & 511]; }
 
@@ -99,6 +109,7 @@ inline void XmaReset(uint32_t id) {
   Context& c = Ctx(id);
   if (c.started) {
     const long long now = NowUs();
+    std::fprintf(file, "xma %lld %u tail %u %u %u %u\n", now, id, c.frames, c.written, c.stale_clears, c.stale_blocks);
     std::fprintf(file, "xma %lld %u end %u %lld\n", now, id, c.frames, (now - c.start_us) / 1000);
   }
   c = Context();
@@ -133,6 +144,34 @@ inline void XmaBuffer(uint32_t id, uint32_t phys, const uint8_t* p, uint32_t byt
   unsigned long long h = 0xcbf29ce484222325ull;
   for (uint32_t i = 0; i < bytes && i < 2048; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
   std::fprintf(file, "xma %lld %u buf %08X %u %u %016llX\n", NowUs(), id, phys, bytes, read_bits, h);
+}
+// G6-P218: called from Work() with the context as the guest left it (a valid output ring), and after the writes.
+inline void XmaWork(uint32_t id, bool input, uint32_t read, uint32_t write, uint32_t blocks, uint32_t sdc,
+                    uint32_t padding, uint32_t loops, uint32_t loop_start, uint32_t loop_end, uint32_t sub_end,
+                    uint32_t sub_skip) {
+  std::FILE* file = File();
+  if (!file) return;
+  std::lock_guard<std::mutex> guard(Lock());
+  Context& c = Ctx(id);
+  if (c.stale) {  // told "full" without a write: what the guest took since is old audio
+    c.stale_blocks += read == c.read ? blocks : (read + blocks - c.read) % blocks;
+    c.stale = false;
+  }
+  c.read = read; c.blocks = blocks; c.had_input = input;
+  if (c.par || !input) return;
+  c.par = true;
+  std::fprintf(file, "xma %lld %u par %u %u %u %u %u %u %u %u\n", NowUs(), id, sdc, blocks, padding, loops, loop_start,
+               loop_end, sub_end, sub_skip);
+}
+inline void XmaWrote(uint32_t id, uint32_t blocks, bool output_valid) {
+  std::FILE* file = File();
+  if (!file) return;
+  std::lock_guard<std::mutex> guard(Lock());
+  Context& c = Ctx(id);
+  c.written += blocks;
+  if (blocks || output_valid) return;
+  ++c.stale_clears;
+  c.stale = true;
 }
 inline void XmaError(uint32_t id, int code) {
   std::FILE* file = File();

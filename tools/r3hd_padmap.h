@@ -29,6 +29,7 @@
 #include <cstring>
 #include <string>
 #include <utility>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 
 namespace r3hd_padmap {
 
@@ -175,10 +176,10 @@ class Map {
   std::string text_, error_;
 };
 
-// The map of this process: R3HD_PAD_MAP read once.
+// The map in force: R3HD_PAD_MAP, or the one chosen while the game runs (G6-P221).
 inline const Map& Get() {
-  static const Map map = Map::Parse(std::getenv("R3HD_PAD_MAP"));
-  return map;
+  static r3hd_live::Cached<Map> map;
+  return map.Get([] { return Map::Parse(r3hd_live::Env("R3HD_PAD_MAP").c_str()); });
 }
 
 // Test only (tools/r3hd_padmap_game.py): a hidden run's scheduled pad state is mapped as if it came from a physical

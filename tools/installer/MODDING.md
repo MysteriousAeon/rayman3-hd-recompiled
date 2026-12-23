@@ -1,4 +1,4 @@
-# Making mods for Rayman 3 HD Recompiled 1.2.0 (Windows)
+# Making mods for Rayman 3 HD Recompiled 1.8.0
 
 A mod changes what the game reads, never the game files on disk: when the game starts, the enabled mods are checked
 and laid over the game's data in memory. Turning a mod off (Settings > Mods) gives the original game back at the next
@@ -22,7 +22,8 @@ Nothing automatically disables, removes or changes a mod. Settings language affe
 |---|---|---|
 | `texture` | one picture of the game (a bundle entry such as `menu\mnu_jard.dds`) | entry name; your PNG must have the entry's exact size, or a larger `hires` picture 2, 4 or 8 times that size (see below) |
 | `text` | one string of the game's text (menus, dialogue, item names) | its place in `GAMEDATAbin/fix.lvl` (offset) and a hash of the original string |
-| `glyph` | adds Turkish letters ğ Ğ ş Ş ı İ, ellipsis …, or Œ œ | the character; composed from glyphs, small accents or PNG layers |
+| `glyph` | adds one character the game's font does not have, such as ğ, ą, č, ő, „ or ; | the character; composed from the font's own glyphs, small accents or PNG layers (see "Letters the font does not have") |
+| `glyph-release` | gives up accented letters no English text uses, to make room for more glyphs | the letters |
 | `subtitle` | the text of one cutscene subtitle | `vs.<language>.<movie>.<cue>` and a hash of the original cue |
 
 Experimental gameplay-changing overrides: `script-constant`,
@@ -77,9 +78,9 @@ cannot change.
   (its on / off state and its place in the list stay). Keep it stable across your releases.
 - `version` looks like `1.0.0` (an optional suffix such as `-beta` is allowed; versions compare by their numbers).
 - `target` must name Rayman 3 HD for Xbox 360 as shown; `min_port_version` is the oldest version of this port your
-  mod needs (0.36.0 is fine for everything described here).
-- `requires` / `conflicts` list other mods' `id`s. A Turkish letter (or …) in a `text` needs a `glyph` for it in the
-  same mod or in a mod it `requires`.
+  mod needs (0.36.0 is fine for everything described here except where a section says otherwise).
+- `requires` / `conflicts` list other mods' `id`s. A character the game's font does not have needs a `glyph` for it in
+  the same mod or in a mod it `requires`, for every `text` and `subtitle` that uses it.
 - Allowed files: `.json`, `.png`, `.txt`, `.md`. Limits: 2,048 files, 64 MB per file, 256 MB in all, 4,096
   overrides, pictures up to 4096 x 4096.
 
@@ -150,8 +151,7 @@ everything else (below). There is no setting to turn on and no environment varia
   game's texture stays. The log of a session started with `-Diagnostics detailed` also lists the identity of every
   texture the game loads (`G6P202 seen fmt=... w=... h=... hash=...`).
 - Not replaced: textures the game renders at run time, non-DXT, signed, cube and volume textures. Larger textures
-  need the default D3D12 renderer; the Vulkan renderer (Linux) draws the game's own textures. A shader that picks a
-  mip level itself (rather than from the screen size) samples the larger picture one to three levels sharper.
+  work on Windows (D3D12) and Linux (Vulkan). A shader that picks a mip level itself (rather than from the screen size) samples the larger picture one to three levels sharper.
 - Limits: 64 MB per file and 256 MB per mod package, as for every mod file (a BC3 DDS of 4096x4096 with its mips
   is about 21 MB; an 8192x8192 BC1 is about 45 MB; an 8192x8192 BC3 does not fit: use BC1, a PNG or a smaller
   scale). A larger set is several mods: `r3hd_texpack.py build` splits it for you (below). All enabled mods together
@@ -201,7 +201,58 @@ a 2x larger texture here.
 The `text` replaces the string at `offset` if the string there still has the hash `slot_sha256` (so a mod made for a
 different game file is refused, not misapplied). A text may be longer than the original if the mod's other text
 overrides free enough room; when it does not fit, validation says by how many bytes to shorten. The game's font has
-no `; < > { }`; it has no `…` either unless a `glyph` adds it (see above).
+no `; < > { }` and no `…`; a `glyph` can add them.
+
+### Letters the font does not have
+
+The font already has the English letters and these: `¡ © ® ° ² ¼ ½ ¿ À Á Â Ã Ä Æ Ç È É Ê Ë Ì Í Î Ï Ñ Ò Ó Ô Õ Ö Ù Ú Û Ü Ý ß`
+and their small letters except `ý`, and `ÿ`. Any other single character can be added with a `glyph`. Characters
+other than `ğ Ğ ş Ş ı İ … Œ œ` need `"min_port_version": "1.8.0"`; older versions refuse the mod, they never show
+wrong letters.
+
+For Latin letters with one accent, stroke or tail, and for `„ ” ; – —`, a tool writes the overrides:
+
+    app\python\python.exe app\tools\r3hd_modkit.py --home . glyphs "ąćęłńśźżĄĆĘŁŃŚŹŻ„”" polish.json --release "ÿãîñêâäÚßÝÑÊÛÜ"
+
+Copy the list in `polish.json` into your mod's `overrides`. It names parts of the person's own font by position and
+holds no picture of the game, so you may publish it. You can change sizes and positions, or draw a letter yourself:
+
+```json
+{"type": "glyph", "char": "Ж", "width": 30, "height": 30, "descent": 0,
+ "layers": [{"image": "textures/zhe.png", "x": 0, "y": 0}]}
+```
+
+- Write texts with the real characters. You never choose or see the game's internal codes, and you do not need to
+  repaint the font picture or put your letters in place of others.
+- `char` is one character. Type accented letters as one character (Unicode NFC), not a letter and a separate accent.
+- **Room is the limit.** The font is one picture of 512 x 512 that cannot grow. About 9 capital letters or 20 small
+  ones fit beside the game's own. `glyph-release` makes more room: `{"type": "glyph-release", "chars": "ÿãîñ"}`
+  gives up letters you name, up to about 38 capitals or 76 small letters in all. Only letters that no English text of
+  the game uses can be released: `¡ ½ ¿ À Á Â Ã Ä Æ Ç È Ê Ë Ì Í Î Ï Ñ Ò Ó Ô Õ Ö Ù Ú Û Ü Ý ß â ã ä æ ê ì í î ï ñ ò ó õ ö ù û ü ÿ`.
+  Keep the ones your language needs. When the glyphs do not fit, validation names the letters left over.
+- Released letters are gone for every text. Your mod can then be used only with Game language = English, and a mod
+  whose texts show a released letter is not applied together with yours (the lower one is refused, with the reason).
+- At most 57 characters outside Windows-1252, plus one for each released letter (the game's text has one byte per
+  character).
+- One font mod at a time: every mod with glyphs changes the same picture, so the highest one applies and the others
+  are refused. Put all your letters in one mod; other mods can `requires` it.
+- **Not possible:** scripts whose letters join or change shape by their neighbours (Arabic, Devanagari), writing from
+  right to left (Hebrew, Arabic), accents typed as separate characters, and alphabets with more letters than fit
+  (Chinese, Japanese, Korean). Cyrillic and Greek have no ready letters; the ones that look like Latin letters can be
+  written with those, and the others drawn as PNG layers, as far as the room allows.
+
+### Font pictures and PlayStation button prompts
+
+The button pictures in the game's texts are in the font picture too (`texts\typoray3.dds`). When the player chooses
+PlayStation prompts, they are drawn over the button pictures of your version of the page at the start of the game;
+everything else on the page stays yours. No list of known mods is involved, and players merge nothing. It works when:
+
+- the nine button pictures are the game's own. Saving the page again as a PNG is fine; painting over one is not.
+- moved button pictures are still whole and their records (the button font in `fix.lvl`) moved with them.
+- the page has the game's size (a mod cannot change that anyway), and there is no larger `hires` picture of the same page.
+
+If one of these is not so, your page stays as it is and the Xbox pictures are shown; the launcher's
+output says `existing artwork retained`, with the names of the pages. The same holds for the menu's button page `menu\mnu_xb512_en.dds`.
 
 ### Script constants (experimental)
 

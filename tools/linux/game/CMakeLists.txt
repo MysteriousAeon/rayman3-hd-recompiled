@@ -49,6 +49,9 @@ set(R3HD_HOST_SOURCES "${R3HD_TREE}/src/main.cpp" "${R3HD_TREE}/src/m2_trace.cpp
 if(EXISTS "${R3HD_TREE}/src/r3hd_swirl.cpp")
   list(APPEND R3HD_HOST_SOURCES "${R3HD_TREE}/src/r3hd_swirl.cpp")
 endif()
+if(EXISTS "${R3HD_TREE}/src/r3hd_music_splice.cpp")  # G6-P228 (D-457)
+  list(APPEND R3HD_HOST_SOURCES "${R3HD_TREE}/src/r3hd_music_splice.cpp")
+endif()
 add_executable(r3hd ${R3HD_HOST_SOURCES} ${R3HD_BANNER})
 target_include_directories(r3hd PRIVATE "${R3HD_TREE}" "${R3HD_TREE}/src" "${R3HD_GEN}"
                            "${R3HD_REPO}/tools/linux/compat"

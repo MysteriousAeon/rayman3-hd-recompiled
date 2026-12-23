@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 
 #if __has_include(<rex/r3hd_dualsense.h>)
 #include <rex/r3hd_dualsense.h>
@@ -155,12 +156,12 @@ bool Swap(const uint8_t* membase, bool with_power, Readable&& readable) {
 inline Guest Read() { return Unpack(g_packed.load(std::memory_order_relaxed)); }
 
 inline bool On(const char* name) {
-  const char* v = std::getenv(name);
-  return v && !std::strcmp(v, "on");
+  return r3hd_live::Env(name).text() == "on";
 }
 
 inline uint8_t Percent(const char* name, uint8_t fallback) {
-  const char* v = std::getenv(name);
+  const r3hd_live::Value live = r3hd_live::Env(name);
+  const char* v = live.c_str();
   if (!v || !*v || std::strlen(v) > 3) return fallback;
   unsigned n = 0;
   for (const char* c = v; *c; ++c) {
@@ -171,14 +172,14 @@ inline uint8_t Percent(const char* name, uint8_t fallback) {
 }
 
 inline Settings Configured() {
-  static const Settings s = [] {
+  static r3hd_live::Cached<Settings> s;
+  return s.Get([] {
     Settings x;
     x.light = On("R3HD_DS_LIGHT");
     x.trigger = On("R3HD_DS_TRIGGER");
     x.trigger_strength = Percent("R3HD_DS_TRIGGER_STRENGTH", x.trigger_strength);
     return x;
-  }();
-  return s;
+  });
 }
 
 }  // namespace r3hd_ds::state

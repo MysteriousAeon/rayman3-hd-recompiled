@@ -20,6 +20,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#if __has_include(<rex/r3hd_live.h>)
+#include <rex/r3hd_live.h>  // G6-P221 (D-450)
+#else
+#include "../r3hd_live.h"   // the standalone test
+#endif
 
 namespace r3hd_subbg {
 
@@ -56,8 +61,8 @@ inline float ApplyAlpha(Mode mode, float original_alpha) {
 }
 
 inline Mode ActiveMode() {
-  static const Mode mode = ParseMode(std::getenv("R3HD_SUBTITLE_BACKGROUND"));
-  return mode;
+  static r3hd_live::Cached<Mode> mode;
+  return mode.Get([] { return ParseMode(r3hd_live::Env("R3HD_SUBTITLE_BACKGROUND").c_str()); });
 }
 
 }  // namespace r3hd_subbg

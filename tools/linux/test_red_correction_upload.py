@@ -141,7 +141,7 @@ def main():
         source.write_text(program(a.sdk))
         for opt in ('-O0', '-O2'):
             exe = p / ('upload.exe' if os.name == 'nt' else 'upload')
-            subprocess.run([a.cxx, '-std=c++17', opt, '-Wno-deprecated-declarations',
+            subprocess.run([a.cxx, '-std=c++20', opt, '-Wno-deprecated-declarations',
                             '-I' + str(ROOT / 'tools'), str(source), '-o', str(exe)], check=True)
             for mode in ('original', 'bypass', 'invalid'):
                 env = dict(os.environ, R3HD_RED_CORRECTION=mode)

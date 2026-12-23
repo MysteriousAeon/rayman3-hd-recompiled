@@ -83,11 +83,12 @@ with tempfile.TemporaryDirectory(dir=work, prefix='combo_binding_') as tmp:
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include "LIVE"  // G6-P221: the hook reads its setting through the live table
 #define REXLOG_INFO(...)
 static bool ComboProfileEnabled() { BODY
 }
 int main(int argc, char**) { assert(ComboProfileEnabled() == (argc == 2)); }
-'''.replace('BODY', profile))
+'''.replace('BODY', profile).replace('LIVE', (ROOT / 'tools/r3hd_live.h').as_posix()))
     subprocess.run([compiler, '/nologo', '/std:c++20', '/UNDEBUG', str(cpp),
                     f'/Fe{exe}', f'/Fo{directory / "binding.obj"}'], cwd=directory, check=True)
     for value in ('', 'original', 'delayed', 'wrong', 'DELAYED'):

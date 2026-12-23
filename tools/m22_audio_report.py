@@ -32,7 +32,9 @@ def main() -> None:
         if p[0] == "out" and len(p) == 8 and int(p[7]) == a.client:
             out.append((t, int(p[2]), float(p[3]), float(p[4]), int(p[5]), float(p[6])))
         elif p[0] == "xma":
-            xma.append((t, int(p[2]), p[3], [int(x) for x in p[4:]]))
+            # Only the events summarised here: others (E-334 `buf`, G6-P218 `par` / `tail`) carry hexadecimal fields.
+            if p[3] in ("start", "end", "starve", "error"):
+                xma.append((t, int(p[2]), p[3], [int(x) for x in p[4:]]))
     first_mixed = next((i for i, o in enumerate(out) if o[1] and o[3] > 0), len(out))
     sel = [o for o in out[first_mixed:] if a.t0 <= o[0] <= a.t1]
     res = dict(callback_frames=len(out), analysed_frames=len(sel), analysed_seconds=round(len(sel) * FRAME_S, 1))

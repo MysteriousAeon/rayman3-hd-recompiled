@@ -27,7 +27,8 @@ def main():
     check(patch.is_file(), "g6p182_framegen_patch.py exists")
 
     hdr_text = hdr.read_text(encoding="utf-8")
-    check('GetEnvironmentVariableA("R3HD_EXP_FRAMEGEN"' in hdr_text, "strictly env-gated opt-in")
+    check('r3hd_live::Env("R3HD_EXP_FRAMEGEN")' in hdr_text and 'return fg.text() == "1" &&' in hdr_text,
+          "strictly env-gated opt-in (the launch value, or the live one: G6-P221)")
     check("R3HD_EXP_FRAMEGEN_MODE" in hdr_text, "mode override supported")
     check("kMaxSynthGpuBudgetUs" in hdr_text, "GPU budget guard present")
     check("StopPacer()" in hdr_text and "pacer_thread_.join()" in hdr_text, "clean pacer thread teardown")

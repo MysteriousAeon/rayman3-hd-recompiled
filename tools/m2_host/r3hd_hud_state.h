@@ -9,13 +9,18 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#if __has_include(<rex/r3hd_live.h>)
+#include <rex/r3hd_live.h>  // G6-P221 (D-450)
+#else
+#include "../r3hd_live.h"   // the standalone test
+#endif
 
 namespace r3hd_hud {
 // Registry hud_toggle (play.ps1 -HudToggle -> R3HD_HUD_TOGGLE). Only "f5" enables it; anything else is off.
 inline bool EnabledValue(const char* v) { return v && !std::strcmp(v, "f5"); }
 inline bool Enabled() {
-  static const bool on = EnabledValue(std::getenv("R3HD_HUD_TOGGLE"));
-  return on;
+  static r3hd_live::Cached<bool> on;
+  return on.Get([] { return EnabledValue(r3hd_live::Env("R3HD_HUD_TOGGLE").c_str()); });
 }
 
 // The title's own state, read at the gate (821A0158): ordinary gameplay only. Level name lower-cased.

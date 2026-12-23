@@ -32,7 +32,7 @@ checks = {
     'no custom interpolation or command execution': all(s not in body for s in
         ('new ', 'malloc(', 'sub_8219', '0x8288D53C', 'sleep', 'thread')),
     'profile mode uses normal configuration independently of private mode':
-        'std::getenv("R3HD_COMBO_CLOSE")' in source and
+        'r3hd_live::Env("R3HD_COMBO_CLOSE").text() == "delayed"' in source and
         'if (!v) return ComboProfileEnabled() ? 2 : 0;' in body,
     'public play clears option': "'R3HD_TEST_COMBO_CLOSE'" in (root / 'tools/play.ps1').read_text(),
     'playable gate requires both exact private flags':

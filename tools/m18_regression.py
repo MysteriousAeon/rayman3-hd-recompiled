@@ -46,9 +46,22 @@ expected_hooks = {
     "Aspect1610ProjectionY",
     # G6-P211 (D-438, Issue #18): optional subtitle background (Subtitle_dark_frame.tga) gate & alpha hooks.
     "SubtitleBgGameplayGate", "SubtitleBgGameplayAlpha", "SubtitleBgBinkGate", "SubtitleBgBinkAlpha",
+    # G6-P218 (D-447, Issue #20): play / loop region of the title's only XMA submission (r9 of four stack stores)
+    # and of the bank loader (r11 of three stores the title makes itself).
+    "SeamlessPlayRegion", "SeamlessLoopBegin", "SeamlessLoopLength",
+    "SeamlessFormatLoopBegin", "SeamlessFormatLoopLength", "SeamlessFormatLoopCount",
+    # G6-P227 (D-453): the entry of the title's Help & Options page and its A press; D-454: first, so the hide-Save
+    # write of sub_82106E20 follows Save Options to its new place.
+    "SettingsMenuAddEntry", "SettingsMenuActivate", "SettingsMenuHideSave",
 }
 check(set(by_name) == expected_hooks and len(compat) == len(expected_hooks),
       "compatibility hook allowlist is exact and has no duplicate names")
+check(by_name.get("SettingsMenuAddEntry") == dict(address=0x82106954, name="SettingsMenuAddEntry") and
+      by_name.get("SettingsMenuActivate") == dict(address=0x8210906C, name="SettingsMenuActivate", registers=["r11"],
+                                                  jump_address_on_true=0x821099B4),
+      "settings page entry (D-453): after the page table is built, and the A press of the page")
+check(by_name.get("SettingsMenuHideSave") == dict(address=0x82106E44, name="SettingsMenuHideSave", registers=["r7", "r11"]),
+      "settings page entry first (D-454): the stbx of sub_82106E20, r7 and r11 only, no return / jump flag")
 check(by_name.get("HudScoreGate") == dict(address=0x821A0158, name="HudScoreGate", registers=["r11"]),
       "score HUD toggle (D-301, E-359): site 821A0158, r11 only, no return / jump flag")
 check(by_name.get("HudPlayerHealthGate") == dict(address=0x821E4F3C, name="HudPlayerHealthGate", registers=["r11"]),
@@ -65,6 +78,17 @@ check(by_name.get("SubtitleBgBinkGate") == dict(address=0x8222CF84, name="Subtit
       "subtitle background Bink gate (G6-P211, D-438): site 8222CF84, r3 only, no return / jump flag")
 check(by_name.get("SubtitleBgBinkAlpha") == dict(address=0x8222CFA0, name="SubtitleBgBinkAlpha", registers=["f1"]),
       "subtitle background Bink alpha (G6-P211, D-438): site 8222CFA0, f1 only, no return / jump flag")
+check(by_name.get("SeamlessPlayRegion") == dict(address=0x82173534, name="SeamlessPlayRegion",
+      registers=["r1", "r5", "r6", "r9", "r11", "r12", "r30"]),
+      "seamless loops play region (G6-P218, D-447): site 82173534, no return / jump flag")
+check(by_name.get("SeamlessLoopBegin") == dict(address=0x82173548, name="SeamlessLoopBegin",
+      registers=["r5", "r8", "r9", "r12", "r30"]), "seamless loops LoopBegin (G6-P218, D-447): site 82173548, no return / jump flag")
+check(by_name.get("SeamlessLoopLength") == dict(address=0x82173550, name="SeamlessLoopLength",
+      registers=["r5", "r8", "r9", "r12", "r30"]), "seamless loops LoopLength (G6-P218, D-447): site 82173550, no return / jump flag")
+for site, name, registers in ((0x8217404C, "SeamlessFormatLoopBegin", ["r11", "r31"]), (0x82174050, "SeamlessFormatLoopLength", ["r11", "r31"]),
+                              (0x82174054, "SeamlessFormatLoopCount", ["r11"])):
+    check(by_name.get(name) == dict(address=site, name=name, registers=registers),
+          f"seamless loops {name} (G6-P218, D-447): site {site:08X}, no return / jump flag")
 check(by_name.get("Native120RandSeedProbe") == dict(address=0x826BA5D0, name="Native120RandSeedProbe",
       registers=["r3"]), "rand seed probe (G6-P197): after _getptd in sub_826BA5C0, r3 only, no return / jump flag")
 check(by_name.get("SkyClearTest") == dict(address=0x821C354C, name="SkyClearTest", registers=["r7"]),
@@ -173,7 +197,13 @@ check(all(word not in section for word in ("0x82836F64", "0x82875F4C", "M18Store
       "highest world, end-of-game flag and the world mask are never written")
 check("achievement" not in section.lower(), "achievements are not touched")
 sky_body = section[section.index("void SkyClearTest("):section.index("static bool HudGateHidden(")]
-hud_section = section[section.index("static bool HudGateHidden("):]
+menu_mark = "// G6-P227 (D-453): the Help & Options entry"  # after the HUD code; it writes the menu page on purpose
+hud_section = section[section.index("static bool HudGateHidden("):section.index(menu_mark)]
+menu_section = section[section.index(menu_mark):]
+check(menu_section.count("M18Store(") == 1 and "void Store(uint32_t a, uint32_t v) { M18Store(a, v); }" in menu_section
+      and "memcpy(M18Base()" not in menu_section and "r3hd_settings_menu::AddEntry(SettingsMenuGuest{}, place)" in menu_section
+      and "memmove(M18Base()" not in menu_section and "memset(M18Base()" not in menu_section,
+      "settings page entry (D-453): its only guest writes are r3hd_settings_menu::AddEntry's, on the menu page")
 hud_helper = hud_section[:hud_section.index("\n}\n") + 3]
 check("M18Store(" not in hud_section and "memcpy(M18Base()" not in hud_section
       and re.findall(r"M18Load\((\w+)\)", hud_helper) == ["0x82875F2C", "0x82876194"]
@@ -189,7 +219,7 @@ for gate_name, comp in (("HudScoreGate", "score"), ("HudPlayerHealthGate", "play
           and f'if (HudGateHidden("{comp}", r11.u32, previous)) r11.u64 = 0;' in g_body,
           f"{gate_name} changes only temporary r11 to 0 while hidden")
 state = read(ROOT / "tools/m2_host/r3hd_hud_state.h")
-check('EnabledValue(std::getenv("R3HD_HUD_TOGGLE"))' in state and '!std::strcmp(v, "f5")' in state,
+check('EnabledValue(r3hd_live::Env("R3HD_HUD_TOGGLE").c_str())' in state and '!std::strcmp(v, "f5")' in state,
       "score HUD toggle is off unless R3HD_HUD_TOGGLE=f5")
 check('std::getenv("R3HD_NONINTRUSIVE")' in sky_body and 'std::getenv("R3HD_TEST_SKY_CLEAR")' in sky_body
       and '!std::strcmp(v, "background")' in sky_body and '!std::strcmp(v, "alternate")' in sky_body
@@ -199,7 +229,7 @@ check("M18Store(" not in sky_body and "memcpy(M18Base()" not in sky_body and re.
       and re.findall(r"M18String\((\w+),", sky_body) == ["0x82C06221"],
       "sky clear diagnostic reads only the stored clear colour and the level name, and writes no guest memory")
 # E-351 / D-155: the human A/B switch applies only in the two levels compared with 2003 PC screenshots.
-check('std::getenv("R3HD_SKY_CLEAR")' in sky_body and 'if (!m && p && !std::strcmp(p, "background")) m = 3;' in sky_body
+check('r3hd_live::Env("R3HD_SKY_CLEAR")' in sky_body and 'if (!m && p && !std::strcmp(p, "background")) m = 3;' in sky_body
       and 'const bool on = !std::strcmp(level, "wood_11") || !std::strcmp(level, "swamp_60");' in sky_body
       and sorted(set(re.findall(r'"((?:wood|swamp|moor)_\d+)"', sky_body))) == ["swamp_60", "wood_11"],
       "R3HD_SKY_CLEAR=background clears to the background colour in wood_11 and swamp_60 only")

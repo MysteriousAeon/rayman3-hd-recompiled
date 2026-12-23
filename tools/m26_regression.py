@@ -113,7 +113,7 @@ if "--run" in sys.argv:
 check(read(SDK / "include/rex/m26_texture_orient.h") == header, "m26_texture_orient.h: installed copy equals tools/")
 
 # Off by default, one variable, one value; fail-closed identity; nothing written anywhere.
-check('Selected(std::getenv("R3HD_TEXTURE_ORIENT"))' in header and header.count("getenv") == 1, "header: one variable")
+check('Selected(r3hd_live::Env("R3HD_TEXTURE_ORIENT").c_str())' in header and "getenv" not in header, "header: one variable")
 check('std::strcmp(value, "corrected") == 0' in header, "header: only 'corrected' selects the correction")
 check({file: {r[0] for r in rows} for file, (_, rows) in BUNDLES.items()} == {
     'fact_55_2.btf': {f'fac_sbire0{i}.dds' for i in range(1, 5)}, 'swamp_50_2.btf': {'ugly_body.dds'}}
@@ -142,7 +142,7 @@ check(cp.count("m26tex::") == 1, "command processor: the log line only")
 check('REXGPU_INFO("M23 layer_coords={}", m23water::Enabled() ? "separate" : "original");\n'
       '  REXGPU_INFO("M15 draw_scale' in cp, "command processor: the M23 patch text is still contiguous")
 others = [p for p in (SDK / "src").rglob("*.cpp") if "m26tex::" in read(p)]
-check(len(others) == 2, f"SDK: two source files mention the option ({[p.name for p in others]})")
+check(len(others) == 3, f"SDK: three source files (read path, mode line, G6-P221 live refresh) mention the option ({[p.name for p in others]})")
 
 # Launcher: a person's switch, default original, restored afterwards; the hidden runner never selects it.
 check("[ValidateSet('original', 'corrected')][string]$TextureOrient = 'original'," in play, "play.ps1: -TextureOrient, default original")

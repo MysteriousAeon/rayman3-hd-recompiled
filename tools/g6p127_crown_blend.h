@@ -45,6 +45,7 @@
 #include <string>
 #include <system_error>
 #include <vector>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 
 namespace g6p127crown {
 
@@ -104,8 +105,10 @@ inline bool ResolveEnabled(const char* prod_value, const char* diag_value) {
 }
 
 inline bool Enabled() {
-  static const bool on = ResolveEnabled(std::getenv("R3HD_CROWN_CUTOUT"), std::getenv("R3HD_TEST_CROWN_BLEND"));
-  return on;
+  static r3hd_live::Cached<bool> on;
+  return on.Get([] {
+    return ResolveEnabled(r3hd_live::Env("R3HD_CROWN_CUTOUT").c_str(), std::getenv("R3HD_TEST_CROWN_BLEND"));
+  });
 }
 
 inline uint64_t Fnv1a(const uint8_t* data, size_t size) {

@@ -1,0 +1,28 @@
+# G6-P227 (D-454), tools/g6p227_settings_page_hidden.py title RUN off: R3HD_SETTINGS_MENU=off leaves Help & Options as the
+# title built it; the page is opened and left with B, then Load of intro_15. No settings page opens.
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+wait 10
+press 40
+wait 12
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.5
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 6
+press 52
+wait 6
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 8
+press 44
+log intro_15\intro_15.lvl result=00000000 60
+wait 10

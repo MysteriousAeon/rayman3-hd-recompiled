@@ -60,8 +60,10 @@ def font_tables(ws):
     fix = (ws.paths["game"] / "GAMEDATAbin" / "fix.lvl").read_bytes()
     font = rm.read_font(fix)
     recs = list(font["ray"])
-    for o in loc.glyph_overrides(ws.src, ws.proj.parent):
-        recs[rm.GLYPH_CODES[o["char"]]] = (0, 0, o["height"], o["width"], 1, o["descent"], 0, 1)
+    overrides = loc.glyph_overrides(ws.src, ws.proj.parent)
+    codes = rm.glyph_chars({"overrides": overrides})
+    for o in (o for o in overrides if o["type"] == "glyph"):
+        recs[codes[o["char"]]] = (0, 0, o["height"], o["width"], 1, o["descent"], 0, 1)
     return font, recs
 
 
@@ -249,8 +251,9 @@ def cmd_package(a):
     out.mkdir(parents=True)
     work = out / "work"
     added = set(a.new_glyph or ())
-    if added - set(rm.GLYPH_CODES):
-        raise SystemExit(f"LQA_APPLY REFUSED: --new-glyph takes one of {''.join(rm.GLYPH_CODES)}")
+    bad = [f"{c!r}: {p}" for c in sorted(added) for p in [rm.glyph_problem(c)] if p]
+    if bad:
+        raise SystemExit(f"LQA_APPLY REFUSED: --new-glyph {'; '.join(bad)}")
     old = build_manifest(ws, before, work / "before", added)
     same = (work / "before" / "mod.json").read_bytes() == pinned
     if not same:

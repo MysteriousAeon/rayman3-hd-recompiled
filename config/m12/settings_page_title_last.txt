@@ -1,0 +1,40 @@
+# G6-P227 (D-454), tools/g6p227_settings_page_hidden.py title RUN last: R3HD_SETTINGS_MENU=last keeps the D-453 layout,
+# PC Settings the sixth item of Help & Options; up from the first item wraps to it. Otherwise as settings_page_title.txt.
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+wait 10
+press 40
+wait 12
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.5
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 6
+axis 301 32767
+wait 0.3
+axis 301 0
+wait 1.5
+press 44
+log R3HD page open 30
+log R3HD page close 60
+wait 3
+press 44
+wait 7
+# the second page is closed by the driver about 3 s after it opened (this log line matched the first close at once)
+press 52
+wait 6
+# back in the main menu the cursor is on its first item (read-only probe, p227_menu_probe_2): down to Load
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 8
+press 44
+log intro_15\intro_15.lvl result=00000000 60
+wait 10

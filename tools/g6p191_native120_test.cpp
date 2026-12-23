@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 // Stub out REXLOG_INFO / REXLOG_WARN for standalone compilation without spdlog.
 #define REXLOG_INFO(...) ((void)0)
@@ -13,6 +14,20 @@
 #include "m2_host/r3hd_native120.h"
 #include "m2_host/r3hd_native120_skel.h"
 #include "g6p191_native120_pacer.h"
+
+#ifndef _WIN32
+// The two guest-memory tests below reserve 4 GiB and commit one page range of it.
+#include <sys/mman.h>
+constexpr int MEM_RESERVE = 1, MEM_COMMIT = 2, MEM_RELEASE = 3, PAGE_NOACCESS = PROT_NONE,
+              PAGE_READWRITE = PROT_READ | PROT_WRITE;
+static void* VirtualAlloc(void* at, size_t size, int what, int access) {
+  if (what == MEM_COMMIT) return mprotect(at, size, access) ? nullptr : at;
+  void* p = mmap(nullptr, size, access, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  return p == MAP_FAILED ? nullptr : p;
+}
+static void VirtualFree(void* at, size_t, int) { munmap(at, 0x100000000ull); }
+static void _putenv_s(const char* name, const char* value) { setenv(name, value, 1); }
+#endif
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -569,8 +584,10 @@ int main() {
       ctl.OnPostGpuGate(base);
       Check(LoadBE32(base, seed) == s_outside, "g6p197_rand_second_pass_restores");
       Check(IsRandReplayEnabled(), "g6p197_rand_replay_on_by_default");
-      Check(!IsWriteCensusEnabled() && WriteWatch::Configured() == 0u,
-            "g6p197_census_and_writewatch_off_by_default");
+#ifdef _WIN32
+      Check(WriteWatch::Configured() == 0u, "g6p197_writewatch_off_by_default");
+#endif
+      Check(!IsWriteCensusEnabled(), "g6p197_census_off_by_default");
       VirtualFree(base, 0, MEM_RELEASE);
     }
   }
@@ -605,6 +622,100 @@ int main() {
     float td = 0.0f;
     bool cut = false;
     Check(!InterpolateTransform(a, local(2.6f), 0.5f, out, td, cut) && cut, "shear_snap_is_a_cut");
+  }
+
+  // 27. The limits of section 26's element-by-element blend: how much a composed bone shrinks for a given turn in one
+  //     tick, which inputs are cuts, and that matrices without shear still give bit-identical results.
+  {
+    struct M3 { double m[3][3]; };
+    auto rot = [](double yaw, double pitch) {
+      const double c = std::cos(yaw), s = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+      return M3{{{c, -s, 0}, {s * cp, c * cp, -sp}, {s * sp, c * sp, cp}}};
+    };
+    auto pack = [](const M3& a, const double column[3], const double row[3]) {
+      R3Matrix r = MakeMat(0.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) r.raw[4 * i + 1 + j] = R3Matrix::F32ToWord(float(a.m[i][j] * column[j] * row[i]));
+      return r;
+    };
+    const double one[3] = {1, 1, 1}, own[3] = {1.3, 0.8, 1.0};
+    for (const double s : {1.2, 1.8, 2.5}) {
+      const double inverse[3] = {1 / s, 1, 1};
+      for (const auto& [degrees, least] : {std::pair{5.0, 0.998}, {20.0, 0.984}, {40.0, 0.939}}) {
+        for (const float alpha : {0.25f, 0.50f, 0.75f}) {
+          R3Matrix out{};
+          float td = 0.0f;
+          bool cut = false;
+          const double turn = degrees * 3.14159265358979 / 180;
+          bool ok = InterpolateTransform(pack(rot(0.6, 0.4), inverse, one), pack(rot(0.6 + turn, 0.4), inverse, one), alpha,
+                                         out, td, cut) && !cut;
+          for (int r = 0; ok && r < 3; ++r) {  // the lengths of the composed bone's rows; a rotation has 1
+            double n = 0;
+            for (int c = 0; c < 3; ++c) n += std::pow(R3Matrix::WordToF32(out.raw[4 * r + 1 + c]) * (c ? 1 : s), 2);
+            ok = std::sqrt(n) > least && std::sqrt(n) < 1.001;
+          }
+          Check(ok, "shear_size_stays_within_limit");
+        }
+      }
+      R3Matrix out{};
+      float td = 0.0f;
+      bool cut = false;
+      Check(!InterpolateTransform(pack(rot(0.6, 0.4), inverse, one), pack(rot(0.6 + 1.6, 0.4), inverse, one), 0.5f, out, td, cut)
+                && cut, "shear_quarter_turn_is_a_cut");
+    }
+    // Rotation with one scale per row (the normal case), also mirrored and close to the tolerance: the old path.
+    const double mirrored[3] = {-1.3, 0.8, 1.0}, tiny[3] = {1e-3, 2e-3, 1e-3}, large[3] = {900, 300, 500};
+    for (const double* row : {one, own, mirrored, tiny, large})
+      for (int k = 0; k < 60; ++k) Check(RowsOrthogonal(pack(rot(k * 0.11, k * 0.07), one, row)), "row_scale_is_not_shear");
+    // Values that are not finite, and a bone scaled to nothing.
+    const double inverse[3] = {1 / 1.8, 1, 1}, zero[3] = {0, 0, 0};
+    R3Matrix out{}, bad = pack(rot(0.65, 0.4), inverse, one);
+    float td = 0.0f;
+    bool cut = false;
+    bad.raw[6] = R3Matrix::F32ToWord(std::nanf(""));
+    Check(!InterpolateTransform(pack(rot(0.6, 0.4), inverse, one), bad, 0.5f, out, td, cut) && cut, "shear_nan_is_a_cut");
+    const R3Matrix gone = pack(rot(0.65, 0.4), one, zero);
+    Check(!InterpolateTransform(pack(rot(0.6, 0.4), inverse, one), gone, 0.5f, out, td, cut) && cut &&
+              std::memcmp(out.raw, gone.raw, sizeof(out.raw)) == 0, "shear_to_nothing_is_a_cut");
+  }
+
+  // 28. A stretching parent: its own scale changes in the same tick, both matrices turn, and the two blended results are
+  //     composed as the title does. The bone below is rigid, so its rows should keep length 1.
+  {
+    auto matrix = [](double yaw, double pitch, const double column[3], const double row[3]) {
+      const double c = std::cos(yaw), s = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+      const double m[3][3] = {{c, -s, 0}, {s * cp, c * cp, -sp}, {s * sp, c * sp, cp}};
+      R3Matrix r = MakeMat(0.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) r.raw[4 * i + 1 + j] = R3Matrix::F32ToWord(float(m[i][j] * column[j] * row[i]));
+      return r;
+    };
+    const double one[3] = {1, 1, 1};
+    struct Case { double from, to, least, most; };
+    for (const Case& k : {Case{1.8, 1.8, 0.985, 1.002}, {1.5, 1.8, 0.98, 1.012}, {1.8, 1.5, 0.98, 1.012}, {1.0, 1.5, 0.98, 1.06}})
+      for (int axis = 0; axis < 3; ++axis)
+        for (int pose = 0; pose < 40; ++pose)
+          for (const float alpha : {0.25f, 0.50f, 0.75f}) {
+            double s0[3] = {1, 1, 1}, s1[3] = {1, 1, 1}, i0[3] = {1, 1, 1}, i1[3] = {1, 1, 1};
+            s0[axis] = k.from; s1[axis] = k.to; i0[axis] = 1 / k.from; i1[axis] = 1 / k.to;
+            const double a = pose * 0.37, b = pose * 0.23, turn = 0.25;  // 14 degrees in one tick
+            R3Matrix parent{}, child{};
+            float td = 0.0f;
+            bool cut = false;
+            bool ok = InterpolateTransform(matrix(a, b, one, s0), matrix(a + turn, b, one, s1), alpha, parent, td, cut) && !cut;
+            ok = ok && InterpolateTransform(matrix(b, a, i0, one), matrix(b + turn, a, i1, one), alpha, child, td, cut) && !cut;
+            for (int r = 0; ok && r < 3; ++r) {
+              double n = 0;
+              for (int c = 0; c < 3; ++c) {
+                double v = 0;
+                for (int j = 0; j < 3; ++j)
+                  v += double(R3Matrix::WordToF32(child.raw[4 * r + 1 + j])) * R3Matrix::WordToF32(parent.raw[4 * j + 1 + c]);
+                n += v * v;
+              }
+              ok = std::sqrt(n) > k.least && std::sqrt(n) < k.most;
+            }
+            Check(ok, "stretching_parent_keeps_bone_size");
+          }
   }
 
   std::printf("G6P191_NATIVE120_TEST %s pass=%d fail=%d\n", g_fail == 0 ? "PASS" : "FAIL", g_pass, g_fail);

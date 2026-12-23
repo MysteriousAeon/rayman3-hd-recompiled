@@ -12,6 +12,11 @@
 #include <string_view>
 #include <cstdint>
 #include <thread>
+#if __has_include(<rex/r3hd_live.h>)
+#include <rex/r3hd_live.h>  // G6-P221 (D-450)
+#else
+#include "../r3hd_live.h"   // the standalone test
+#endif
 
 namespace r3hd {
 class DiscordPresence {
@@ -22,7 +27,8 @@ class DiscordPresence {
   ~DiscordPresence() { Stop(); }
 
   static bool Enabled() noexcept {
-    const char* preference = std::getenv("R3HD_DISCORD");
+    const r3hd_live::Value live = r3hd_live::Env("R3HD_DISCORD");  // G6-P221 (D-450)
+    const char* preference = live.c_str();
     return !std::getenv("R3HD_NONINTRUSIVE") &&
            (!preference || std::string_view(preference) != "off");
   }

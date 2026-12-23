@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <vector>
 #include <rex/r3hd_button_prompt_policy.h>
+#include <rex/r3hd_live.h>  // G6-P221 (D-450)
 namespace r3hd_prompts {
 struct Snapshot { bool queried = false, initialized = false; size_t pads = 0, playstation = 0, xbox = 0; };
 inline Family SdlFamily(SDL_GamepadType type) {
@@ -18,8 +19,8 @@ inline Family SdlFamily(SDL_GamepadType type) {
   return Family::Unknown;
 }
 inline Style LaunchStyle(Snapshot* seen = nullptr) {
-  const char* p = std::getenv("R3HD_BUTTON_PROMPTS");
-  const std::string_view preference = p ? p : "auto";
+  const r3hd_live::Value p = r3hd_live::Env("R3HD_BUTTON_PROMPTS");
+  const std::string_view preference = p.c_str() ? p.c_str() : "auto";
   if (preference != "auto") return Select(preference, nullptr, 0);
   // The hidden runner has no physical input drivers. Never query physical devices
   // there; the explicit synthetic identity is restricted to that test policy.

@@ -203,3 +203,69 @@ registers = ["r3"]
 address = 0x8222CFA0
 name = "SubtitleBgBinkAlpha"
 registers = ["f1"]
+
+# G6-P218 (D-447, Issue #20): seamless music and sound loops (R3HD_SEAMLESS_LOOPS=original|seamless).
+# The loader sub_82173DC8 copies a wave's XMA2 header from the bank but stores r11 = 0 for the play and loop region.
+# 0x8217404C is `stw r11, 0x28(r30)`: LoopBegin, 0x2C of the record r31.
+[[midasm_hook]]
+address = 0x8217404C
+name = "SeamlessFormatLoopBegin"
+registers = ["r11", "r31"]
+
+# 0x82174050 is `stw r11, 0x2C(r30)`: LoopLength, 0x30 of the record.
+[[midasm_hook]]
+address = 0x82174050
+name = "SeamlessFormatLoopLength"
+registers = ["r11", "r31"]
+
+# 0x82174054 is `stb r11, 0x30(r30)`: LoopCount, 0 as in the title; r11 is reloaded or dead afterwards.
+[[midasm_hook]]
+address = 0x82174054
+name = "SeamlessFormatLoopCount"
+registers = ["r11"]
+
+# sub_82173500 is the title's only XMA submission; it leaves the play and loop region of its XAUDIO2_BUFFER (r1+0x50) at 0.
+# Only r9, the value of the stores, changes; r9 is 0 again for every other field and is reloaded at 0x8217356C.
+# 0x82173534 is `stwu r9, 4(r11)`, the clearing loop: PlayBegin (+0x0C) and PlayLength (+0x10).
+[[midasm_hook]]
+address = 0x82173534
+name = "SeamlessPlayRegion"
+registers = ["r1", "r5", "r6", "r9", "r11", "r12", "r30"]
+
+# 0x82173548 is `stw r9, 0x64(r1)`: LoopBegin.
+[[midasm_hook]]
+address = 0x82173548
+name = "SeamlessLoopBegin"
+registers = ["r5", "r8", "r9", "r12", "r30"]
+
+# 0x82173550 is `stw r9, 0x68(r1)`: LoopLength.
+[[midasm_hook]]
+address = 0x82173550
+name = "SeamlessLoopLength"
+registers = ["r5", "r8", "r9", "r12", "r30"]
+
+# G6-P227 (D-453): "PC Settings" in the title's own Help & Options page (tools/m2_host/r3hd_settings_menu.h).
+# 0x82106954 follows the only call of sub_82105BC0, which builds every menu page once at start-up: the hook adds the
+# sixth item's text and raises the page's two item counts, only when the page is exactly the known one.
+# R3HD_SETTINGS_MENU=off: the page stays as the title built it and the second hook always returns false.
+[[midasm_hook]]
+address = 0x82106954
+name = "SettingsMenuAddEntry"
+
+# 0x8210906C is `cmplwi cr6, r11, 4` in the A handler of that page; r11 is the cursor. The title ignores every item
+# above the fifth (bgt to 0x821099B4, the function's return). For the entry the hook asks the host to open its page
+# and takes the same way. G6-P227 acceptance 4 (D-454): the entry is the first item, so on Help & Options any other
+# cursor is given the title's own item number (one less) before the title's switch reads it.
+[[midasm_hook]]
+address = 0x8210906C
+name = "SettingsMenuActivate"
+registers = ["r11"]
+jump_address_on_true = 0x821099B4
+
+# D-454: 0x82106E44 is `stbx r8, r6, r7` in sub_82106E20, which hides Save Options (skip byte 2) and then compares the
+# cursor (r11) with 2. With the entry first, Save Options is item 3: the hook moves r7 by one and, on Help & Options,
+# gives r11 the title's number. Registers only; nothing with R3HD_SETTINGS_MENU=off or =last.
+[[midasm_hook]]
+address = 0x82106E44
+name = "SettingsMenuHideSave"
+registers = ["r7", "r11"]

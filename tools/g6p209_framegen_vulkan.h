@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -64,44 +65,40 @@ inline bool HiddenTestAllowed() {
 }
 
 inline r3hd_rate::HybridSelection HybridConfig() {
-  static const r3hd_rate::HybridSelection sel = []() {
+  static r3hd_live::Presented<r3hd_rate::HybridSelection> sel;  // G6-P221 (D-450)
+  return sel.Get([]() {
     if (!HiddenTestAllowed()) {
       r3hd_rate::HybridSelection off{};
       off.kind = r3hd_rate::HybridOutput::kRefused;
       off.reason = "nonintrusive";
       return off;
     }
-    return r3hd_rate::SelectHybridOutput(
-        EnvStr("R3HD_EXP_FRAMEGEN"), EnvStr("R3HD_EXP_FRAMEGEN_OUTPUT_FPS"),
-        EnvStr("R3HD_EXP_NATIVE_FPS"), EnvStr("R3HD_EXP_NATIVE_120"));
-  }();
-  return sel;
+    return r3hd_rate::SelectHybridOutputFromEnv();
+  });
 }
 
 inline bool Enabled() {
-  static const bool on = []() {
+  static r3hd_live::Presented<bool> on;
+  return on.Get([]() {
     if (!HiddenTestAllowed()) return false;
     const auto sel = HybridConfig();
     if (sel.kind == r3hd_rate::HybridOutput::kRefused) return false;
     if (sel.kind == r3hd_rate::HybridOutput::kPublished120) return true;
     if (sel.kind == r3hd_rate::HybridOutput::kHybrid) return false;
-    const char* fg = EnvStr("R3HD_EXP_FRAMEGEN");
-    return fg && std::strcmp(fg, "1") == 0;
-  }();
-  return on;
+    return r3hd_live::Env("R3HD_EXP_FRAMEGEN").text() == "1";
+  });
 }
 
 inline bool HybridEnabled() {
-  static const bool on = []() {
+  static r3hd_live::Presented<bool> on;
+  return on.Get([]() {
     if (!HiddenTestAllowed()) return false;
     const auto sel = HybridConfig();
     if (sel.kind == r3hd_rate::HybridOutput::kHybrid) return true;
     if (sel.kind != r3hd_rate::HybridOutput::kNotRequested) return false;
-    const char* fg = EnvStr("R3HD_EXP_FRAMEGEN");
-    const char* nfps = EnvStr("R3HD_EXP_NATIVE_FPS");
-    return fg && std::strcmp(fg, "hybrid") == 0 && nfps && std::strcmp(nfps, "120") == 0;
-  }();
-  return on;
+    return r3hd_live::Env("R3HD_EXP_FRAMEGEN").text() == "hybrid" &&
+           r3hd_live::Env("R3HD_EXP_NATIVE_FPS").text() == "120";
+  });
 }
 
 inline double HybridSourceHz() {
@@ -176,6 +173,10 @@ struct GuardState {
   static constexpr uint32_t kCleanDecayMidpoints = 30;
   static constexpr int64_t kVsyncSlowThresholdUs = 11500;
   static constexpr uint32_t kVsyncSlowStrikes = 4;
+  // D-457: a trip pauses generation and probes again; only repeated trips without clean presents in between mean that the
+  // display really cannot show the generated rate.
+  static constexpr uint32_t kVsyncMaxTrips = 3;
+  static constexpr uint32_t kVsyncCleanPresents = 60;
   static constexpr int64_t kCadenceMinUs = 10000;
   static constexpr int64_t kCadenceMaxUs = 22000;
   static constexpr uint32_t kCadenceLockFrames = 8;
@@ -208,7 +209,33 @@ struct GuardState {
   double guest_dt_ema_us_;
   double lead_us_ = 0.0;
   uint32_t vsync_slow_streak_ = 0;
+  uint32_t vsync_trips_ = 0;
+  uint32_t vsync_clean_ = 0;
+  uint32_t vsync_cooldown_ = 0;
   bool vsync_refresh_limited_ = false;
+
+  void ResetVsyncGuard() {
+    vsync_slow_streak_ = vsync_trips_ = vsync_clean_ = vsync_cooldown_ = 0;
+    vsync_refresh_limited_ = false;
+  }
+
+  // One present of a generated pair with V-Sync on. True when this one trips the guard.
+  bool RecordVsyncPair(int64_t us) {
+    if (vsync_refresh_limited_) return false;
+    if (us <= kVsyncSlowThresholdUs) {
+      vsync_slow_streak_ = 0;
+      if (++vsync_clean_ >= kVsyncCleanPresents) vsync_trips_ = 0;
+      return false;
+    }
+    if (++vsync_slow_streak_ < kVsyncSlowStrikes) return false;
+    vsync_slow_streak_ = vsync_clean_ = 0;
+    if (++vsync_trips_ >= kVsyncMaxTrips) {
+      vsync_refresh_limited_ = true;
+    } else {
+      vsync_cooldown_ = vsync_trips_ == 1 ? kCooldownStrike1 : kCooldownStrike3;
+    }
+    return true;
+  }
 
   void ResetCadenceLock() {
     cadence_streak_ = 0;
@@ -303,6 +330,10 @@ struct GuardState {
 
   bool CheckBudgetAndTick() {
     if (vsync_refresh_limited_) return false;
+    if (vsync_cooldown_ > 0) {
+      --vsync_cooldown_;
+      return false;
+    }
     if (budget_cooldown_ > 0) {
       --budget_cooldown_;
       return false;
@@ -311,18 +342,8 @@ struct GuardState {
   }
 
   void RecordPresentInterval(bool vsync_on, bool was_mid_to_orig, int64_t interval_us) {
-    if (!vsync_on) {
-      vsync_slow_streak_ = 0;
-      vsync_refresh_limited_ = false;
-      return;
-    }
-    if (was_mid_to_orig) {
-      if (interval_us > kVsyncSlowThresholdUs) {
-        if (++vsync_slow_streak_ >= kVsyncSlowStrikes) vsync_refresh_limited_ = true;
-      } else {
-        vsync_slow_streak_ = 0;
-      }
-    }
+    if (!vsync_on) return ResetVsyncGuard();
+    if (was_mid_to_orig) RecordVsyncPair(interval_us);
   }
 };
 
@@ -388,6 +409,14 @@ class VulkanEngine {
     if (pacer_thread_.joinable()) pacer_thread_.join();
   }
 
+  // G6-P221 (D-450): see the Direct3D 12 engine.
+  void RearmGuard() {
+    const double hz = HybridEnabled() ? HybridSourceHz() : 60.0;
+    if (guard_.source_period_us_ == 1000000.0 / hz) return;
+    std::destroy_at(&guard_);
+    std::construct_at(&guard_, hz);
+  }
+
   void Shutdown() {
     StopPacer();
     ReleaseWorkspace();
@@ -395,7 +424,12 @@ class VulkanEngine {
     pipelines_ready_ = false;
     failed_ = false;
     vulkan_device_ = nullptr;
+    guard_.ResetVsyncGuard();
+    watch_.Reset();
+    r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kOff);
   }
+
+  r3hd_live::FrameGenWatch watch_;  // G6-P228 (D-457)
 
   void InvalidateHistory() {
     has_prev_ = false;
@@ -426,6 +460,7 @@ class VulkanEngine {
                           const std::function<void()>& await_gpu_idle,
                           bool& summary_ready_out, Summary& summary_out) {
     summary_ready_out = false;
+    if (failed_) r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kFailed);
     if (failed_ || !pipelines_ready_ || !vulkan_device_) return VK_NULL_HANDLE;
     if (gw < 64 || gh < 64) return VK_NULL_HANDLE;
 
@@ -529,6 +564,8 @@ class VulkanEngine {
     // Copy immutable guest_image -> history_[curr_idx_].
     CopyGuestToHistory(cb, guest_image, history_[curr_idx_].image);
 
+    r3hd_live::ReportFrameGen(watch_.Source(scene_ok && cadence_ok && budget_ok, guard_.vsync_refresh_limited_,
+                                            guard_.vsync_cooldown_ > 0, guard_.budget_cooldown_ > 0));
     if (!scene_ok || !cadence_ok || !budget_ok) {
       if (has_prev_ && !cadence_ok) ++mid_skipped_cadence_;
       if (cadence_ok && !budget_ok) ++mid_skipped_budget_;

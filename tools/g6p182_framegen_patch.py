@@ -250,12 +250,19 @@ if __name__ == '__main__':
          '    if (r3hd_fg::Enabled() || r3hd_fg::HybridEnabled()) {\n'
          '      if (paint_context_.r3hd_fg_engine.NotifyPresentResult(\n'
          '              present_result, r3hd_call_us, r3hd_wait_us, r3hdvsync::Enabled())) {\n'
-         '        REXLOG_INFO("R3HD_FG vsync_refresh_limited=1 call_us={} wait_us={}", r3hd_call_us, r3hd_wait_us);\n'
+         '        REXLOG_INFO("R3HD_FG {}=1 call_us={} wait_us={} recent={}",\n'
+         '                    paint_context_.r3hd_fg_engine.IsVsyncLimited() ? "vsync_refresh_limited" : "vsync_backoff",\n'
+         '                    r3hd_call_us, r3hd_wait_us, paint_context_.r3hd_fg_engine.RecentPresents());\n'
          '      }\n'
          '    }\n'
          '    const int r3hd_class = present_result == DXGI_STATUS_OCCLUDED ? 1 : FAILED(present_result) ? 2 : 0;\n'),
     ])
     patch_once(CPP, [
+        ('SetMaximumFrameLatency(r3hdvsync::kMaxFrameLatency)', 'SetMaximumFrameLatency(r3hd_max_latency)'),
+        ('    HRESULT r3hd_latency_hr = S_FALSE;\n',
+         '    const UINT r3hd_max_latency = r3hd_fg::Enabled() ? r3hd_fg::kPairFrameLatency : r3hdvsync::kMaxFrameLatency;\n'
+         '    HRESULT r3hd_latency_hr = S_FALSE;\n'),
+        ('paint_context_.r3hd_latency_flag ? r3hdvsync::kMaxFrameLatency : 0u', 'paint_context_.r3hd_latency_flag ? r3hd_max_latency : 0u'),
         ('    bool swap_chain_resized = SUCCEEDED(paint_context_.swap_chain->ResizeBuffers(\n',
          '    if (r3hd_fg::HybridEnabled()) paint_context_.r3hd_fg_engine.InvalidateHistory();\n'
          '    bool swap_chain_resized = SUCCEEDED(paint_context_.swap_chain->ResizeBuffers(\n'),

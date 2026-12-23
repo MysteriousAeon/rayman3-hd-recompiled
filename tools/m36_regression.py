@@ -61,6 +61,15 @@ ext = h[h.index("inline bool ExtendRead("):h.index("// Test only: forget the loa
 # read's buffer; the grow path outside that block keeps the original rule (no copy at all).
 tx_block = re.search(r"#if defined\(R3HD_LEVEL_TX\)\n(.*?)#endif\n", ext, re.S)
 grow_path = ext.replace(tx_block.group(0), "") if tx_block else ext
+# G6-P227 (E-726, experimental): a movie is served from its verified replacement by exactly one copy of
+# n = min(length, replacement size - offset) bytes read at that offset; that branch is checked on its own.
+movie_start = grow_path.index("if (t && !t->movie.empty()) {")
+movie_block = grow_path[movie_start:grow_path.index("  if (!t || t->guest_size == t->size) return host_ok;")]
+grow_path = grow_path.replace(movie_block, "")
+check(movie_block.count("memcpy") == 1 and "size_t(std::min<uint64_t>(length, t->movie_size - offset))" in movie_block
+      and "if (ok && n) std::memcpy(buffer, part.data(), n);" in movie_block
+      and "ReadAt(t->movie, offset, n, part)" in movie_block and "*bytes_read = ok ? n : 0;" in movie_block,
+      "runtime: a movie read copies only min(length, replacement size - offset) bytes of its replacement, once")
 check("std::memset(buffer + inside, 0, size_t(want - inside));" in grow_path
       and "std::min<uint64_t>(length, t->guest_size - offset)" in grow_path and grow_path.count("memcpy") == 0
       and (tx_block is None or (tx_block.group(1).count("memcpy") == 1
@@ -99,7 +108,7 @@ check("patch_once" in patch and "generated" not in patch.split('"""')[2], "patch
 
 # tools
 pay = json.loads((ROOT / "config" / "release" / "payload.json").read_text(encoding="utf-8"))
-check(rm.version_key(pay["version"]) >= rm.version_key(rm.SUB_GROW_PORT) and pay["version"].startswith(("0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0", "1.6.0", "1.7.0", "1.7.1")),
+check(rm.version_key(pay["version"]) >= rm.version_key(rm.SUB_GROW_PORT) and pay["version"].startswith(("0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0", "1.6.0", "1.7.0", "1.7.1", "1.8.0")),
       f"payload: version {pay['version']} serves grown subtitles (gate {rm.SUB_GROW_PORT})")
 check('#define AppVersion "' + pay["version"] + '"' in read(TOOLS / "installer" / "r3hd_setup.iss"),
       "setup: the same version as the payload")

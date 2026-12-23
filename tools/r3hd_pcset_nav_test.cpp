@@ -2,10 +2,23 @@
 // no SDL initialization, device opening, desktop events, renderer or game process.
 #include <rex/r3hd_pcset_nav.h>
 #include "m2_host/r3hd_pc_settings.h"
+#include "m2_host/r3hd_live_session.h"
 #include <imgui_internal.h>
 #include <cstdio>
 #include <string>
 #include <vector>
+
+// The real panel without a window: these few members take the place of the runtime's, which would add the dialog to a
+// drawer of a real window.
+namespace rex::ui {
+ImGuiDialog::ImGuiDialog(ImGuiDrawer* drawer) : imgui_drawer_(drawer) {}
+ImGuiDialog::~ImGuiDialog() = default;
+void ImGuiDialog::Close() { has_close_pending_ = true; }
+void ImGuiDialog::Draw() {
+  OnDraw(ImGui::GetIO());
+  if (has_close_pending_) { OnClose(); delete this; }
+}
+}  // namespace rex::ui
 
 using r3hd_pcset::GamepadNavigation;
 using r3hd_pcset::NavPad;
@@ -143,6 +156,77 @@ struct ValueFixture {
     Frame(p, shift);
     Settle();
   }
+};
+
+// G6-P221 (D-450): the real panel on the real live session. There is no presenter here, so every presentation change
+// fails and must be taken back; tools/g6p221_live_settings_hidden.py shows the successful ones in the game.
+struct LiveFixture {
+  ImGuiContext* context = ImGui::CreateContext();
+  r3hd_live_apply::Session session;
+  std::vector<std::function<void()>> posted;
+  r3hd_pcset::Panel* panel = nullptr;
+  bool hud = false;
+  int discord = 0;
+  std::string revision;  // G6-P227 acceptance 3: what the app keeps as the session's settings revision
+  explicit LiveFixture(const r3hd_pcset::Engine& engine, r3hd_live_apply::Values launch) {
+    ImGui::SetCurrentContext(context);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1280, 720);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.Fonts->AddFontDefault();
+    r3hd_live_apply::Session::Hooks hooks;
+    hooks.hud = [this](bool on) { hud = on; };
+    hooks.discord = [this] { ++discord; };
+    hooks.later = [this](std::function<void()> f) { posted.push_back(std::move(f)); };
+    session.Start(std::move(launch), std::move(hooks));
+    Open(engine);
+  }
+  ~LiveFixture() {
+    session.Close();
+    Close();
+    ImGui::DestroyContext(context);
+  }
+  void Open(const r3hd_pcset::Engine& engine) {
+    r3hd_pcset::Host host;
+    host.closed = [this] { panel = nullptr; };
+    host.values = [this] { return session.values(); };
+    host.apply = [this](const r3hd_live_apply::Values& v) { session.Apply(v, "test"); };
+    host.apply_input = [this](const std::vector<std::pair<std::string, std::string>>& r) { session.ApplyInput(r, "test"); };
+    host.input_differs = [](const std::pair<std::string, std::string>& r) { return r3hd_live_apply::Session::InputDiffers(r); };
+    host.status = [this](const std::string& k) { return session.StatusFor(k); };
+    host.late_changes = [this] { return session.late_changes(); };
+    host.session_revision = [this] { return revision; };
+    host.set_session_revision = [this](const std::string& r) { revision = r; };
+    panel = new r3hd_pcset::Panel(nullptr, host, engine);
+  }
+  void Close() {
+    if (!panel) return;
+    panel->RequestClose();
+    Frame();
+  }
+  void Frame() {
+    ImGui::NewFrame();
+    if (panel) panel->Draw();
+    ImGui::Render();
+  }
+  void Post() {
+    auto now = std::move(posted);
+    posted.clear();
+    for (auto& f : now) f();
+  }
+  // Until the engine process answered; every answer ends with a loaded model.
+  bool Wait() {
+    for (int i = 0; i < 3000; ++i) {
+      Frame();
+      if (!panel->Busy()) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+  }
+  std::string Now(const char* key) { return r3hd_live_apply::At(session.values(), key); }
+  r3hd_live_apply::State State(const char* key) { return session.StatusFor(key).state; }
 };
 }  // namespace
 
@@ -349,6 +433,118 @@ int main() {
     check("forced: FG off never forces V-Sync", !forced("off", "165") && !forced("off", "360") && !forced("off", "unlimited"));
     check("forced: a setting without a FORCED row is never forced",
           !r3hd_pcset::ForcedApplies(m, {{"frame_gen", "on"}, {"frame_rate_limit", "165"}}, m.settings[1]));
+  }
+  const char* home = std::getenv("R3HD_PCSET_NAV_HOME");
+  using S = r3hd_live_apply::State;
+  {  // no installation: the session's own options work and nothing is saved
+    LiveFixture f({}, {{"display", "windowed"}, {"mouse_camera", "off"}});
+    f.Frame();
+    rex::cvar::SetFlagByName("fullscreen", "true");  // the fullscreen key: the session is not told
+    check("live: a display mode changed by its key is read back", f.Now("display") == "fullscreen");
+    f.session.Apply({{"display", "windowed"}}, "test");
+    check("live: and can be changed back", rex::cvar::GetFlagByName("fullscreen") == "false" && f.Now("display") == "windowed");
+    f.panel->HiddenTest("choose", "mouse_camera", "on");
+    f.panel->HiddenTest("apply", "", "");
+    f.Frame();
+    check("live: Apply reaches the runtime's own setting",
+          rex::cvar::GetFlagByName("mnk_mouse") == "true" && f.State("mouse_camera") == S::kApplied);
+    check("live: Apply leaves a display mode that changed outside the panel alone", f.Now("display") == "windowed");
+    rex::cvar::SetFlagByName("mnk_mouse", "false");
+  }
+  if (home) {
+    r3hd_pcset::Engine engine;
+    engine.home = r3hd_pcset::Widen(home);
+    engine.python = r3hd_pcset::Widen(std::getenv("R3HD_PCSET_NAV_PYTHON"));
+    engine.tools = r3hd_pcset::Widen(std::getenv("R3HD_PCSET_NAV_TOOLS"));
+    // Launched with HUD toggle off and V-Sync off, as the saved settings say; the stick deadzone from a launch parameter.
+    LiveFixture f(engine, {{"hud_toggle", "off"}, {"display_vsync", "off"}, {"frame_gen", "off"}, {"frame_rate_limit", "60"},
+                           {"controller_left_deadzone", "30"}, {"controller_prompts", "auto"}, {"discord_presence", "on"},
+                           {"beam_color", "restored"}, {"window_size", "auto"}, {"display", "windowed"}});
+    check("panel: the installation's model loads", f.Wait());
+    f.panel->HiddenTest("choose", "hud_toggle", "f5");
+    f.panel->HiddenTest("choose", "discord_presence", "off");
+    f.panel->HiddenTest("choose", "render_scale", "2");
+    check("panel: a choice acts only after Apply", !f.hud && f.Now("hud_toggle") == "off");
+    f.panel->HiddenTest("apply", "", "");
+    check("panel: Apply acts at once, before the file is written", f.hud && f.discord == 1 && f.Now("hud_toggle") == "f5");
+    check("panel: a key for the next start says so and changes nothing",
+          f.State("render_scale") == S::kRestart && f.Now("render_scale") != "2");
+    check("panel: saved", f.Wait() && f.panel->Saved("hud_toggle") == "f5" && f.panel->Saved("render_scale") == "2" &&
+                              f.panel->Saved("discord_presence") == "off");
+    // G6-P227 acceptance 1 (E-728): after Apply and the reload, without reopening, the rows show what now runs. The
+    // panel used to keep the values it opened with (Editor::ReadLive), so this showed Off until it was opened again.
+    check("panel: after Apply the row shows the new value without reopening",
+          f.panel->Shown("hud_toggle") == "f5" && f.panel->Shown("discord_presence") == "off");
+    // The fixture runs V-Sync off against the saved HD+ On, as a launch parameter would: saved and running differ at the
+    // same revision, which is not a change from the launcher.
+    check("panel: its own Apply is not a change from the launcher", f.panel->SavedDiffers() && !f.panel->LauncherChanged());
+    f.panel->HiddenTest("choose", "hud_toggle", "off");
+    f.panel->HiddenTest("apply", "", "");
+    check("panel: a second Apply acts and shows too", f.Wait() && f.Now("hud_toggle") == "off" &&
+                                                         f.panel->Shown("hud_toggle") == "off" && f.panel->Saved("hud_toggle") == "off");
+    f.panel->HiddenTest("choose", "hud_toggle", "f5");
+    f.panel->HiddenTest("apply", "", "");
+    check("panel: and a third", f.Wait() && f.Now("hud_toggle") == "f5" && f.panel->Shown("hud_toggle") == "f5" &&
+                                    !f.panel->LauncherChanged());
+    check("panel: a consumer that has not asked is not called applied", f.State("hud_toggle") == S::kWaiting);
+    r3hd_live::Env("R3HD_HUD_TOGGLE");
+    check("panel: applied once it asked", f.State("hud_toggle") == S::kApplied);
+
+    // Rapid changes are one reconnection; without a presenter it fails, everything returns and the panel shows it.
+    f.panel->HiddenTest("choose", "display_vsync", "on");
+    f.panel->HiddenTest("apply", "", "");
+    f.session.Apply({{"frame_rate_limit", "144"}}, "test");
+    f.session.Apply({{"frame_gen", "on"}}, "test");
+    check("presentation: one reconnection is posted for three choices", f.posted.size() == 1 && f.State("display_vsync") == S::kWaiting);
+    check("presentation: nothing is published before it runs", r3hd_live::Peek("R3HD_DISPLAY_VSYNC") != "on");
+    f.Post();
+    check("presentation: a failure is taken back completely",
+          f.Now("display_vsync") == "off" && f.Now("frame_rate_limit") == "60" && f.Now("frame_gen") == "off" &&
+              r3hd_live::Peek("R3HD_EXP_FRAMEGEN").empty() && r3hd_live::Peek("R3HD_DISPLAY_VSYNC") != "on" &&
+              f.State("display_vsync") == S::kFailed && f.State("frame_gen") == S::kFailed);
+    check("presentation: the panel shows what runs after the failure", f.Wait() && f.panel->Shown("display_vsync") == "off");
+    // G6-P227 acceptance 3 (E-728): the saved V-Sync differs from what runs after the failure, but this session saved it,
+    // so the launcher's changes are not offered (they used to be: "Use the saved settings now").
+    check("panel: a failure after its own Apply offers no launcher changes", f.panel->SavedDiffers() && !f.panel->LauncherChanged());
+
+    // The launcher saves the HUD key while the game runs: offered once the panel is opened again.
+    {
+      std::string out;
+      DWORD code = 1;
+      r3hd_pcset::RunEngine(engine, {L"set-preferences", L"--set", L"hud_toggle=off"}, out, code);
+      check("launcher: the Settings app's save", code == 0);
+    }
+    f.Close();
+    f.Open(engine);
+    check("panel: reopened", f.Wait() && f.panel->LauncherChanged() && f.panel->Shown("hud_toggle") == "f5");
+    // An edit that is not applied is kept: Apply Changes from Launcher does not overwrite it.
+    f.panel->HiddenTest("choose", "discord_presence", "on");
+    f.panel->HiddenTest("usesaved", "", "");
+    check("panel: the launcher's HUD key is in use, the display mode is not touched",
+          !f.hud && f.Now("hud_toggle") == "off" && f.Now("display") == "windowed");
+    check("panel: the person's own edit is kept, not applied", f.panel->Shown("discord_presence") == "on" &&
+                                                                  f.Now("discord_presence") == "off");
+    check("panel: and the launcher's changes are not offered again", !f.panel->LauncherChanged());
+    {
+      // G6-P228 (D-457): with frame generation on, the row says what the generator reports, not only that it is applied.
+      r3hd_live_apply::Session on;
+      r3hd_live_apply::Session::Hooks hooks;
+      hooks.later = [](std::function<void()>) {};
+      on.Start({{"frame_gen", "on"}, {"frame_rate_limit", "120"}}, hooks);
+      r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kDisplayLimit);
+      const auto stopped = on.StatusFor("frame_gen");
+      r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kActive);
+      check("frame generation: a stopped generator is not called applied",
+            stopped.reason == "display_limit" && on.StatusFor("frame_gen").reason == "active" &&
+                on.StatusFor("display_vsync").reason.empty() && f.session.StatusFor("frame_gen").reason != "active");
+      r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kOff);
+      on.Close();
+    }
+    f.Post();
+    f.session.Close();
+    const size_t before = f.posted.size();
+    f.session.Apply({{"hud_toggle", "f5"}}, "test");  // the launcher's Off is in use
+    check("session: nothing acts after shutdown", f.Now("hud_toggle") == "off" && f.posted.size() == before);
   }
   std::printf("R3HD_PCSET_NAV_TEST %s %d/%d\n", failures ? "FAIL" : "PASS", checks - failures, checks);
   return failures ? 1 : 0;

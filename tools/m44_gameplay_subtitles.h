@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 
 namespace m44sub {
 constexpr uint32_t kRestriction = 0x82837348;  // read once per frame by 8212F150 (lwz r11, 0x7348(r11))
@@ -27,8 +28,8 @@ constexpr uint32_t kGuard[2] = {0x3D608283u, 0x816B7348u};
 // "all" selects the enhancement; anything else, or no variable, is the title's own behaviour.
 inline bool Selected(const char* value) { return value && std::strcmp(value, "all") == 0; }
 inline bool Enabled() {
-  static const bool on = Selected(std::getenv("R3HD_GAMEPLAY_SUBTITLES"));
-  return on;
+  static r3hd_live::Cached<bool> on;
+  return on.Get([] { return Selected(r3hd_live::Env("R3HD_GAMEPLAY_SUBTITLES").c_str()); });
 }
 inline const char* ModeName() { return Enabled() ? "all" : "original"; }
 
@@ -66,6 +67,7 @@ inline Result Step(const uint8_t* base, bool enabled, Write&& write) {
 
 struct State {
   bool done = false;   // a refusal stops every later attempt
+  bool zeroed = false;  // this process holds the word at 0
   uint32_t applied = 0;
 };
 inline State& state() {
@@ -75,15 +77,27 @@ inline State& state() {
 
 // guest_base: host address of guest address 0. log: one line per state change (never per frame).
 inline void Swap(uint8_t* guest_base, void (*log)(const char* mode, const char* state, uint32_t count)) {
-  if (!Enabled()) return;
   State& s = state();
+  if (!Enabled()) {
+    // G6-P221 (D-450): turned off while the game runs. Only a word this function zeroed gets its 1 back.
+    if (s.zeroed && LoadBE(guest_base, kRestriction) == 0) {
+      const uint32_t one = 0x01000000u;  // big-endian 1
+      std::memcpy(guest_base + kRestriction, &one, 4);
+      if (log) log(ModeName(), "restored", s.applied);
+    }
+    s.zeroed = false;
+    return;
+  }
   if (s.done) return;
   const Result r = Step(guest_base, true, [guest_base](uint32_t address, uint32_t value) {
     const uint32_t be = (value >> 24) | ((value >> 8) & 0xFF00u) | ((value << 8) & 0xFF0000u) | (value << 24);
     std::memcpy(guest_base + address, &be, 4);
   });
   if (r == Result::kApplied) {
-    if (s.applied++ == 0 && log) log(ModeName(), Name(r), s.applied);
+    const bool first = !s.zeroed;
+    s.zeroed = true;
+    ++s.applied;
+    if (first && log) log(ModeName(), Name(r), s.applied);
   } else if (r == Result::kRefusedGuard || r == Result::kRefusedValue) {
     s.done = true;
     if (log) log(ModeName(), Name(r), s.applied);

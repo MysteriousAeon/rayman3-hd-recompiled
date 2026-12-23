@@ -19,7 +19,10 @@ Verifies:
 """
 import json
 import math
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,7 +138,12 @@ def main() -> int:
     check("culling plane header exists and is staged by m2_prepare",
           (ROOT / "tools" / "m2_host" / "r3hd_aspect_cull.h").is_file() and "'r3hd_aspect_cull.h'" in prep_txt)
     check("m2_trace hooks sub_821C0DC0 and widens the planes",
-          "REX_HOOK_RAW(sub_821C0DC0)" in trace_txt and "r3hd_aspect_cull::WidenPlane(" in trace_txt)
+          "REX_HOOK_RAW(sub_821C0DC0)" in trace_txt and "r3hd_aspect_cull::WidenCameraPlanes(" in trace_txt)
+    refresh = trace_txt.split("REX_HOOK_RAW(sub_8211DAA8)", 1)[-1].split("\n}", 1)[0]
+    check("a changed picture shape sets the views up again once, before the title's camera update (E-740)",
+          "REX_HOOK_RAW(sub_8211DAA8)" in trace_txt and "R3HDAspectProjectionYScale()" in refresh
+          and 0 < refresh.find("if (g_view_shape.NeedsSetUp(scale))") < refresh.find("sub_82110468(ctx, base)")
+          < refresh.find("ctx = saved") < refresh.find("__imp__sub_8211DAA8(ctx, base)"))
     for half_deg in (20.0, 29.0, 40.0):
         t = math.tan(math.radians(half_deg))  # y / z of the frustum edge at 16:9
         for side in (1.0, -1.0):
@@ -146,6 +154,21 @@ def main() -> int:
                   abs(wy * edge[0] + wz * edge[1]) < 1e-6 and y * edge[0] + z * edge[1] < -0.01
                   and math.isclose(math.hypot(wy, wz), 1.0, abs_tol=1e-6))
     check("culling plane unchanged at 16:9", widen_plane(0.8, 0.6, 1.0) == (0.8, 0.6))
+
+    # The C++ the hook runs (the lines above only mirror its arithmetic)
+    cxx = shutil.which("clang++") or shutil.which("clang++", path=r"C:\Program Files\LLVM\bin") or shutil.which("g++")
+    if cxx:
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "aspect_cull_test.exe"
+            built = subprocess.run([cxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                                    f"-I{ROOT / 'tools'}", str(ROOT / "tools/r3hd_aspect_cull_test.cpp"), "-o", str(exe)],
+                                   capture_output=True, text=True, errors="replace")
+            check("culling plane C++ test compiles without warnings", built.returncode == 0, built.stderr[-1500:])
+            if built.returncode == 0:
+                ran = subprocess.run([str(exe)], capture_output=True, text=True)
+                check("culling plane C++ test passes", ran.returncode == 0, ran.stdout[-1500:])
+    else:
+        print("SKIPPED: culling plane C++ test (no C++ compiler)")
 
     # Registry and launcher window size checks
     reg_data = json.loads(reg.read_text(encoding="utf-8"))

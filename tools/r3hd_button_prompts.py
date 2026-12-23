@@ -46,13 +46,9 @@ FACES = {0x63: "cross", 0x61: "circle", 0x62: "square", 0x64: "triangle"}
 SHOULDERS = {0x31: "L1", 0x32: "R1", 0x33: "L2", 0x34: "R2"}
 BUTTONS = FACES | SHOULDERS | {0x54: "start"}
 MENU_RECTS = ((44, 456, 160, 572), (644, 492, 760, 628), (748, 620, 804, 952))
-# Exact font output of the pinned bundled Turkish 1.0.1 mod. It writes whole
-# atlas regions, including unchanged blocks. Preserve its changed blocks.
-BUNDLED_TR_FONT = (
-    "5fbaa07dd61318356e4e7dde2ed09865c80428aa09e536983265565751e2281b",
-    "50dba7b46838ae1c306335445ad1a83482b58a7ed43925a1b485e4e59ecb82c3",
-)
-
+# D-448: how far a mod's button art may be from the game's and still be the game's: the loss of encoding the page again,
+# per texel, alpha-weighted (measured: largest texel 28, largest cell mean 0.51; an edited cell is far above both).
+SAME_TEXEL, SAME_MEAN = 48, 2.0
 
 def texture(game, name):
     bhf, entry, w, h, fmt = m.resolve_texture(game, {
@@ -198,74 +194,117 @@ def coalesce(ranges):
     return out
 
 
-def overlapping_mod_ranges(plan, ranges):
+def read_mod_ranges(plan):
+    """{game file: [(offset, replacement bytes)]} of a mods plan (D-448). Raises when a replacement is not the one the
+    plan names: the prompts are composed on these bytes, so they must be what the runtime will serve."""
+    files, out = [], {}
     if not plan:
-        return []
-    targets = {}
-    for path, offset, data, _ in ranges:
-        targets.setdefault(path, []).append((offset, offset + len(data)))
-    targets = {path.resolve(): spans for path, spans in targets.items()}
-    files = []
-    overlaps = []
+        return out
     for line in Path(plan).read_text(encoding="utf-8").splitlines():
         if line.startswith("file "):
             files.append(Path(line.split(" ", 2)[2]).resolve())
         elif line.startswith("range "):
-            _, file_index, offset, size, _, _, mod, blob = line.split(" ", 7)
-            path, offset, size = files[int(file_index)], int(offset), int(size)
-            if any(offset < end and start < offset + size for start, end in targets.get(path, ())):
-                overlaps.append((path, offset, size, mod, Path(blob)))
-    return overlaps
+            _, index, offset, size, _, _, _, blob = line.split(" ", 7)
+            data = Path(blob).read_bytes()
+            if len(data) != int(size) or m.sha256_bytes(data)[:32] != Path(blob).stem:
+                raise ValueError("mods plan replacement damaged")
+            out.setdefault(files[int(index)], []).append((int(offset), data))
+    return out
 
 
-def overlaps_mod(plan, ranges):
-    return bool(overlapping_mod_ranges(plan, ranges))
+def overlay(data, start, ranges):
+    """`data` (the file's bytes from `start`) with the ranges over it; the same object when none touches it."""
+    out = None
+    for offset, new in ranges:
+        lo, hi = max(offset, start), min(offset + len(new), start + len(data))
+        if lo < hi:
+            out = bytearray(data) if out is None else out
+            out[lo - start:hi - start] = new[lo - offset:hi - offset]
+    return data if out is None else bytes(out)
 
 
-def preserve_bundled_translation(overlaps, font, ranges):
-    path, entry, _, _, _, originals, _ = font
-    base, mip = entry[2], entry[4]
-    expected = {(offset, len(data)): (data, pin)
-                for offset, data, pin in zip((base, mip), originals, BUNDLED_TR_FONT)}
-    translated = {}
-    for file, offset, size, mod, blob in overlaps:
-        spec = expected.get((offset, size))
-        if file != path.resolve() or mod != "tr.full.dev" or spec is None or offset in translated:
-            return []
-        original, pin = spec
-        with blob.open("rb") as stream:
-            data = stream.read(size + 1)
-        if len(data) != size or m.sha256_bytes(data) != pin:
-            return []
-        translated[offset] = (original, data)
-    if translated.keys() != {base, mip}:
-        return []
+def effective_texture(tex, mods):
+    """The page as the guest reads it with the mods applied. Its dimensions, format and place are the game's own: a
+    texture override must have the entry's exact size."""
+    path, entry, w, h, lay, blobs, _ = tex
+    ranges = mods.get(path.resolve(), ())
+    new = (overlay(blobs[0], entry[2], ranges), overlay(blobs[1], entry[4], ranges))
+    if new == blobs:
+        return tex
+    return path, entry, w, h, lay, new, m.decode_level(w, h, m.level_rows(new, lay[0], "DXT5"), "DXT5")
 
-    def untouched(offset, size):
-        for start, (original, data) in translated.items():
-            pos = offset - start
-            if 0 <= pos < len(original):
-                return original[pos:pos + size] == data[pos:pos + size]
-        return True  # menu art is outside the translation's font atlas
 
-    return [row for row in ranges if untouched(row[1], len(row[2]))]
+def same_art(old, new, width, a, b):
+    """Whether the region `b` of `new` shows the region `a` of `old` (x0, y0, x1, y1), up to encoding loss."""
+    if (a[2] - a[0], a[3] - a[1]) != (b[2] - b[0], b[3] - b[1]):
+        return False
+    total = 0
+    for y in range(a[3] - a[1]):
+        i, j = ((a[1] + y) * width + a[0]) * 4, ((b[1] + y) * width + b[0]) * 4
+        n = (a[2] - a[0]) * 4
+        p, q = old[i:i + n], new[j:j + n]
+        if p == q:
+            continue
+        for k in range(0, n, 4):
+            u, v = p[k + 3], q[k + 3]
+            d = max(abs(u - v), *(abs(p[k + c] * u - q[k + c] * v) // 255 for c in range(3)))
+            if d > SAME_TEXEL:
+                return False
+            total += d
+    return total <= SAME_MEAN * (a[2] - a[0]) * (a[3] - a[1])
+
+
+def cell(record, side):
+    """A glyph record's atlas region, or None when the record cannot draw from this page."""
+    x, y, h, w, _, _, bitmap, defined = record
+    ok = defined and not bitmap and w >= 3 and h >= 3 and x + w <= side and y + h <= side
+    return (x, y, x + w, y + h) if ok else None
+
+
+def larger_picture(plan, tex):
+    """Whether a mod also replaces this page with a larger picture (D-428). The runtime finds that picture by the hash
+    of the bytes the guest reads, so a page whose bytes the mods own must then stay as they made it."""
+    manifest = Path(plan).with_name(m.TEXREPL_NAME)
+    if not manifest.is_file():
+        return False
+    want = ["tex", "DXT5", str(tex[2]), str(tex[3]), f"{m.xxh64(tex[5][0]):016x}"]
+    return any(line.split(" ", 5)[:5] == want for line in manifest.read_text(encoding="utf-8").splitlines())
 
 
 def prepare(game, cache, mods_plan=None, shoulder_source=None):
+    """D-448: the prompts are drawn on the pages as the enabled mods leave them. The mods keep every texel outside the
+    game's own button art; where a mod changed that art, the mod has priority and no prompt is drawn at all."""
     native = read_glyphs(shoulder_source)
-    fix = (game / "GAMEDATAbin/fix.lvl").read_bytes()
+    fix_path = game / "GAMEDATAbin/fix.lvl"
+    fix = fix_path.read_bytes()
     if m.read_font(fix) is None:
         raise ValueError("font identity changed")
-    font = texture(game, m.FONT["atlas"])
-    img, rects = bytearray(font[-1]), []
-    records = m.font_records(fix, m.FONT["others"][0])
+    mods = read_mod_ranges(mods_plan)
+    base = m.FONT["others"][0]
+    original = m.font_records(fix, base)
+    records = m.font_records(overlay(fix, 0, mods.get(fix_path.resolve(), ())), base)
+
+    game_font, game_menu = texture(game, m.FONT["atlas"]), texture(game, "menu\\mnu_xb512_en.dds")
+    font, menu = effective_texture(game_font, mods), effective_texture(game_menu, mods)
+    cells, changed = {}, []
     for code, kind in BUTTONS.items():
-        rec = records[code]
-        paint_shoulder(img, font[2], rec, native[kind],
+        old, new = cell(original[code], font[2]), cell(records[code], font[2])
+        if new is None or (font is not game_font or old != new) and not same_art(game_font[-1], font[-1], font[2], old, new):
+            changed.append(kind)
+        cells[code] = new
+    if menu is not game_menu and not all(same_art(game_menu[-1], menu[-1], menu[2], r, r) for r in MENU_RECTS):
+        changed.append("menu")
+    kept = {"result": "ok", "plan": ""}
+    if changed:
+        return kept | {"reason": f"mod overlap; existing mod retained ({', '.join(changed)})"}
+    if any(page is not own and larger_picture(mods_plan, page) for page, own in ((font, game_font), (menu, game_menu))):
+        return kept | {"reason": "mod overlap; existing mod retained (larger picture)"}
+
+    img = bytearray(font[-1])
+    for code, kind in BUTTONS.items():
+        paint_shoulder(img, font[2], records[code], native[kind],
                        shoulder_placement if code in SHOULDERS else glyph_placement)
-        x, y, h, w = rec[:4]; rects.append((x, y, x + w, y + h))
-    ranges = sparse_ranges(font, img, rects)
-    menu = texture(game, "menu\\mnu_xb512_en.dds")
+    ranges = sparse_ranges(font, img, list(cells.values()))
     ps = texture(game, "menu\\mnu_gen.dds")
     img = bytearray(menu[-1])
     for x0, y0, x1, y1 in MENU_RECTS:
@@ -273,16 +312,11 @@ def prepare(game, cache, mods_plan=None, shoulder_source=None):
             a, b = (y * menu[2] + x0) * 4, (y * menu[2] + x1) * 4
             img[a:b] = ps[-1][a:b]
     ranges += sparse_ranges(menu, img, MENU_RECTS)
-    overlaps = overlapping_mod_ranges(mods_plan, ranges)
-    reason = "launch-time"
-    if overlaps:
-        ranges = preserve_bundled_translation(overlaps, font, ranges)
-        if not ranges:
-            return {"result": "ok", "plan": "", "reason": "mod overlap; existing mod retained"}
-        reason = "launch-time; bundled Turkish atlas edits retained"
     ranges = coalesce(ranges)
     plan = m.write_plan_files({"cache": cache}, cache, ranges, [("r3hd.button-prompts", "1")])
-    return {"result": "ok", "plan": plan, "ranges": len(ranges), "reason": reason}
+    modded = font is not game_font or menu is not game_menu
+    return {"result": "ok", "plan": plan, "ranges": len(ranges),
+            "reason": "launch-time; drawn on the mods' atlas" if modded else "launch-time"}
 
 
 if __name__ == "__main__":

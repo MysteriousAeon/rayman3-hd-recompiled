@@ -1592,7 +1592,7 @@ int Layout() {
         put(s.helpText, margin + S(22), cy, full - S(22), hh2);
         cy += hh2;
       }
-      cy += S(3);  // D-221, D-363: tighter, so ten corrections still fit at 150 % on a 1080p screen (D-161)
+      cy += S(1);  // D-221, D-363, D-447: tighter, so eleven corrections still fit at 150 % on a 1080p screen (D-161)
     }
     bottom = cy;
   } else {

@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -81,8 +82,8 @@ constexpr size_t kBundleCount = sizeof(kBundles) / sizeof(Bundle);
 // "corrected" selects the correction; anything else, or no variable, is the title's own data.
 inline bool Selected(const char* value) { return value && std::strcmp(value, "corrected") == 0; }
 inline bool Enabled() {
-  static const bool on = Selected(std::getenv("R3HD_TEXTURE_ORIENT"));
-  return on;
+  static r3hd_live::Cached<bool> on;
+  return on.Get([] { return Selected(r3hd_live::Env("R3HD_TEXTURE_ORIENT").c_str()); });
 }
 
 inline uint64_t Fnv1a(const uint8_t* data, size_t size) {

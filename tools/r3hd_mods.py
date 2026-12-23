@@ -12,11 +12,14 @@ is executed and nothing in the game data is ever written:
             pointer to the string (fix.ptr) is redirected to it. When that packer finds no contiguous room, the
             compacting packer (M38, D-075) refills whole runs of this mod's adjacent slots, moving strings that fit
             too (--text-packer / R3HD_TEXT_PACKER = auto | m34 | compact). Turkish letters need glyphs (below)
-  glyph     (M34) one Turkish letter (ğ Ğ ş Ş ı İ) for the game's font FontRay at its Windows-1254 code: composed from
+  glyph     (M34; any character since D-449) one character the game's font FontRay lacks, at a byte of its own (the
+            nine characters of GLYPH_CODES at their Windows-1252/1254 codes, others as glyph_codes says): composed from
             the font's own glyphs (crops) and small accent bitmaps written as text in the manifest (or a PNG's alpha),
             placed in free or unmapped cells of the font atlas `texts\\typoray3`, with the glyph record written to both
-            FontRay copies in fix.lvl; mapped glyphs keep their exact base-level bytes. A text may use a Turkish letter only when
-            a glyph for it comes from the same mod or a mod it requires
+            FontRay copies in fix.lvl; mapped glyphs keep their exact base-level bytes. A text may use such a character only
+            when a glyph for it comes from the same mod or a mod it requires
+  glyph-release (D-449) letters of the game's font that no English text uses (`chars`), given up for the mod's own
+            glyphs: their atlas cells and bytes become free, and a text of the mod can no longer use them
   script-constant (D-223, development prototype) one int or real constant node of a behaviour script in a level file,
             identified by level, behaviour name, script and node index, the SHA-256 of the script's nodes and the
             declared kind; written in place (4 bytes), never a relocated or load-rewritten word
@@ -189,6 +192,93 @@ TURKISH = {"Ğ": 0xD0, "İ": 0xDD, "Ş": 0xDE, "ğ": 0xF0, "ı": 0xFD, "ş": 0xF
 # Windows-1254 0x85 (undefined in FontRay; only en.18 and en.448 use it, where it draws nothing; RE_NOTES "M37 font
 # gaps"). Text encodes such a character as its byte only when a glyph of the mod (or of a mod it requires) adds it.
 GLYPH_CODES = {**TURKISH, "…": 0x85, "Œ": 0x8C, "œ": 0x9C}
+# D-449: the codes FontRay defines (both copies; the pinned font below), the letters a mod may release, and the codes
+# a character without one of its own gets, in this order. The title looks a byte up as it is (0x822249B8, 0x82224A50)
+# and its text parsers compare bytes only with NUL, space, backslash, ':' and 24 / 25, so every byte from 0x80 can be a
+# letter. Not given out: codes a shipped string uses without a glyph (85 9C A0 B5) and the codes of GLYPH_CODES.
+FONT_CODES = (frozenset(range(0x20, 0x7F)) - frozenset(b";<>\\{}")) | frozenset(
+    b"\xa1\xa9\xae\xb0\xb2\xbc\xbd\xbf" + bytes(range(0xC0, 0xC5)) + bytes(range(0xC6, 0xD0)) + bytes(range(0xD1, 0xD7))
+    + bytes(range(0xD9, 0xDE)) + b"\xdf" + bytes(range(0xE0, 0xE5)) + bytes(range(0xE6, 0xF0)) + bytes(range(0xF1, 0xF7))
+    + bytes(range(0xF9, 0xFD)) + b"\xff")
+RELEASABLE = frozenset(c for c in FONT_CODES if c >= 0xA1) - frozenset(
+    b"\xa9\xae\xb0\xb2\xbc\xc9\xe0\xe1\xe7\xe8\xe9\xeb\xf4\xfa")   # the English table's and cues' own (RE_NOTES "D-449")
+GLYPH_POOL = tuple(c for c in range(0x80, 0x100)
+                   if c not in FONT_CODES and c not in (0x9C, 0xA0, 0xB5) and c not in GLYPH_CODES.values())
+
+
+class GlyphSet(dict):
+    """D-449: what a font mod adds, {character: byte}, and the bytes of the letters it releases."""
+    released = frozenset()
+
+    def __or__(self, other):
+        out = GlyphSet(self)
+        out.update(other)
+        out.released = self.released | getattr(other, "released", frozenset())
+        if len(set(out.values())) != len(out) or any(self[c] != other[c] for c in set(self) & set(other)):
+            raise Refusal("CONFLICT", "two font mods this mod needs use the same bytes for different characters")
+        return out
+
+
+def own_code(ch: str):
+    """The character's own byte: GLYPH_CODES, or Windows-1252 where the game's font has nothing; else None."""
+    if ch in GLYPH_CODES:
+        return GLYPH_CODES[ch]
+    try:
+        c = ch.encode("cp1252")[0]
+    except UnicodeEncodeError:
+        return None
+    return None if c in FONT_CODES else c
+
+
+def glyph_codes(chars, released=frozenset()) -> GlyphSet:
+    """Each character's byte, from the characters alone (so a mod that requires the font mod gets the same): its own
+    one, then, in the given order, the first free of GLYPH_POOL and of the released letters'."""
+    out, chars = GlyphSet(), list(chars)
+    out.released = frozenset(released)
+    for c in chars:
+        o = own_code(c)
+        if o is not None:
+            out[c] = o
+    free = [c for c in GLYPH_POOL + tuple(sorted(released)) if c not in out.values()]
+    for c in chars:
+        if c not in out:
+            if not free:
+                raise Refusal("UNSUPPORTED", f"no free code in the game's 8-bit text for {c}: a mod can add "
+                              f"{len(GLYPH_POOL)} characters, and one more for each letter it releases (glyph-release)")
+            out[c] = free.pop(0)
+    return out
+
+
+# D-449: the installed Python has no extension modules, so no unicodedata: the str methods tell marks from letters
+# (a mark continues a name but is neither its start nor a letter or digit); checked against unicodedata for every
+# character by tools/g6p220_glyphs_regression.py.
+OTHER_MARKS = ((0x488, 0x489), (0x1885, 0x1886), (0x1ABE, 0x1ABE), (0x20DD, 0x20E0), (0x20E2, 0x20E4), (0xA670, 0xA672))
+RIGHT_TO_LEFT = ((0x590, 0x8FF), (0xFB1D, 0xFDCF), (0xFDF0, 0xFDFC), (0xFE70, 0xFEFC), (0x10800, 0x10FFF),
+                 (0x1E800, 0x1EFFF))
+
+
+def _is_mark(ch: str) -> bool:
+    return (any(a <= ord(ch) <= b for a, b in OTHER_MARKS)
+            or ("a" + ch).isidentifier() and not ch.isidentifier() and not ch.isalnum()
+            and ch not in "\u00b7\u0387\u203f\u2040\u2054\ufe33\ufe34\ufe4d\ufe4e\ufe4f\uff3f\u30fb\uff65\u200c\u200d")
+
+
+def glyph_problem(ch) -> str:
+    """Why a glyph override cannot add this character; '' when it can."""
+    if not isinstance(ch, str) or len(ch) != 1:
+        return "'char' must be one character (a letter with its accent as one character, Unicode NFC)"
+    if ch in GLYPH_CODES:
+        return ""
+    if ch == "\\" or ch == " " or not ch.isprintable() or _is_mark(ch):
+        return f"U+{ord(ch):04X} is not a character that can be drawn by itself"
+    if any(a <= ord(ch) <= b for a, b in RIGHT_TO_LEFT):
+        return f"{ch} belongs to a right-to-left script: the game draws text from left to right, letter by letter"
+    try:
+        if ch.encode("cp1252")[0] in FONT_CODES:
+            return f"the game's font already has {ch}"
+    except UnicodeEncodeError:
+        pass
+    return ""
 # The font as shipped in the one supported release (RE_NOTES "M33" / "M34"): FontDefine = name[50] + 256 records of
 # 14 bytes (u16 x, y, height, width, pixel size, descent (signed); u8 bitmap; u8 defined), big-endian. FontRay twice
 # (the two copies differ in ten button / symbol records, never in a letter), FontPADRay twice, all on one atlas.
@@ -222,8 +312,8 @@ ADVICE = {
     "TARGET_CHANGED": "The game data the mod overrides is not the data it was made for.",
     "BAD_IMAGE": "An image of the mod is not a valid PNG of the texture's exact size.",
     "TEXT_TOO_LONG": "A replacement text is longer than the original string's space.",
-    "TEXT_GLYPH_MISSING": "A replacement text uses characters the game's font cannot show. Turkish letters need a "
-                          "font mod that adds them, required by this mod.",
+    "TEXT_GLYPH_MISSING": "A replacement text uses characters the game's font cannot show. They need glyphs, from this "
+                          "mod or from a font mod it requires.",
     "UNSUPPORTED": "The mod asks for something this port's mod format does not support.",
     "EXISTS": "A mod with this ID is installed already (use replace to update it).",
     "NOT_INSTALLED": "No installed mod has this ID.",
@@ -443,9 +533,11 @@ def _int(o, key, lo, hi, where):
 
 def parse_glyph(o: dict, files: dict, where: str):
     """M34: checks one glyph override's shape (no game data needed)."""
-    if set(o) - GLYPH_KEYS or not isinstance(o.get("char"), str) or o["char"] not in GLYPH_CODES:
-        raise Refusal("UNSUPPORTED", f"{where}: a glyph needs 'char' (one of {''.join(GLYPH_CODES)}), 'width', 'height', "
-                      "'descent' and 'layers'")
+    if set(o) - GLYPH_KEYS:
+        raise Refusal("UNSUPPORTED", f"{where}: a glyph has 'char', 'width', 'height', 'descent' and 'layers'")
+    problem = glyph_problem(o.get("char"))
+    if problem:
+        raise Refusal("UNSUPPORTED", f"{where}: {problem}")
     w = _int(o, "width", 1, GLYPH_MAX_SIDE, where)
     h = _int(o, "height", 1, GLYPH_MAX_SIDE, where)
     _int(o, "descent", -32, 32, where)
@@ -462,7 +554,7 @@ def parse_glyph(o: dict, files: dict, where: str):
         _int(ly, "y", -GLYPH_MAX_SIDE, GLYPH_MAX_SIDE, lw)
         if "glyph" in ly:
             g = ly["glyph"]
-            if not isinstance(g, str) or len(g) != 1 or g in GLYPH_CODES:
+            if not isinstance(g, str) or len(g) != 1 or own_code(g) is not None:
                 raise Refusal("BAD_MANIFEST", f"{lw}: 'glyph' must be one character of the game's font")
             try:
                 g.encode("cp1252")
@@ -482,6 +574,17 @@ def parse_glyph(o: dict, files: dict, where: str):
             if not isinstance(ly["image"], str) or ly["image"] not in files or not ly["image"].lower().endswith(".png"):
                 raise Refusal("BAD_MANIFEST", f"{lw}: 'image' must name a .png file of the package")
     return w, h
+
+
+def parse_glyph_release(o: dict, where: str):
+    """D-449: letters of the game's font a font mod gives up."""
+    chars = o.get("chars")
+    if set(o) != {"type", "chars"} or not isinstance(chars, str) or not chars or len(set(chars)) != len(chars):
+        raise Refusal("BAD_MANIFEST", f"{where}: a glyph-release needs 'chars', a text with each letter once")
+    bad = [c for c in chars if not (0xA0 < ord(c) < 0x100 and ord(c) in RELEASABLE)]
+    if bad:
+        raise Refusal("UNSUPPORTED", f"{where}: {''.join(bad)} cannot be released (possible: "
+                      f"{bytes(sorted(RELEASABLE)).decode('latin-1')}; the others are in the game's English text)")
 
 
 def _str(m, key, limit, required=True):
@@ -572,9 +675,11 @@ def parse_manifest(files: dict) -> dict:
             if not isinstance(o.get("text"), str) or not o["text"] or len(o["text"]) > 1000:
                 raise Refusal("BAD_MANIFEST", f"{where}: 'text' must be a non-empty text")
             # the shape only (glyph characters are checked against the glyphs at compile time; M34 review: Ý stays valid)
-            encode_text("".join(c for c in o["text"] if c not in GLYPH_CODES) or " ")
+            text_shape(o["text"])
         elif o.get("type") == "glyph":
             parse_glyph(o, files, where)
+        elif o.get("type") == "glyph-release":
+            parse_glyph_release(o, where)
         elif o.get("type") == "subtitle":
             parse_subtitle(o, where)
         elif o.get("type") == "script-constant":
@@ -612,12 +717,15 @@ def parse_manifest(files: dict) -> dict:
         elif o.get("type") == "level-patch":   # G6-P21 (D-277): development-only declarative composition
             parse_level_patch_override(o, where)
         else:
-            raise Refusal("UNSUPPORTED", f"{where}: type {o.get('type')!r} (supported: texture, text, glyph, subtitle, "
+            raise Refusal("UNSUPPORTED", f"{where}: type {o.get('type')!r} (supported: texture, text, glyph, glyph-release, subtitle, "
                                          "script-constant, macro-constant, designer-default, actor-position, "
                                          "waypoint-position)")
     chars = [o["char"] for o in ov if o["type"] == "glyph"]
     if len(chars) != len(set(chars)):
         raise Refusal("BAD_MANIFEST", "the same glyph twice")
+    releases = sum(1 for o in ov if o["type"] == "glyph-release")
+    if releases > 1 or releases and not chars:
+        raise Refusal("BAD_MANIFEST", "a mod may carry one glyph-release, together with the glyphs it makes room for")
     texts = [o["offset"] for o in ov if o["type"] == "text"]
     if len(texts) != len(set(texts)):
         raise Refusal("BAD_MANIFEST", "the same text offset twice")
@@ -690,30 +798,40 @@ def parse_manifest(files: dict) -> dict:
     return m
 
 
-def glyph_chars(m: dict) -> frozenset:
-    return frozenset(o["char"] for o in m["overrides"] if o["type"] == "glyph")
+def glyph_chars(m: dict) -> GlyphSet:
+    """The characters a mod's glyph overrides add, with their bytes (D-449)."""
+    ov = m["overrides"]
+    return glyph_codes([o["char"] for o in ov if o["type"] == "glyph"],
+                       frozenset(ord(c) for o in ov if o["type"] == "glyph-release" for c in o["chars"]))
+
+
+def text_shape(text: str):
+    """Refuses what no glyph could make drawable; the characters that need one are checked when the mod is compiled."""
+    encode_text("".join(c for c in text if glyph_problem(c)) or " ")
 
 
 def encode_text(text: str, glyphs=frozenset(), defined=None) -> bytes:
-    """Text -> the game's 8-bit bytes. Extra letters/punctuation use their Windows-1252/1254 bytes, only when
-    `glyphs` holds them (a glyph override of this mod or of a mod it requires). The Latin-1 letters whose bytes those
-    glyphs take (Ð Ý Þ ð ý þ) are then refused. With `defined` (the codes FontRay defines, plus the glyphs) every byte
-    must have a glyph."""
-    missing = sorted({c for c in text if c in GLYPH_CODES and c not in glyphs})
+    """Text -> the game's 8-bit bytes. A character the font lacks uses the byte its glyph has, only when `glyphs` holds
+    it (a glyph override of this mod or of a mod it requires; a GlyphSet, or characters of GLYPH_CODES). Latin-1
+    letters whose bytes those glyphs take (Ð Ý Þ ð ý þ for Turkish) or that were released are then refused. With
+    `defined` (the codes FontRay defines, plus the glyphs) every byte must have a glyph."""
+    glyphs = glyphs if isinstance(glyphs, GlyphSet) else glyph_codes(sorted(glyphs))
+    missing = sorted({c for c in text if c not in glyphs and (c in GLYPH_CODES or ord(c) > 0xFF and not glyph_problem(c))})
     if missing:
-        raise Refusal("TEXT_GLYPH_MISSING", f"{''.join(missing)}: the game's font has no glyph for these letters; a "
+        raise Refusal("TEXT_GLYPH_MISSING", f"{''.join(missing)}: the game's font has no glyph for these characters; a "
                       "glyph override must add them (in this mod or a mod it requires; RE_NOTES M34)")
-    taken = {GLYPH_CODES[c] for c in glyphs}
+    taken = set(glyphs.values())
     out = bytearray()
     for c in text:
         o = ord(c)
-        if c in GLYPH_CODES:
-            out.append(GLYPH_CODES[c])
-        elif (0x20 <= o <= 0x7E or 0xA0 <= o <= 0xFF) and o not in taken:
+        if c in glyphs:
+            out.append(glyphs[c])
+        elif (0x20 <= o <= 0x7E or 0xA0 <= o <= 0xFF) and o not in taken and o not in glyphs.released:
             out.append(o)  # ASCII and Latin-1 = Windows-1252 in this range
         else:
             raise Refusal("TEXT_GLYPH_MISSING", f"character U+{o:04X} is outside the game's 8-bit text range"
-                          + (" (its byte is a Turkish glyph here)" if o in taken else ""))
+                          + (" (its byte is another glyph here)" if o in taken else
+                             " (the font mod released it)" if o in glyphs.released else ""))
     if defined is not None:
         # The backslash starts the game's in-band codes (\l line break, \jc centre, \f1: font ...): never drawn.
         bad = sorted({chr(b) if b < 0x80 else bytes([b]).decode("cp1252", "replace") for b in out
@@ -1490,17 +1608,18 @@ def font_records(fix: bytes, base: int) -> list:
     return [struct.unpack_from(">6H2B", fix, t + c * 14) for c in range(256)]
 
 
-def read_font(fix: bytes):
+def read_font(fix: bytes, released=frozenset()):
     """{"ray": records of the first FontRay copy, "cells": every mapped atlas cell of the four definitions, "defined":
-    codes both FontRay copies define}, or None when the definitions are not exactly the shipped ones."""
+    codes both FontRay copies define}, or None when the definitions are not exactly the shipped ones. The cells of
+    `released` letters (D-449) are left out of "cells" where no other record uses them."""
     for base, want in FONT["sha256"].items():
         if base + FONTDEF_BYTES > len(fix) or sha256_bytes(fix[base:base + FONTDEF_BYTES]) != want:
             return None
     copies = [font_records(fix, b) for b in FONT["fontray"]]
     cells = []
     for base in FONT["fontray"] + FONT["others"]:
-        for x, y, h, w, _ps, _d, bm, df in font_records(fix, base):
-            if df and bm == 0 and w and h:
+        for code, (x, y, h, w, _ps, _d, bm, df) in enumerate(font_records(fix, base)):
+            if df and bm == 0 and w and h and not (code in released and base in FONT["fontray"]):
                 cells.append((x, y, x + w, y + h))
     defined = {c for c in range(256) if all(cp[c][7] for cp in copies)}
     return {"ray": copies[0], "cells": cells, "defined": defined}
@@ -1535,9 +1654,9 @@ def encode_block(img, w, h, bx, br, fmt):
     return encode_alpha(al) + encode_colour(px) if fmt == "DXT5" else encode_colour_punch(px, al)
 
 
-def compose_glyph(o, font, atlas, files, aw):
+def compose_glyph(o, font, atlas, files, aw, released=frozenset()):
     """The glyph override's picture (width x height, white with alpha) and, when it is one crop of one existing
-    glyph at the origin, the atlas position it can reuse without new pixels."""
+    glyph at the origin that stays in the atlas, the atlas position it can reuse without new pixels."""
     w, h = o["width"], o["height"]
     canvas = bytearray(w * h * 4)
     for i in range(w * h):
@@ -1555,7 +1674,7 @@ def compose_glyph(o, font, atlas, files, aw):
                 raise Refusal("BAD_MANIFEST", f"glyph {o['char']}: crop {c} is outside {ly['glyph']!r} ({gw}x{gh})")
             src_w, src_h = c[2] - c[0], c[3] - c[1]
             alpha = [[atlas[((gy + c[1] + j) * aw + gx + c[0] + i) * 4 + 3] for i in range(src_w)] for j in range(src_h)]
-            if len(o["layers"]) == 1 and (x0, y0, src_w, src_h) == (0, 0, w, h):
+            if len(o["layers"]) == 1 and (x0, y0, src_w, src_h) == (0, 0, w, h) and code not in released:
                 alias = (gx + c[0], gy + c[1])
         elif "bitmap" in ly:
             alpha = [[BITMAP_LEVELS.index(ch) * 255 // (len(BITMAP_LEVELS) - 1) for ch in r] for r in ly["bitmap"]]
@@ -1633,7 +1752,8 @@ def place_glyphs(font, atlas, size, need):
                     clear.add((bx, by))
     missing = [n[0] for n in need if n[0] not in placed]
     if missing:
-        raise Refusal("UNSUPPORTED", f"no room in the font atlas for {''.join(missing)}")
+        raise Refusal("UNSUPPORTED", f"no room in the font atlas for {''.join(missing)} (smaller glyphs, or a "
+                      "glyph-release of letters the translation does not use, make room)")
     return placed, clear
 
 
@@ -1643,7 +1763,8 @@ def compile_glyphs(m: dict, files: dict, paths) -> list:
     game = paths["game"]
     fixp = game / "GAMEDATAbin" / "fix.lvl"
     fix = fixp.read_bytes()
-    font = read_font(fix)
+    codes = glyph_chars(m)
+    font = read_font(fix, codes.released)
     if font is None:
         raise Refusal("TARGET_CHANGED", "the game's font definitions are not the ones glyph overrides are made for")
     hits = resolve_texture(game, {"entry": FONT["atlas"], "bundles": [FONT["bundle"]]})
@@ -1659,14 +1780,15 @@ def compile_glyphs(m: dict, files: dict, paths) -> list:
     glyphs = [o for o in m["overrides"] if o["type"] == "glyph"]
     key = sha256_bytes(json.dumps(glyphs, sort_keys=True).encode() + b"".join(
         sha256_bytes(files[ly["image"]]).encode() for o in glyphs for ly in o["layers"] if "image" in ly)
-        + sha256_bytes(b0 + b1).encode() + sha256_bytes(fix[:0x8000]).encode() + b"|glyphs-v1")
+        + sha256_bytes(b0 + b1).encode() + sha256_bytes(fix[:0x8000]).encode() + b"|glyphs-v1"
+        + (b"|released " + bytes(sorted(codes.released)) if codes.released else b""))
     cf = paths["cache"] / "glyphs" / f"{key}.json"
     blobs = recs = None
     if cf.is_file():
         try:
             c = json.loads(cf.read_text())
             assert isinstance(c, dict) and isinstance(c.get("records"), dict) and all(
-                k in GLYPH_CODES and isinstance(v, str) and len(v) == 28 for k, v in c["records"].items())
+                k in codes and isinstance(v, str) and len(v) == 28 for k, v in c["records"].items())
             nb0, nb1 = (paths["cache"] / "glyphs" / f"{key}.0.bin").read_bytes(), (paths["cache"] / "glyphs" / f"{key}.1.bin").read_bytes()
             if sha256_bytes(nb0) == c["b0"] and sha256_bytes(nb1) == c["b1"]:
                 blobs, recs = (nb0, nb1), {k: bytes.fromhex(v) for k, v in c["records"].items()}
@@ -1675,7 +1797,7 @@ def compile_glyphs(m: dict, files: dict, paths) -> list:
     if blobs is None:
         _, _, lay = layout(w, h, fmt)
         atlas = decode_level(w, h, level_rows((b0, b1), lay[0], fmt), fmt)
-        pics = {o["char"]: compose_glyph(o, font, atlas, files, w) for o in glyphs}
+        pics = {o["char"]: compose_glyph(o, font, atlas, files, w, codes.released) for o in glyphs}
         need = [(ch, o["width"], o["height"]) for o in glyphs for ch in [o["char"]] if pics[ch][1] is None]
         placed, clear = place_glyphs(font, atlas, w, need) if need else ({}, set())
         img = bytearray(atlas)
@@ -1735,7 +1857,10 @@ def compile_glyphs(m: dict, files: dict, paths) -> list:
     ranges = [(btf, e[2], blobs[0], f"{FONT['atlas']}#base"), (btf, e[4], blobs[1], f"{FONT['atlas']}#mips")]
     for ch in sorted(recs):
         for base in FONT["fontray"]:
-            ranges.append((fixp, base + 50 + GLYPH_CODES[ch] * 14, recs[ch], f"glyph {ch}@{base:#x}"))
+            ranges.append((fixp, base + 50 + codes[ch] * 14, recs[ch], f"glyph {ch}@{base:#x}"))
+    for c in sorted(codes.released - set(codes.values())):   # D-449: their pictures are gone: draw nothing
+        for base in FONT["fontray"]:
+            ranges.append((fixp, base + 50 + c * 14, bytes(14), f"released {chr(c)}@{base:#x}"))
     return ranges
 
 
@@ -2070,7 +2195,7 @@ def parse_subtitle(o: dict, where: str):
         raise Refusal("BAD_MANIFEST", f"{where}: 'source_sha256' must be the cue's 64-digit SHA-256 (r3hd_loc.py catalog)")
     if not isinstance(o.get("text"), str) or not o["text"] or len(o["text"]) > SUB_MAX_TEXT:
         raise Refusal("BAD_MANIFEST", f"{where}: 'text' must be a non-empty text of at most {SUB_MAX_TEXT} characters")
-    encode_text("".join(c for c in o["text"] if c not in GLYPH_CODES) or " ")
+    text_shape(o["text"])
 
 
 def compile_subtitles(subs: list, paths, glyphs, defined) -> list:
@@ -7188,9 +7313,9 @@ def load_installed(paths, mod_id) -> dict:
     return files
 
 
-def required_glyphs(m: dict, paths, manifests=None) -> frozenset:
+def required_glyphs(m: dict, paths, manifests=None) -> GlyphSet:
     """Glyphs the mods this one requires add (from their installed manifests)."""
-    out = set()
+    out = GlyphSet()
     for rid in m.get("requires", []):
         rm = (manifests or {}).get(rid)
         if rm is None:
@@ -7198,8 +7323,8 @@ def required_glyphs(m: dict, paths, manifests=None) -> frozenset:
                 rm = parse_manifest(load_installed(paths, rid))
             except Refusal:
                 continue
-        out |= glyph_chars(rm)
-    return frozenset(out)
+        out = out | glyph_chars(rm)
+    return out
 
 
 def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
@@ -7215,10 +7340,13 @@ def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
     subs = [o for o in m["overrides"] if o["type"] == "subtitle"]
     linked = False
     defined = None
+    m["_text_codes"] = frozenset()
     if texts or subs:
         defined = font_defined(paths)
         if defined is None and glyphs:
             raise Refusal("TARGET_CHANGED", "the game's font definitions are not the ones glyph overrides are made for")
+        # D-449: the accented letters this mod's texts show (resolve_all: another mod may have released them)
+        m["_text_codes"] = frozenset(b for o in texts + subs for b in encode_text(o["text"], glyphs, defined) if b >= 0x80)
     if texts:
         rs, moved, m["_text_packer"] = compile_texts(texts, paths, glyphs, defined)
         out += rs
@@ -7523,6 +7651,20 @@ def resolve_all(paths, write_plan=None, session=None, _structural_block=None) ->
                     state="invalid", code="STRUCTURAL_CONFLICT",
                     detail=f"one structural mod per level: {', '.join(q for q in mids if q != mid)} also changes the "
                            f"structure of {level}")
+    drop_missing_dependencies()
+    # D-449: a released letter has no picture, so a mod whose texts show one cannot apply beside the mod that released
+    # it: the lower one of the two is refused (a mod that requires the font mod was refused at compile time already)
+    for mid in [i for i in order if i in applied]:
+        for other in [i for i in order if i in applied and i != mid and mid in applied]:
+            gone = glyph_chars(applied[other][0]).released & applied[mid][0]["_text_codes"]
+            if gone and other not in applied[mid][0].get("requires", []):
+                low = max(mid, other, key=order.index)
+                del applied[low]
+                next(x for x in report if x["id"] == low).update(
+                    state="invalid", code="CONFLICT",
+                    detail=f"{mid}'s texts use {bytes(sorted(gone)).decode('cp1252')}, which {other} released from the font")
+                if low == mid:
+                    break
     drop_missing_dependencies()
     # M34: glyph records point into their mod's atlas and moved text into that mod's own slots, so such a mod applies
     # whole or not at all: a higher-priority mod over any of its bytes refuses it (and what requires it), then the
@@ -7875,6 +8017,25 @@ def cmd_move(paths, mod_id, where) -> dict:
     state["mods"].insert(j, e)
     save_state(paths, state)
     return {"id": mod_id, "priority": j + 1, "order": [x["id"] for x in state["mods"]]}
+
+
+def cmd_arrange(paths, items) -> dict:
+    """G6-P227: the order and the on / off state of every installed mod in one write (the in-game page). The list must
+    name exactly the mods of the state file, so a list read before an import or a removal changes nothing."""
+    wanted = []
+    for item in items:
+        mod_id, sep, value = item.rpartition("=")
+        if not sep or value not in ("on", "off"):
+            raise Refusal("USAGE", "arrange ID=on|off ...")
+        installed_dir(paths, mod_id)  # the id's shape
+        wanted.append((mod_id, value == "on"))
+    state = load_state(paths)
+    entries = {e["id"]: e for e in state["mods"]}
+    if len(wanted) != len(entries) or {m for m, _ in wanted} != set(entries):
+        raise Refusal("STALE", "the installed mods are not the ones in the list; nothing was changed")
+    state["mods"] = [entries[m] | {"enabled": on} for m, on in wanted]
+    save_state(paths, state)
+    return {"order": [m for m, _ in wanted], "enabled": [m for m, on in wanted if on]}
 
 
 def cmd_remove(paths, mod_id) -> dict:
@@ -8499,6 +8660,24 @@ def selftest() -> int:
         os.environ.pop(STRUCT_ENV, None)
         if saved is not None:
             os.environ[STRUCT_ENV] = saved
+    # G6-P227 (D-453): `arrange`, the settings page's one write of order and state
+    with tempfile.TemporaryDirectory() as td:
+        paths = {"mods": Path(td) / "mods"}
+        state_file = paths["mods"] / "state.json"
+        save_state(paths, {"schema": STATE_SCHEMA, "mods": [{"id": "x.a", "enabled": True, "k": 1},
+                                                           {"id": "x.b", "enabled": False}, {"id": "x.c", "enabled": True}]})
+        r = cmd_arrange(paths, ["x.c=off", "x.a=on", "x.b=on"])
+        st = load_state(paths)["mods"]
+        check("arrange (D-453): order and state in one write; other fields of an entry stay",
+              [(e["id"], e["enabled"]) for e in st] == [("x.c", False), ("x.a", True), ("x.b", True)]
+              and r["enabled"] == ["x.a", "x.b"] and st[1].get("k") == 1, st)
+        before = state_file.read_bytes()
+        bad = ((["x.c=off", "x.a=on"], "STALE"), (["x.c=off", "x.a=on", "x.b=on", "x.d=on"], "STALE"),
+               (["x.c=off", "x.a=on", "x.a=on"], "STALE"), ([], "STALE"), (["x.c", "x.a=on", "x.b=on"], "USAGE"),
+               (["x.c=1", "x.a=on", "x.b=on"], "USAGE"), (["../x=on", "x.a=on", "x.b=on"], "NOT_INSTALLED"))
+        check("arrange (D-453): a missing, extra, repeated or bad item is refused and nothing is written",
+              all(refused(lambda i=i: cmd_arrange(paths, i), c) is True for i, c in bad)
+              and state_file.read_bytes() == before)
     n_fail = results.count(False)
     print(f"R3HD_MODS_SELFTEST {'PASS' if not n_fail else 'FAIL'} {len(results) - n_fail}/{len(results)}")
     return 1 if n_fail else 0
@@ -9887,7 +10066,13 @@ def selftest_m34(check, refused, release_ids):
               refused(lambda: compile_glyphs(parse_manifest({"mod.json": mod("x.big", [big]).joinpath("mod.json").read_bytes()}),
                                              {}, paths), "UNSUPPORTED") is True)
         for label, g, code in (
-                ("a letter that is not Turkish", dict(dotless, char="x"), "UNSUPPORTED"),
+                ("a letter the font has", dict(dotless, char="x"), "UNSUPPORTED"),
+                ("an accented letter the font has (D-449)", dict(dotless, char="é"), "UNSUPPORTED"),
+                ("a combining mark (D-449)", dict(dotless, char="\u0301"), "UNSUPPORTED"),
+                ("two characters (D-449)", dict(dotless, char="a\u0328"), "UNSUPPORTED"),
+                ("a right-to-left letter (D-449)", dict(dotless, char="\u05d0"), "UNSUPPORTED"),
+                ("a control character (D-449)", dict(dotless, char="\x85"), "UNSUPPORTED"),
+                ("the backslash (D-449)", dict(dotless, char="\\"), "UNSUPPORTED"),
                 ("a size over 64", dict(dotless, width=65), "BAD_MANIFEST"),
                 ("a layer outside the glyph", dict(dotless, layers=[{"glyph": "i", "x": 3, "y": 0}]), "BAD_MANIFEST"),
                 ("a crop outside the source glyph", dict(dotless, layers=[{"glyph": "i", "crop": [0, 0, 9, 9], "x": 0, "y": 0}]),
@@ -9904,6 +10089,66 @@ def selftest_m34(check, refused, release_ids):
                                                         "target": {"title_id": TITLE_ID, "releases": rel,
                                                                    "min_port_version": "0.0.1"},
                                                         "overrides": ov}).encode()}), {}, paths), code) is True)
+        # D-449: any character, at a byte of its own
+        def manifest(mid, ov, **kw):
+            return parse_manifest({"mod.json": (mod(mid, ov, **kw) / "mod.json").read_bytes()})
+        dot = {"type": "glyph", "width": 2, "height": 2, "descent": 0, "layers": [{"bitmap": ["@@", "@@"], "x": 0, "y": 0}]}
+        check("codes: the legacy characters keep theirs, whatever else is added",
+              all(glyph_codes([*"ąŁ", *GLYPH_CODES, "Ω"])[c] == v for c, v in GLYPH_CODES.items()))
+        check("codes: Windows-1252 characters the font lacks keep their own byte; others take the pool in order",
+              glyph_codes("ą„Ł”;Ø") == {"ą": 0x80, "„": 0x84, "Ł": 0x81, "”": 0x94, ";": 0x3B, "Ø": 0xD8})
+        check("codes: a pool character steps aside for one that owns the byte, in any order",
+              glyph_codes("ą€") == {"ą": 0x81, "€": 0x80} == glyph_codes("€ą"))
+        check("codes: a pool byte is never one the font, a shipped text or a legacy glyph uses",
+              not set(GLYPH_POOL) & (FONT_CODES | {0x9C, 0xA0, 0xB5} | set(GLYPH_CODES.values())) and min(GLYPH_POOL) >= 0x80)
+        many = [chr(0x100 + i) for i in range(0x80) if chr(0x100 + i) not in GLYPH_CODES]
+        check("codes: the pool ends with a refusal, and released letters extend it",
+              refused(lambda: glyph_codes(many[:len(GLYPH_POOL) + 1]), "UNSUPPORTED") is True
+              and len(set(glyph_codes(many[:len(GLYPH_POOL) + 1], {0xF1}).values())) == len(GLYPH_POOL) + 1)
+        a2 = [dict(dot, char="ą"), dict(dot, char="Ł"), dict(dot, char="„")]
+        base_font = mod("x.latin", a2)
+        ga = manifest("x.latin2", a2)
+        one, two = compile_glyphs(ga, {}, paths), compile_glyphs(manifest("x.latin3", a2), {}, paths)
+        check("glyph: new letters compile, twice the same, with both records at their codes", one == two
+              and sorted(r[1] for r in one if r[3].startswith("glyph ")) ==
+              sorted(b + 50 + c * 14 for b in defs[:2] for c in (0x80, 0x81, 0x84)))
+        cmd_import(paths, base_font, enable=True)
+        cmd_move(paths, "x.latin", "top")
+        check("text: with the font mod required, new letters encode; without it they are refused",
+              cmd_import(paths, mod("x.pl", [text(0x100, "„ąŁ")], requires=["x.latin"]), enable=True)["ranges"] == 1
+              and refused(lambda: cmd_import(paths, mod("x.pl2", [text(0x100, "ąŁ")])), "TEXT_GLYPH_MISSING") is True)
+        plm = manifest("x.pl", [text(0x100, "„ąŁ")], requires=["x.latin"])
+        check("text: a mod that requires the font mod derives the same bytes",
+              [r[2] for r in compile_mod(plm, {}, paths) if r[3].startswith("text")][0].startswith(b"\x84\x80\x81\0"))
+        check("codes: two required font mods that use one byte for different letters are refused",
+              refused(lambda: glyph_codes("ą") | glyph_codes("Ł"), "CONFLICT") is True
+              and dict(glyph_codes("ğ") | glyph_codes("ğş")) == {"ğ": 0xF0, "ş": 0xFE})
+        for label, ov, code in (("without glyphs", [{"type": "glyph-release", "chars": "ñ"}], "BAD_MANIFEST"),
+                                ("twice", a2 + [{"type": "glyph-release", "chars": "ñ"}] * 2, "BAD_MANIFEST"),
+                                ("of a repeated letter", a2 + [{"type": "glyph-release", "chars": "ññ"}], "BAD_MANIFEST"),
+                                ("of a letter in the English text", a2 + [{"type": "glyph-release", "chars": "é"}], "UNSUPPORTED"),
+                                ("of a plain letter", a2 + [{"type": "glyph-release", "chars": "a"}], "UNSUPPORTED"),
+                                ("of a letter of another alphabet", a2 + [{"type": "glyph-release", "chars": "ğ"}], "UNSUPPORTED")):
+            check(f"release: refused {label}", refused(lambda ov=ov: manifest("x.r", ov), code) is True)
+        rel_ov = a2 + [{"type": "glyph-release", "chars": "ñß"}]
+        rr = compile_glyphs(manifest("x.rel", rel_ov), {}, paths)
+        check("release: the letters' records are cleared in both FontRay copies, nothing else is",
+              sorted((r[1], r[2]) for r in rr if r[3].startswith("released "))
+              == sorted((b + 50 + c * 14, bytes(14)) for b in defs[:2] for c in (0xF1, 0xDF)))
+        check("release: the mod's own text can no longer use them",
+              refused(lambda: compile_mod(manifest("x.rel2", rel_ov + [text(0x100, "ñ")]), {}, paths),
+                      "TEXT_GLYPH_MISSING") is True)
+        check("release: a text mod beside it that shows a released letter is found by its bytes",
+              encode_text("ñ") == b"\xf1" and glyph_chars(manifest("x.rel3", rel_ov)).released == {0xF1, 0xDF})
+        for e in list(load_state(paths)["mods"]):
+            cmd_remove(paths, e["id"])
+        for mid, ov in (("x.relb", rel_ov), ("x.rela", rel_ov), ("x.es", [text(0x100, "ñ")])):
+            cmd_import(paths, mod(mid, ov), enable=True)
+        cmd_move(paths, "x.es", "bottom")
+        st = {x["id"]: (x["state"], x.get("code")) for x in resolve_all(paths)["mods"]}
+        check("release: with two font mods releasing it, the lowest text mod is refused once and one font mod applies",
+              st["x.es"] == ("invalid", "CONFLICT") and sorted(v[0] for k, v in st.items() if k != "x.es")
+              == ["active", "invalid"], st)
         check("glyph: game data never written (end)", before == {p: p.read_bytes() for p in game.rglob("*") if p.is_file()})
 
 
@@ -10212,7 +10457,7 @@ def selftest_m38(check, refused):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["validate", "import", "list", "enable", "disable", "remove", "move", "plan",
+    ap.add_argument("cmd", choices=["validate", "import", "list", "enable", "disable", "remove", "move", "arrange", "plan",
                                     "text-find", "texture-info", "texture-export", "script-info", "selftest",
                                     "structural-end", "structural-recovery", "terrain-patch", "level-patch"])
     ap.add_argument("args", nargs="*")
@@ -10241,6 +10486,7 @@ def main() -> int:
         return selftest()
     paths = resolve_paths(a)
     need = {"validate": 1, "import": 1, "list": 0, "enable": 1, "disable": 1, "remove": 1, "move": 2, "plan": 0,
+            "arrange": len(a.args),
             "text-find": 1, "texture-info": 1, "texture-export": 2, "script-info": 1, "structural-end": 0,
             "structural-recovery": None, "terrain-patch": 1, "level-patch": 1}[a.cmd]
     try:
@@ -10267,6 +10513,8 @@ def main() -> int:
             if a.args[1] not in ("up", "down", "top", "bottom"):
                 raise Refusal("USAGE", "move ID up|down|top|bottom")
             r = cmd_move(paths, a.args[0], a.args[1])
+        elif a.cmd == "arrange":
+            r = cmd_arrange(paths, a.args)
         elif a.cmd == "plan":
             r = resolve_all(paths, write_plan=a.out or paths["cache"], session=a.session)
         elif a.cmd == "structural-end":   # G5-P2b

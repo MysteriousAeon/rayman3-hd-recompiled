@@ -64,9 +64,9 @@ play = read(TOOLS / "play.ps1")
 check(read(SDK / "include/rex/hdl_red_correction.h") == header, "hdl_red_correction.h: installed copy equals tools/")
 
 # Off by default; exactly one value selects it; the diagnostic needs the hidden-run frame request.
-check(header.count("std::getenv(") == 4,
+check(header.count("std::getenv(") == 3 and header.count("r3hd_live::Env(") == 1,  # G6-P221 (D-450)
       "header: R3HD_RED_CORRECTION, R3HD_RED_CORRECTION_AB, R3HD_FRAME_REQUEST, R3HD_NONINTRUSIVE only")
-check('std::getenv("R3HD_RED_CORRECTION");' in header and '!std::strcmp(v, "bypass")' in header,
+check('r3hd_live::Env("R3HD_RED_CORRECTION").text() == "bypass"' in header,
       "header: only 'bypass' selects the bypass")
 check('!std::strcmp(v, "split") && request && *request && std::getenv("R3HD_NONINTRUSIVE")' in header,
       "header: split needs a hidden run (frame request and non-intrusive mode)")

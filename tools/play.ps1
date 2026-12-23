@@ -151,6 +151,8 @@ param(
     [ValidateSet('original', 'restored')][string]$LockonColor = 'original',
     # D-363: HD+ Grand Minimus crown cutout (blend_byte 0x03 -> 0x08 across 10 verified .lvl bundles, exact read overlay). Off here (the vanilla column).
     [ValidateSet('original', 'cutout')][string]$CrownCutout = 'original',
+    # D-447: HD+ music and sound loops play the region their banks declare, without the XMA padding. Off here (the vanilla column).
+    [ValidateSet('original', 'seamless')][string]$SeamlessLoops = 'seamless',
     # D-220: host display V-Sync (D3D12 Present sync interval 1, launch-time preference). Not the SDK's `vsync`
     # cvar (guest vblank scheduling, E-265). Off keeps the pinned Present(0) with tearing allowed.
     [ValidateSet('off', 'on')][string]$VSync = 'off',
@@ -714,7 +716,7 @@ $controller = $null
 # -SettingsFile its preset values are the parameter defaults above (m27_settings_regression.py keeps them equal).
 if ($true) {
     $settingParams = [ordered]@{ Revisit = 'revisit'; Pacing = 'pacing'; Display = 'display'; Cursor = 'cursor'; SaveClock = 'save_clock'; GameLanguage = 'game_language';
-        RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; FrameRateLimit = 'frame_rate_limit'; WindowSize = 'window_size'; ComboClose = 'combo_close';
+        RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; SeamlessLoops = 'seamless_loops'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; FrameRateLimit = 'frame_rate_limit'; WindowSize = 'window_size'; ComboClose = 'combo_close';
         Diagnostics = 'diagnostics'; GameplaySubtitles = 'gameplay_subtitles'; SubtitleBackground = 'subtitle_background'; HudToggle = 'hud_toggle'; DiscordPresence = 'discord_presence'; DualSenseLight = 'dualsense_light'; DualSenseTrigger = 'dualsense_trigger';
         DualSenseTriggerStrength = 'dualsense_trigger_strength'; DualSenseSpeaker = 'dualsense_speaker'; DualSenseSpeakerVolume = 'dualsense_speaker_volume'; MouseCamera = 'mouse_camera'; MouseSensitivity = 'mouse_sensitivity'; MouseButtons = 'mouse_buttons'; ButtonPrompts = 'controller_prompts';
         ControllerCameraSensitivity = 'controller_camera_sensitivity'; ControllerLeftDeadzone = 'controller_left_deadzone'; ControllerRightDeadzone = 'controller_right_deadzone' }
@@ -972,6 +974,7 @@ if ($DryRun) {
     Write-Host "beam color : $BeamColor"
     Write-Host "lockon far : $LockonColor"
     Write-Host "crown cut  : $CrownCutout"
+    Write-Host "loops      : $SeamlessLoops"
     Write-Host ("v-sync     : $VSync" + $(if ($vsyncForced -and $storedVSync -ne $VSync) { " (stored $storedVSync; off while Frame Generation is above 120 FPS)" } else { '' }))
     Write-Host ("rate env   : " + $(if ($rateSource -eq 'settings') { (@($rateEnv.Keys | ForEach-Object { "$_=$(if ($null -eq $rateEnv[$_]) { '(unset)' } else { $rateEnv[$_] })" }) -join ' ') } else { 'inherited (-DiagnosticRateEnvironment / research switch)' }))
     Write-Host ("frame rate : limit=$FrameRateLimit mode=$rateMode" + $(if ($rateSource -eq 'settings') { " output=$($ratePlan.output_fps) source=$($ratePlan.source_fps)" } else { ' (inherited R3HD_EXP_* rate variables)' }))
@@ -1005,16 +1008,17 @@ New-Item -ItemType Directory -Path $session, $user, $cache -Force | Out-Null
 # Written before the launch so the selected licence mode is on record even if this script is interrupted.
 # G6-P177 (D-393): supervisor_pid is this script's own process, so the RecompLauncher Settings relay can follow the
 # exact session supervisor of this home (r3hd_portable.py recomplauncher_settings) instead of any r3hd.exe.
-[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; display_vsync = $VSync; display_vsync_preference = $storedVSync; frame_gen = $effectiveFrameGen; frame_rate_limit = $FrameRateLimit; frame_rate_mode = $rateMode; frame_rate_output_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.output_fps } else { $null }); frame_rate_source_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.source_fps } else { $null }); frame_gen_output_fps = $(if ($ExperimentalHybridFrameGen) { if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 } } else { $null }); combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_left_deadzone = $ControllerLeftDeadzone; controller_right_deadzone = $ControllerRightDeadzone; controller_camera_sensitivity = $ControllerCameraSensitivity; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
+[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; seamless_loops = $SeamlessLoops; display_vsync = $VSync; display_vsync_preference = $storedVSync; frame_gen = $effectiveFrameGen; frame_rate_limit = $FrameRateLimit; frame_rate_mode = $rateMode; frame_rate_output_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.output_fps } else { $null }); frame_rate_source_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.source_fps } else { $null }); frame_gen_output_fps = $(if ($ExperimentalHybridFrameGen) { if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 } } else { $null }); combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_left_deadzone = $ControllerLeftDeadzone; controller_right_deadzone = $ControllerRightDeadzone; controller_camera_sensitivity = $ControllerCameraSensitivity; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $session 'launch.json') -Encoding UTF8
 $testOnly = 'R3HD_NONINTRUSIVE', 'R3HD_TEST_SECONDS', 'R3HD_INPUT_SCHEDULE', 'R3HD_INPUT_FOLLOW', 'R3HD_M5_CAPTURE',
     'R3HD_FRAME_REQUEST', 'R3HD_AUDIO_CAPTURE', 'R3HD_AUDIO_AFTER', 'R3HD_M5_VB_RESIDENCY_CACHE', 'R3HD_PLAY', 'R3HD_TRIAL',
     'R3HD_FRAME_TRACE', 'R3HD_VBLANK_SPIN_US', 'R3HD_TEST_WORLD_END', 'R3HD_TEST_COMBO_CLOSE', 'R3HD_TEST_COMBO_PLAYTEST', 'R3HD_TEST_COMBO_CAPTURE', 'R3HD_TEST_SKY_CLEAR', 'R3HD_TEST_CROWN_BLEND', 'R3HD_TEST_G6P89_SCALE_3_2', 'R3HD_TEST_VK_NO_D24S8', 'R3HD_HUD_INPUT_TEST',
     'R3HD_SAVE_FAULT', 'R3HD_SAVE_COMMIT', 'R3HD_CURSOR', 'R3HD_TIMEZONE',
     'R3HD_M22_DRAW_TRACE', 'R3HD_M22_AUDIO', 'R3HD_AUDIO_AUDIBLE', 'R3HD_M24_EVENTS', 'R3HD_DIAGNOSTICS', 'R3HD_KEYMAP_TEST', 'R3HD_PADMAP_TEST', 'R3HD_PAD_MAP', 'R3HD_PADTUNE_TEST', 'R3HD_PADTUNE_TEST_DUTY', 'R3HD_PAD_LEFT_DEADZONE', 'R3HD_PAD_RIGHT_DEADZONE', 'R3HD_PAD_CAMERA', 'R3HD_DISCORD', 'R3HD_DS_LIGHT', 'R3HD_DS_TRIGGER', 'R3HD_DS_TRIGGER_STRENGTH', 'R3HD_DS_SPEAKER', 'R3HD_DS_SPEAKER_VOLUME', 'R3HD_ACH_TEXT',
-    'R3HD_PCSET_TEST', 'R3HD_PCSET_HOME', 'R3HD_PCSET_PYTHON', 'R3HD_PCSET_TOOLS', 'R3HD_PCSET_SESSION', 'R3HD_PCSET_SETTINGS_APP', 'R3HD_BUTTON_PROMPTS', 'R3HD_BUTTON_PROMPTS_PLAN', 'R3HD_BUTTON_PROMPTS_TEST', 'R3HD_BUTTON_PROMPTS_EFFECTIVE',
+    'R3HD_LIVE_TEST', 'R3HD_PCSET_TEST', 'R3HD_PCSET_HOME', 'R3HD_PCSET_PYTHON', 'R3HD_PCSET_TOOLS', 'R3HD_PCSET_SESSION', 'R3HD_PCSET_SETTINGS_APP', 'R3HD_PCSET_REVISION', 'R3HD_BUTTON_PROMPTS', 'R3HD_BUTTON_PROMPTS_PLAN', 'R3HD_BUTTON_PROMPTS_TEST', 'R3HD_BUTTON_PROMPTS_EFFECTIVE',
     'R3HD_EXP_FRAMEGEN_CAPTURE_DIR', 'R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT', 'R3HD_EXP_FRAMEGEN_MODE', 'R3HD_FG_SPIN_US',
-    'R3HD_EXP_NATIVE_120_CAPTURE_DIR', 'R3HD_EXP_NATIVE_120_CAPTURE_START', 'R3HD_EXP_NATIVE_120_CAPTURE_COUNT'
+    'R3HD_EXP_NATIVE_120_CAPTURE_DIR', 'R3HD_EXP_NATIVE_120_CAPTURE_START', 'R3HD_EXP_NATIVE_120_CAPTURE_COUNT',
+    'R3HD_XMA_STREAM_END', 'R3HD_MUSIC_SPLICE', 'R3HD_DEV_MOVIES'
 $saved = @{}
 foreach ($name in $testOnly) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null) }
 $env:R3HD_PLAY = '1'
@@ -1049,6 +1053,9 @@ if ($pcsetHome) {
     $env:R3HD_PCSET_PYTHON = $pcsetPython
     $env:R3HD_PCSET_TOOLS = $PSScriptRoot
     if ($pcsetApp) { $env:R3HD_PCSET_SETTINGS_APP = $pcsetApp }
+    # G6-P227 acceptance 3 (E-728): the settings.json this launch started from, as the engine names it (SHA-256 of its
+    # bytes). The page offers the launcher's changes only when the file is another one, never after its own Apply.
+    $env:R3HD_PCSET_REVISION = Get-FileSha256 $homeSettings
 }
 $savedVblank = $env:R3HD_VBLANK
 $env:R3HD_VBLANK = $(if ($Pacing -eq 'precise') { 'deadline' } else { 'poll' })
@@ -1074,6 +1081,8 @@ $savedLockonColor = $env:R3HD_LOCKON_COLOR
 $env:R3HD_LOCKON_COLOR = $LockonColor
 $savedCrownCutout = $env:R3HD_CROWN_CUTOUT
 $env:R3HD_CROWN_CUTOUT = $CrownCutout
+$savedSeamlessLoops = $env:R3HD_SEAMLESS_LOOPS
+$env:R3HD_SEAMLESS_LOOPS = $SeamlessLoops
 $savedDisplayVSync = $env:R3HD_DISPLAY_VSYNC
 $env:R3HD_DISPLAY_VSYNC = $VSync
 $savedRateEnv = @{}
@@ -1192,6 +1201,7 @@ try {
     $env:R3HD_BEAM_COLOR = $savedBeamColor
     $env:R3HD_LOCKON_COLOR = $savedLockonColor
     $env:R3HD_CROWN_CUTOUT = $savedCrownCutout
+    $env:R3HD_SEAMLESS_LOOPS = $savedSeamlessLoops
     $env:R3HD_DISPLAY_VSYNC = $savedDisplayVSync
     foreach ($name in $savedRateEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedRateEnv[$name]) }
     $env:R3HD_COMBO_CLOSE = $savedComboClose
@@ -1279,6 +1289,7 @@ if ($startError) {
         beam_color = $BeamColor
         lockon_far_color = $LockonColor
         crown_cutout = $CrownCutout
+        seamless_loops = $SeamlessLoops
         display_vsync = $VSync
         frame_gen = $effectiveFrameGen
         frame_rate_limit = $FrameRateLimit

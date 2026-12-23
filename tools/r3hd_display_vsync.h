@@ -21,6 +21,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#if __has_include(<rex/r3hd_live.h>)
+#include <rex/r3hd_live.h>  // G6-P221 (D-450)
+#else
+#include "r3hd_live.h"
+#endif
 
 namespace r3hdvsync {
 
@@ -38,8 +43,8 @@ constexpr uint32_t kLatencyWaitTimeoutMs = 100;
 
 inline bool Parse(const char* value) { return value && !std::strcmp(value, "on"); }
 inline bool Enabled() {
-  static const bool on = Parse(std::getenv("R3HD_DISPLAY_VSYNC"));
-  return on;
+  static r3hd_live::Presented<bool> on;
+  return on.Get([] { return Parse(r3hd_live::Env("R3HD_DISPLAY_VSYNC").c_str()); });
 }
 
 struct PresentArgs {

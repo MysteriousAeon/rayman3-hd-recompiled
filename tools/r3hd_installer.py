@@ -1767,7 +1767,7 @@ def launcher_model(home: Path, releases=None) -> str:
       KEYBIND id key... | KEYNAME name label scans reserved_reason mouse(0/1) | KEYFALLBACK key input | KEYNOTE text |
       KEYSHARE key input input (D-120, optional collision exception; no settings schema change) |
       PADSTATE state warnings | PADBUTTON id label kind | PADGROUP key name | PADACTION input group name |
-      PADBIND input button | END
+      PADBIND input button | LIVEINPUT name value (G6-P221, D-450) | END
     The settings rows are the registry's adjustable, shown settings in its order; mandatory behaviour is never
     listed. REQUIRES and SLIDER follow their setting's VALUE rows. M32 (D-069): the keyboard rows are config/controls/keymap.json
     and the resolver's view of the saved map (KEYBIND: the keys a launch uses, one field per slot, '' = empty);
@@ -1883,6 +1883,9 @@ def launcher_model(home: Path, releases=None) -> str:
         rows.append(("PADACTION", a["input"], a["group"], a["name"]))
     for input_id, b in pad["buttons"].items():
         rows.append(("PADBIND", input_id, b))
+    # G6-P221 (D-450): the same two maps as a launch would give them to the runtime, for the game that is running.
+    rows.extend(("LIVEINPUT", *arg.removeprefix("--").split("=", 1)) for arg in kb["args"])
+    rows.append(("LIVEINPUT", "R3HD_PAD_MAP", pad["env"]))
     import r3hd_ui_locale as ui_locale
     language = values.get("ui_language", "en")
     rows.append(("LANG", "ui_language", language))
@@ -2182,9 +2185,11 @@ def selftest() -> int:
                   and s["overrides"] == {"combo_close": "delayed", "layer_coords": "separate",
                                          "red_correction": "bypass", "texture_orient": "corrected", "sky_clear": "background",
                                          "lit_uv_scroll": "applied", "power_swirl": "restored", "beam_color": "restored",
-                                         "lockon_far_color": "restored", "crown_cutout": "cutout"}  # Enter keeps HD+ values (D-218, D-219, D-221, D-363)
+                                         "lockon_far_color": "restored", "crown_cutout": "cutout"}  # Enter keeps HD+ values (D-218, D-219, D-221, D-363); seamless_loops equals its Vanilla default (D-457)
                   and s["preferences"] == {"cursor": "visible", "render_scale": "2", "dualsense_light": "off",
                                            "dualsense_trigger": "off"})  # D-108: a named DualSense option is kept
+            check("configure (Custom): Enter keeps seamless loops on, by the shared default (D-457)",
+                  presets.resolve(presets.load_registry(), settings=s)["values"]["seamless_loops"] == "seamless")
             configure(home, ask=lambda _: "", say=quiet)
             check("configure with Enter changes nothing", read_json(home / "settings.json") == s)
             set_preset(home, "custom", "hdplus", ["cursor=visible"])
@@ -2390,7 +2395,7 @@ def selftest() -> int:
             check("describe-options lists the shown adjustable settings only (M31: cursor and save clock hidden)",
                   [o["key"] for o in describe_options()] == ["display", "window_size", "render_scale", "display_vsync", "frame_rate_limit", "frame_gen", "combo_close", "layer_coords",
                                                              "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
-                                                             "power_swirl", "beam_color", "lockon_far_color", "crown_cutout",  # D-218 / D-219 / D-221 / D-363
+                                                             "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "seamless_loops",  # D-218 / D-219 / D-221 / D-363 / D-447
                                                              "gameplay_subtitles", "subtitle_background", "hud_toggle", "controller_prompts",
                                                              "controller_camera_sensitivity", "controller_left_deadzone",
                                                              "controller_right_deadzone", "mouse_camera", "mouse_sensitivity",

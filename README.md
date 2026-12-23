@@ -25,7 +25,8 @@ Rayman 3 was one of my favorite games growing up, and I wanted my wife to experi
 - **Native high-FPS rendering (experimental):** Adjustable frame rate limit from 60 to 360 FPS in 1 FPS steps, or Unlimited, with engine-level interpolation of the camera, objects, and skeletal animation.
 - **Frame Generation (experimental):** Optional motion-aware frame generation for output rates from 120 to 360 FPS, reducing the native rendering workload at a given output rate. Disabled by default.
 - **16:10 aspect ratio support:** Automatically fills 16:10 displays and windows with an expanded vertical view of the game world, without stretching the HUD or pre-rendered movies.
-- **In-game PC Settings:** Press F4 to adjust common settings without leaving the game.
+- **In-game PC Settings:** Open PC Settings from Help & Options or press F4 to configure most settings without restarting the game.
+- **Seamless music and sound loops:** Corrected audio decoding and loop timing, with seamless loops enabled by default in both Vanilla and HD+.
 - **HUD Toggle:** Press F5 to hide or show supported HUD elements when the option is enabled.
 - **Controller support:** Customizable controller button mapping on Windows, independent stick deadzones, camera sensitivity, and Xbox or PlayStation button prompts.
 - **DualSense enhancements:** Dynamic lightbar colors, adjustable adaptive trigger resistance, and optional controller-speaker effects.
@@ -46,7 +47,7 @@ Rayman 3 was one of my favorite games growing up, and I wanted my wife to experi
 | Graphics | Direct3D 12 | Vulkan 1.2+ driver with the required device features; Wayland or X11 desktop |
 | Dependencies | [Visual C++ Redistributable 2015–2022 (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) for the installer; included in the portable ZIP | Python 3.10+, Tkinter for the GUI, desktop X11/XCB and Wayland client libraries, and PulseAudio-compatible desktop audio |
 
-The Linux package is built against Ubuntu 24.04. Python/Tkinter and graphics/audio libraries come from your distribution; compiler tools are not needed to play. Earlier Linux builds were tested on CachyOS with KDE Wayland and NVIDIA graphics. The v1.7.1 Linux build has passed automated testing, but has not yet been separately tested on a native Linux desktop or Steam Deck.
+The Linux package is built against Ubuntu 24.04. Python/Tkinter and graphics/audio libraries come from your distribution; compiler tools are not needed to play. Earlier Linux builds were tested on CachyOS with KDE Wayland and NVIDIA graphics. The v1.8.0 Linux build has passed automated testing, but has not yet been separately tested on a native Linux desktop or Steam Deck.
 
 Both platforms need:
 
@@ -88,7 +89,7 @@ The Windows portable ZIP includes its required Visual C++ runtime libraries. A c
 
 To try the native Linux edition on Steam Deck, extract the archive to a writable folder in Desktop Mode and run `./Settings.sh` to prepare the game data. Add `Play.sh` to Steam as a Non-Steam Game. The Linux edition does not require Proton; leave forced compatibility tools disabled for this entry.
 
-These instructions are provided for users who wish to try the Linux build. v1.7.1 addresses a startup issue reported on Steam Deck when using native 1080p rendering, as well as an unintended RenderDoc overlay. The fixes have passed controlled testing, but Steam Deck hardware and Gaming Mode compatibility have not yet been verified for this release.
+These instructions are provided for users who wish to try the Linux build. v1.7.1 introduced fixes for a startup issue reported on Steam Deck when using native 1080p rendering, as well as an unintended RenderDoc overlay. The fixes have passed controlled testing, but Steam Deck hardware and Gaming Mode compatibility have not yet been verified for this release.
 
 ### Windows installer updates, repairs, and uninstalling
 
@@ -124,7 +125,7 @@ French text, subtitles, and representative cinematic audio have been verified. V
 
 ## Controls
 
-Xbox-compatible controllers use the Xbox 360 button layout. The two keyboard layouts are listed below. On Windows, choose a layout and customize bindings under Settings → Controls; controller mappings are on the Controller tab. Linux preserves stored mappings but does not yet include this binding editor in its Settings window.
+Xbox-compatible controllers use the Xbox 360 button layout. The two keyboard layouts are listed below. On Windows, choose a layout and customize bindings under Settings → Controls; controller mappings are on the Controller tab. Linux preserves stored mappings but does not yet include this binding editor in the separate Settings application. The in-game PC Settings includes binding pages; their use on a native Linux desktop has not yet been verified.
 
 | Action | Modern (default) | Original PC (2003) |
 |---|---|---|
@@ -153,7 +154,7 @@ Under **Settings → Controls → Controller**, adjust the following options:
 - **Left Stick Deadzone** and **Right Stick Deadzone:** Choose a value from 5% to 60% for each stick. The original game uses 30%. Increase the deadzone to help reduce stick drift, or lower it for an earlier response.
 - **Camera Sensitivity:** Choose a value from 20% to 100% to slow down horizontal camera rotation during gameplay. At 100%, the camera retains its original speed. Menus and Look Mode are unchanged.
 
-The default values preserve the original controller behavior. **Restore controller defaults** restores both deadzones to 30% and camera sensitivity to 100%, along with the default button mapping where available. Changes take effect the next time the game starts.
+The default values preserve the original controller behavior. **Restore controller defaults** restores both deadzones to 30% and camera sensitivity to 100%, along with the default button mapping where available. Changes made in PC Settings apply immediately.
 
 The original camera turns at a fixed speed once the stick passes its internal threshold. Lower sensitivity values reduce the effective turning rate rather than changing that speed directly, so slight stepping may be noticeable at lower settings. Physical-controller feel at reduced sensitivity has not yet been separately verified.
 
@@ -161,12 +162,12 @@ The original camera turns at a fixed speed once the stick passes its internal th
 
 **Controller button prompts**, below **Game profile** in Settings, chooses the button icons shown in the game:
 
-- **Auto** (default): Identifies the primary or only controller when the game starts. Unknown or ambiguous controllers use Xbox icons.
-- **Xbox** or **PlayStation:** Always uses that set.
+- **Auto** (default): Identifies the primary or only controller when the game starts, and again when a controller is connected. Unknown or ambiguous controllers use Xbox icons.
+- **Xbox** or **PlayStation:** Selects the corresponding set of button prompts.
 
-Restart the game after changing controllers or this setting.
+Button prompts can be switched during play when the game was started with **Auto** or **PlayStation**. Switching from an **Xbox** launch to PlayStation prompts requires a restart.
 
-The in-game PC Settings panel (F4) can also be navigated with a controller.
+PlayStation prompts also work with compatible translation mods that change the game's font. If they cannot be prepared for the current mods, the game and PC Settings both show Xbox prompts.
 
 ### Mouse controls
 
@@ -183,11 +184,17 @@ Mouse input is limited to gameplay and does not interfere with menus, cinematics
 
 ## In-game PC Settings
 
-Press **F4** during gameplay to open the PC Settings panel.
+Open **PC Settings** from **Help & Options** in the main menu or pause menu, or press **F4**. The same interface supports keyboard, mouse, and controller navigation. Opening PC Settings with F4 during gameplay does not pause the game.
 
-The panel provides quick access to commonly used options without requiring you to close the game. Some changes take effect immediately, while others require restarting the game.
+| When a change applies | Settings |
+|---|---|
+| Immediately | Display mode, window size, V-Sync, frame rate limit, Frame Generation, most HD+ corrections, subtitles, HUD Toggle, compatible button-prompt changes, keyboard and controller bindings, mouse and DualSense options, Discord Rich Presence (Windows) |
+| At the next level load | Correct Grand Minimus's Crown, Seamless Music and Sound Loops |
+| The next time the game starts | Rendering resolution, game language, Settings interface language, diagnostics, and mods |
 
-For the complete set of options, use the separate Settings application.
+PC Settings indicates whether a change has been applied, is pending, requires a restart, or could not be applied. Changes to V-Sync, the frame rate limit, or Frame Generation may briefly interrupt presentation.
+
+If you save changes in the separate Settings application while the game runs, **Apply Changes from Launcher** appears in PC Settings when supported changes are available. This applies compatible changes to the current session without restarting. Mod changes still require a restart.
 
 ### HUD Toggle (F5)
 
@@ -197,7 +204,7 @@ For cleaner screenshots and recordings, enable **Settings → Corrections → HU
 
 Choose a profile under Settings → Game profile:
 
-- **Vanilla:** Preserves the Xbox 360 release's original presentation, with compatibility fixes necessary for native PC execution.
+- **Vanilla:** Preserves the Xbox 360 release's original visual presentation, with compatibility fixes necessary for native PC execution and seamless music and sound loops.
 - **HD+:** Enables additional visual corrections for issues inherited from the Xbox 360 HD release.
 - **Custom:** Allows individual corrections to be enabled or disabled.
 
@@ -222,7 +229,13 @@ Individual corrections can be configured under **Settings → Corrections** when
 
 Existing Custom choices are preserved during updates. New corrections without a saved preference follow the base profile selected for Custom.
 
-Changing the game profile does not reset display, control, or advanced settings. Changes take effect the next time the game starts.
+Changing the game profile does not reset display, control, or advanced settings.
+
+### Music and sound loops
+
+Audio decoding has been corrected to preserve the end of music segments and sound effects. **Seamless Music and Sound Loops** removes the short gaps introduced by the original loop timing and is enabled by default in both Vanilla and HD+.
+
+To retain the original Xbox 360 loop timing, select Custom and set **Seamless Music and Sound Loops** to **Off (as on Xbox 360)** under Settings → Corrections. The audio decoding fix remains active in every profile. Changes to the loop setting take effect at the next level load.
 
 ### Rendering resolution
 
@@ -238,19 +251,19 @@ On 16:10 displays and windows, the game automatically expands the vertical field
 
 Under **Settings → Display → Window size**, the windowed presets include 1280x800, 1920x1200, and 2560x1600. The rendering resolution setting remains independent of the window size; the internal rendering scales retain their original 16:9 base dimensions.
 
-Standard 16:9 presentation is unchanged. Other aspect ratios, including ultrawide, do not have the new expanded-view support.
+v1.8.0 corrects premature object culling near the upper and lower edges of the 16:10 view and improves live transitions between 16:9 and 16:10. Standard 16:9 presentation is unchanged. Ultrawide support is not included.
 
 ### Native High-FPS Rendering (Experimental)
 
-In **Settings**, use **Frame Rate Limit** to choose any integer value from **60 FPS (Original)** to **360 FPS**, or **Unlimited**. Use the slider, arrow keys, or the numeric entry box to select an exact value. The same setting is available in the in-game PC Settings panel (F4).
+In **Settings**, use **Frame Rate Limit** to choose any integer value from **60 FPS (Original)** to **360 FPS**, or **Unlimited**. Use the slider, arrow keys, or the numeric entry box to select an exact value. The same setting is available in PC Settings in the game.
 
-With Frame Generation disabled, every frame is rendered by the game. At frame rates above 60 FPS, engine-level interpolation smooths camera movement, object transforms, and skeletal animation between the original gameplay updates. This does not use image-based frame generation.
+With Frame Generation disabled, every frame is rendered by the game. At frame rates above 60 FPS, engine-level interpolation smooths camera movement, object transforms, and skeletal animation between the original gameplay updates. This does not use image-based frame generation. v1.8.0 corrects a skeletal interpolation issue that could cause parts of some characters to stretch on intermediate frames.
 
 - Game logic, physics, and input retain their original nominal 60 Hz cadence. Higher frame rates do not increase gameplay speed.
 - Some visual effects, including certain animated sprites and scrolling textures, still update at the original cadence.
 - The selected limit is a maximum, not a guaranteed frame rate. Higher limits increase rendering workload; Unlimited removes the configured frame rate cap. If the game cannot render at 60 FPS, gameplay may slow down as in earlier versions.
 
-Native high-FPS rendering is experimental and available on Windows with Direct3D 12 and Linux with Vulkan. The original 60 FPS remains the default. Changes take effect the next time the game starts, independently of the selected game profile.
+Native high-FPS rendering is experimental and available on Windows with Direct3D 12 and Linux with Vulkan. The original 60 FPS remains the default. The setting is independent of the selected game profile, and changes in PC Settings apply immediately.
 
 ### Frame Generation (Experimental)
 
@@ -274,13 +287,13 @@ With Frame Generation enabled, the limit offers any integer output rate from **1
 
 If your GPU can comfortably reach the desired frame rate without Frame Generation, native rendering is recommended for image quality and latency. Frame Generation is an optional alternative that can reduce GPU load and help reach higher output rates.
 
-Frame Generation is disabled by default on new installations. Users updating from v1.5.0 with Frame Generation already enabled retain their previous 120 Hz mode. Changes take effect the next time the game starts, independently of the selected game profile. Disable Frame Generation and select 60 FPS to return to original presentation.
+Frame Generation is disabled by default on new installations. Users updating from v1.5.0 with Frame Generation already enabled retain their previous 120 Hz mode. The setting is independent of the selected game profile, and changes in PC Settings apply immediately. PC Settings shows whether Frame Generation is running, paused, or stopped. Disable Frame Generation and select 60 FPS to return to original presentation.
 
 ### V-Sync
 
-**Settings → Display → V-Sync** synchronizes frame presentation with your display. It is off by default and takes effect the next time the game starts. Results depend on your graphics driver, display, and selected frame rate.
+**Settings → Display → V-Sync** synchronizes frame presentation with your display. It is off by default. Results depend on your graphics driver, display, and selected frame rate.
 
-V-Sync is available with native rendering and the 120 FPS Frame Generation mode. At Frame Generation output limits above 120 FPS, V-Sync is automatically turned off and its control is disabled. Returning to 120 FPS or disabling Frame Generation restores your saved V-Sync preference. On Windows, as in v1.5.0, V-Sync on a 60 Hz display can cause the 120 FPS mode to fall back to standard presentation.
+V-Sync is available with native rendering and the 120 FPS Frame Generation mode. At Frame Generation output limits above 120 FPS, V-Sync is automatically turned off and its control is disabled. Returning to 120 FPS or disabling Frame Generation restores your saved V-Sync preference. On Windows, as in v1.5.0, V-Sync on a 60 Hz display can cause the 120 FPS mode to fall back to standard presentation. Frame Generation can temporarily pause and retry following V-Sync-related delays. After three consecutive pauses, it stops until a display setting is changed or the game is restarted. PC Settings displays its current status.
 
 ### Subtitles
 
@@ -321,7 +334,7 @@ For complete Turkish instructions, see the [Türkçe Yama guide](docs/turkce-yam
 - **Brazilian Portuguese — [PINHATT](https://github.com/crispinhatt/Rayman3HD-Traducao-PTBR):** An independently maintained community translation for Rayman 3 HD Recompiled. Follow the author's installation instructions.
 - **Polish — [Kerekkilb9](https://github.com/Kerekkilb9/Rayman3HD-pl):** An independently maintained community translation based on the original Polish PC localization, with additional translations for HD-exclusive content. Follow the author's installation instructions.
 
-The Brazilian Portuguese mod has passed target-data validation and limited runtime compatibility testing. The Polish mod has not yet been independently tested by the port's developer.
+The Brazilian Portuguese mod has passed target-data validation and limited runtime compatibility testing. The released Polish mod has also been tested with PlayStation prompts, but a full playthrough with the mod has not been completed.
 
 Both translations require English as the game language. Only one language translation mod should be enabled at a time. Restart the game after changing language mods.
 
@@ -355,7 +368,7 @@ Settings → Mods lets you install compatible mods, enable or disable them, and 
 Supported data modifications include:
 
 - Textures, including compatible higher-resolution replacements
-- Text and font glyphs
+- Text and font glyphs, including letters that the original font lacks (left-to-right scripts without joining letters)
 - Subtitles
 - Level remixes made with the included level tools (Windows), which make limited changes to selected levels
 
@@ -372,6 +385,12 @@ Compatible texture mods can replace supported original textures with larger PNG 
 The PC texture conversion tools can also retain higher-resolution images when converting compatible texture packs, with an original-size fallback. Existing texture mods remain supported. PC texture packs are not directly interchangeable with the Xbox 360 HD data; conversion and compatibility checks are still required.
 
 Higher-resolution textures require additional graphics memory. Unsupported replacements or replacements that cannot be loaded within the available texture budget fall back to the original-size texture. Compatibility with every texture or existing PC texture pack has not been established.
+
+### Translation and font mods
+
+Translation mods can add supported characters missing from the original font, including characters used in Polish, Czech, Slovak, Hungarian, Romanian, Croatian, Baltic, and Nordic languages. PlayStation prompts now work with compatible modified font pages without requiring a translation-specific exception.
+
+The available space in the original font atlas remains limited. Right-to-left and joining scripts are not supported. Mods using the expanded glyph support require `min_port_version` 1.8.0; existing compatible mods remain supported.
 
 To create a compatible mod, see [MODDING.md](tools/installer/MODDING.md), also included in the installed application's `app\` folder.
 
@@ -438,14 +457,15 @@ See the `README.md` included in the converter ZIP for command-line usage (Python
 
 - The game was completed from beginning to end during Windows human playtesting of v1.0.1. Automated regression and installation testing is also performed for subsequent releases, but a separate full playthrough of every release has not been completed.
 - Hardware compatibility testing is limited. The port has been exercised on the developer's Windows 11 and CachyOS systems and in limited external testing; this does not establish compatibility with every GPU, driver, controller, or display configuration.
-- **Linux support remains experimental.** The v1.7.1 Linux build has passed automated compilation, packaging, and software Vulkan runtime tests. Shared Vulkan rendering features have also been tested on an NVIDIA GeForce RTX 4070 SUPER under Windows. This does not verify native Linux graphics drivers, Wayland/X11 presentation, desktop audio, physical controllers, or Steam Deck Gaming Mode. Feedback from Linux users is welcome.
-- Discord Rich Presence, save history, the level remix tools, the PC save converter, and the graphical keyboard/controller binding editor remain Windows-only. Linux preserves stored bindings.
+- **Linux support remains experimental.** The v1.8.0 Linux build has passed automated compilation, packaging, and software Vulkan runtime tests. Shared Vulkan rendering features have also been tested on an NVIDIA GeForce RTX 4070 SUPER under Windows. This does not verify native Linux graphics drivers, Wayland/X11 presentation, desktop audio, physical controllers, or Steam Deck Gaming Mode. Feedback from Linux users is welcome.
+- Discord Rich Presence, save history, the level remix tools, the PC save converter, and the graphical binding editor in the separate Settings application remain Windows-only. Linux preserves stored bindings; the in-game binding pages have not yet been verified in a native Linux desktop session.
 - Some visual differences and issues inherited from the Xbox 360 HD release remain. HD+ addresses several of these, including the Clearleaf sky, Bog of Murk clouds, and lighting colors in Hoodlum Headquarters and the Tower of the Leptys.
 - A rare audio-initialization crash has been observed during testing. Its cause has not been established.
 - Holding Walk while swimming may prevent forward movement. Release Walk to continue swimming.
-- On earlier Linux builds, animations were observed to slow down while navigating the in-game pause menu. This has not been separately retested on a native Linux desktop for v1.7.1.
+- On earlier Linux builds, animations were observed to slow down while navigating the in-game pause menu. This has not been separately retested on a native Linux desktop for v1.8.0.
 - Changing Windows display scaling while Settings is open can leave a minor visual artifact. Reopening Settings resolves it.
-- Button prompts are chosen when the game starts and do not switch while it is running.
+- A game started with **Xbox** button prompts needs a restart to show PlayStation prompts.
+- Pausing or unpausing at a music segment boundary may still produce a brief gap.
 - Reduced controller camera sensitivity may introduce slight stepping, particularly at lower values. Subjective feel on a physical controller has not yet been separately verified.
 - 16:10 support has passed representative menu, cinematic, and gameplay tests, but framing throughout the full campaign has not been reviewed.
 - The level remix tools are experimental, Windows-only, and limited to three levels; see the section above.
@@ -464,7 +484,7 @@ The repository contains the port's source code, tools, and configuration. Buildi
 
 The game-derived machine code is generated locally. Generated game translations and proprietary game assets are not included in the source repository.
 
-See [docs/BUILDING.md](docs/BUILDING.md) and `tools/build_milestone8.bat` for the Windows build procedure. The Linux download includes `BUILDINFO.json` with its source, toolchain and binary provenance; its LGPL source archive includes separate library rebuild instructions.
+See [docs/BUILDING.md](docs/BUILDING.md) and `tools/build_milestone8.bat` for the Windows build procedure. The Windows and Linux corresponding LGPL source archives include platform-specific library rebuild instructions.
 
 External technical references used during development are described in [docs/PROVENANCE.md](docs/PROVENANCE.md).
 
@@ -480,6 +500,8 @@ Rayman 3 HD Recompiled builds upon the work of several open-source projects:
 Special thanks to the developers and contributors of these projects for making their work available to the community.
 
 Thanks to [Serfrost](https://github.com/Serfrost) for the technical suggestions that helped guide the native high-FPS research.
+
+Thanks to [Kerekkilb9](https://github.com/Kerekkilb9) for the fixes to interpolated character animation and 16:10 object visibility, and for the Polish community translation.
 
 For complete third-party acknowledgments and licensing information, see the [Windows notices](tools/installer/THIRD_PARTY_NOTICES.txt) or [Linux notices](tools/linux/THIRD_PARTY_NOTICES.txt) and the licence files included with the application.
 

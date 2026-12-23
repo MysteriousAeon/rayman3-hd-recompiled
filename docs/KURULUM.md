@@ -108,7 +108,7 @@ Varsayılan tetik sertliği **%30**'dur. **%0**, direnci tamamen kapatır.
 
 Işık çubuğu ve uyarlanabilir tetik özellikleri birbirinden bağımsız olarak açılıp kapatılabilir. Yeni kurulumlarda ikisi de varsayılan açık gelir; önceden kaydettiğiniz tercihler korunur.
 
-Değişiklikler oyunu bir sonraki başlatışınızda uygulanır.
+Ayarlar uygulamasında yaptığınız değişiklikler oyunu bir sonraki başlatışınızda uygulanır. Oyun açıkken PC Ayarları (Help & Options menüsünde veya **F4**) çoğu değişikliği hemen uygular.
 
 Steam Input veya sanal kontrolcü uygulamaları bazı DualSense özelliklerinin kullanılmasını engelleyebilir.
 

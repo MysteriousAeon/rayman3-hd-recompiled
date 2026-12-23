@@ -41,7 +41,7 @@ SETTING_PARAMS = {
     "Revisit": "revisit", "Pacing": "pacing", "Display": "display", "Cursor": "cursor", "SaveClock": "save_clock",
     "GameLanguage": "game_language", "RenderScale": "render_scale", "LayerCoords": "layer_coords",
     "TextureOrient": "texture_orient", "RedCorrection": "red_correction", "SkyClear": "sky_clear",
-    "LitUvScroll": "lit_uv_scroll", "PowerSwirl": "power_swirl", "BeamColor": "beam_color", "LockonColor": "lockon_far_color", "CrownCutout": "crown_cutout", "VSync": "display_vsync", "FrameGen": "frame_gen", "FrameRateLimit": "frame_rate_limit", "WindowSize": "window_size", "ComboClose": "combo_close",
+    "LitUvScroll": "lit_uv_scroll", "PowerSwirl": "power_swirl", "BeamColor": "beam_color", "LockonColor": "lockon_far_color", "CrownCutout": "crown_cutout", "SeamlessLoops": "seamless_loops", "VSync": "display_vsync", "FrameGen": "frame_gen", "FrameRateLimit": "frame_rate_limit", "WindowSize": "window_size", "ComboClose": "combo_close",
     "Diagnostics": "diagnostics", "GameplaySubtitles": "gameplay_subtitles", "SubtitleBackground": "subtitle_background", "HudToggle": "hud_toggle", "DiscordPresence": "discord_presence",
     "DualSenseLight": "dualsense_light", "DualSenseTrigger": "dualsense_trigger",
     "DualSenseTriggerStrength": "dualsense_trigger_strength", "DualSenseSpeaker": "dualsense_speaker",
@@ -58,7 +58,7 @@ ENV_FROM_PARAM = {
     "R3HD_DS_TRIGGER_STRENGTH": "DualSenseTriggerStrength", "R3HD_DS_SPEAKER": "DualSenseSpeaker",
     "R3HD_DS_SPEAKER_VOLUME": "DualSenseSpeakerVolume", "R3HD_REVISIT": "Revisit", "R3HD_LAYER_COORDS": "LayerCoords",
     "R3HD_TEXTURE_ORIENT": "TextureOrient", "R3HD_RED_CORRECTION": "RedCorrection", "R3HD_SKY_CLEAR": "SkyClear",
-    "R3HD_LIT_UV_SCROLL": "LitUvScroll", "R3HD_POWER_SWIRL": "PowerSwirl", "R3HD_BEAM_COLOR": "BeamColor", "R3HD_LOCKON_COLOR": "LockonColor", "R3HD_CROWN_CUTOUT": "CrownCutout", "R3HD_DISPLAY_VSYNC": "VSync", "R3HD_COMBO_CLOSE": "ComboClose",
+    "R3HD_LIT_UV_SCROLL": "LitUvScroll", "R3HD_POWER_SWIRL": "PowerSwirl", "R3HD_BEAM_COLOR": "BeamColor", "R3HD_LOCKON_COLOR": "LockonColor", "R3HD_CROWN_CUTOUT": "CrownCutout", "R3HD_SEAMLESS_LOOPS": "SeamlessLoops", "R3HD_DISPLAY_VSYNC": "VSync", "R3HD_COMBO_CLOSE": "ComboClose",
     "R3HD_GAMEPLAY_SUBTITLES": "GameplaySubtitles", "R3HD_SUBTITLE_BACKGROUND": "SubtitleBackground", "R3HD_HUD_TOGGLE": "HudToggle",
     "R3HD_BUTTON_PROMPTS": "ButtonPrompts",
     "R3HD_PAD_LEFT_DEADZONE": "ControllerLeftDeadzone", "R3HD_PAD_RIGHT_DEADZONE": "ControllerRightDeadzone",  # G6-P205
@@ -74,10 +74,11 @@ TEST_ONLY = ("R3HD_NONINTRUSIVE", "R3HD_TEST_SECONDS", "R3HD_INPUT_SCHEDULE", "R
              "R3HD_AUDIO_AUDIBLE", "R3HD_M24_EVENTS", "R3HD_DIAGNOSTICS", "R3HD_KEYMAP_TEST", "R3HD_PADMAP_TEST",
              "R3HD_PAD_MAP", "R3HD_PADTUNE_TEST", "R3HD_PADTUNE_TEST_DUTY", "R3HD_PAD_LEFT_DEADZONE", "R3HD_PAD_RIGHT_DEADZONE",
              "R3HD_PAD_CAMERA", "R3HD_DISCORD", "R3HD_DS_LIGHT", "R3HD_DS_TRIGGER", "R3HD_DS_TRIGGER_STRENGTH",
-             "R3HD_DS_SPEAKER", "R3HD_DS_SPEAKER_VOLUME", "R3HD_ACH_TEXT", "R3HD_PCSET_TEST", "R3HD_PCSET_HOME",
-             "R3HD_PCSET_PYTHON", "R3HD_PCSET_TOOLS", "R3HD_PCSET_SESSION", "R3HD_PCSET_SETTINGS_APP", "R3HD_BUTTON_PROMPTS", "R3HD_BUTTON_PROMPTS_PLAN", "R3HD_BUTTON_PROMPTS_TEST", "R3HD_BUTTON_PROMPTS_EFFECTIVE",
+             "R3HD_DS_SPEAKER", "R3HD_DS_SPEAKER_VOLUME", "R3HD_ACH_TEXT", "R3HD_LIVE_TEST", "R3HD_PCSET_TEST", "R3HD_PCSET_HOME",
+             "R3HD_PCSET_PYTHON", "R3HD_PCSET_TOOLS", "R3HD_PCSET_SESSION", "R3HD_PCSET_SETTINGS_APP", "R3HD_PCSET_REVISION", "R3HD_BUTTON_PROMPTS", "R3HD_BUTTON_PROMPTS_PLAN", "R3HD_BUTTON_PROMPTS_TEST", "R3HD_BUTTON_PROMPTS_EFFECTIVE",
              "R3HD_EXP_FRAMEGEN_CAPTURE_DIR", "R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT", "R3HD_EXP_FRAMEGEN_MODE", "R3HD_FG_SPIN_US",
-             "R3HD_EXP_NATIVE_120_CAPTURE_DIR", "R3HD_EXP_NATIVE_120_CAPTURE_START", "R3HD_EXP_NATIVE_120_CAPTURE_COUNT")
+             "R3HD_EXP_NATIVE_120_CAPTURE_DIR", "R3HD_EXP_NATIVE_120_CAPTURE_START", "R3HD_EXP_NATIVE_120_CAPTURE_COUNT",
+             "R3HD_XMA_STREAM_END", "R3HD_MUSIC_SPLICE", "R3HD_DEV_MOVIES")
 FORBIDDEN_EXTRA = ("--license_mask=", "--user_language=", "--cl=", "--bind_settings=", "--bind_debug_overlay=",
                    "--vulkan_allow_present_mode_")
 # G6-P199 / G6-P206 (D-421, D-433): rate and diagnostic variables owned by the launcher (mirroring play.ps1).
@@ -336,7 +337,9 @@ def build_plan(a, now=None):
     home_settings = home / "settings.json"
     pcset_home = installed and settings_file is not None and settings_file.resolve() == home_settings.resolve()
     if pcset_home:
-        env.update({"R3HD_PCSET_HOME": str(home), "R3HD_PCSET_PYTHON": sys.executable, "R3HD_PCSET_TOOLS": str(TOOLS)})
+        env.update({"R3HD_PCSET_HOME": str(home), "R3HD_PCSET_PYTHON": sys.executable, "R3HD_PCSET_TOOLS": str(TOOLS),
+                    # G6-P227 acceptance 3 (E-728): the settings.json this launch started from (the engine's revision)
+                    "R3HD_PCSET_REVISION": hashlib.sha256((home / "settings.json").read_bytes()).hexdigest()})
     pcset_text = f"F4; saves to {home}" if pcset_home else "F4; this session only (no installation settings)"
     env["SDL_APP_ID"] = APP_ID
     prune = sessions_to_prune(home / "sessions", SESSION_LIMIT - 1) if installed else []

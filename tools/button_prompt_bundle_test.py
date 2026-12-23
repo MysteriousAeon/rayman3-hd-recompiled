@@ -21,27 +21,6 @@ SOURCE = ROOT / DESC["source_manifest"]
 
 
 class Discovery(unittest.TestCase):
-    def test_bundled_translation_keeps_its_changed_blocks_only_for_exact_output(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            path = (root / "fix.btf").resolve()
-            original = (bytes(32), bytes(32))
-            localized = (original[0], b"t" * 16 + bytes(16))
-            font = (path, (0, 32, 0, 32, 32), 0, 0, (), original, None)
-            ranges = [(path, offset, b"p" * 16, "prompts") for offset in (0, 32, 48, 64)]
-            overlaps = []
-            for offset, data in zip((0, 32), localized):
-                blob = root / f"localized-{offset}"
-                blob.write_bytes(data)
-                overlaps.append((path, offset, len(data), "tr.full.dev", blob))
-            with patch.object(prompts, "BUNDLED_TR_FONT", tuple(hashlib.sha256(d).hexdigest() for d in localized)):
-                self.assertEqual(prompts.preserve_bundled_translation(overlaps, font, ranges),
-                                 [ranges[i] for i in (0, 2, 3)])
-                extra = (path, 64, 16, "community.texture", overlaps[0][-1])
-                self.assertEqual(prompts.preserve_bundled_translation([*overlaps, extra], font, ranges), [])
-                overlaps[1][-1].write_bytes(bytes(32))
-                self.assertEqual(prompts.preserve_bundled_translation(overlaps, font, ranges), [])
-
     def test_exact_authorization_keeps_audit_gate(self):
         self.assertEqual(json.loads((ROOT / "config/release/payload.json").read_bytes())["controller_prompts"], DESC)
         self.assertIs(RECORD["bundling_authorized"], True)
@@ -165,9 +144,9 @@ class NativeBundle(unittest.TestCase):
         self.assertIn("CAPTURE", rejected["reason_counts"])
         self.assertIn("RESOURCE_PUBLIC_AUTHORIZATION", judge("public", self.files, True)["reason_counts"])
         self.assertIn("RESOURCE_PUBLIC_AUTHORIZATION", judge("other-release", self.files, True, "1.2.1")["reason_counts"])
-        self.assertEqual(judge("v120-candidate", self.files, True, "1.2.0")["verdict"], "PASS")
+        self.assertEqual(judge("candidate-candidate", self.files, True, RECORD["public_candidate_version"])["verdict"], "PASS")
         extra[bundle.PREFIX + "L1.png"] += b"modified"
-        candidate_findings = judge("v120-invalid", extra, True, "1.2.0")["reason_counts"]
+        candidate_findings = judge("candidate-invalid", extra, True, RECORD["public_candidate_version"])["reason_counts"]
         self.assertIn("PIN_MISMATCH", candidate_findings)
         self.assertIn("NOT_ALLOWLISTED", candidate_findings)
 

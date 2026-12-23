@@ -1,6 +1,32 @@
 {
   "schema": 1,
   "strings": {
+    "Apply your changes?": {"en": "Apply your changes?", "tr": "Değişiklikler uygulansın mı?"},
+    "Audio & Language": {"en": "Audio & Language", "tr": "Ses ve Dil"},
+    "Cancel": {"en": "Cancel", "tr": "İptal"},
+    "Changes apply the next time the game starts. A mod higher in the list wins.": {"en": "Changes apply the next time the game starts. A mod higher in the list wins.", "tr": "Değişiklikler oyunun bir sonraki açılışında uygulanır. Listede üstte olan mod öncelik kazanır."},
+    "Controller buttons": {"en": "Controller buttons", "tr": "Oyun kumandası düğmeleri"},
+    "Go back": {"en": "Go back", "tr": "Geri"},
+    "Graphics": {"en": "Graphics", "tr": "Grafik"},
+    "Installs mods and repairs the installation.": {"en": "Installs mods and repairs the installation.", "tr": "Modları yükler ve kurulumu onarır."},
+    "Keyboard & Mouse": {"en": "Keyboard & Mouse", "tr": "Klavye ve Fare"},
+    "Keyboard keys": {"en": "Keyboard keys", "tr": "Klavye tuşları"},
+    "Keyboard layout": {"en": "Keyboard layout", "tr": "Klavye düzeni"},
+    "Loading mods...": {"en": "Loading mods...", "tr": "Modlar yükleniyor..."},
+    "Needs {setting}: {value}.": {"en": "Needs {setting}: {value}.", "tr": "Gerekli ayar: {setting}: {value}."},
+    "No mods are installed. The Settings app installs them.": {"en": "No mods are installed. The Settings app installs them.", "tr": "Yüklü mod yok. Modlar Ayarlar uygulamasıyla yüklenir."},
+    "Profile": {"en": "Profile", "tr": "Profil"},
+    "Restore the original buttons": {"en": "Restore the original buttons", "tr": "Özgün düğmelere dön"},
+    "Restore this layout's keys": {"en": "Restore this layout's keys", "tr": "Bu düzenin tuşlarına dön"},
+    "Select": {"en": "Select", "tr": "Seç"},
+    "Some changes are not applied yet.": {"en": "Some changes are not applied yet.", "tr": "Bazı değişiklikler henüz uygulanmadı."},
+    "Stay": {"en": "Stay", "tr": "Burada kal"},
+    "The button that is chosen changes places with this one.": {"en": "The button that is chosen changes places with this one.", "tr": "Seçilen düğme bununla yer değiştirir."},
+    "The game keeps running while this page is open.": {"en": "The game keeps running while this page is open.", "tr": "Bu sayfa açıkken oyun çalışmaya devam eder."},
+    "The mod list cannot be read.": {"en": "The mod list cannot be read.", "tr": "Mod listesi okunamıyor."},
+    "The mods were changed elsewhere or could not be saved. The list was read again.": {"en": "The mods were changed elsewhere or could not be saved. The list was read again.", "tr": "Modlar başka yerde değiştirildi veya kaydedilemedi. Liste yeniden okundu."},
+    "Two keys can do the same thing. A key that is already used is swapped.": {"en": "Two keys can do the same thing. A key that is already used is swapped.", "tr": "Bir işleve iki tuş atanabilir. Zaten kullanılan bir tuş yer değiştirir."},
+    "What each profile corrects of the Xbox 360 version. Changing one here makes the profile Custom.": {"en": "What each profile corrects of the Xbox 360 version. Changing one here makes the profile Custom.", "tr": "Her profilin Xbox 360 sürümünde düzelttikleri. Burada birini değiştirmek profili Özel yapar."},
     "Experimental &3D Level Viewer...": {"en": "Experimental &3D Level Viewer...", "tr": "Deneysel &3B Bölüm Görüntüleyici..."},
     "C&lassic / Advanced Editor...": {"en": "C&lassic / Advanced Editor...", "tr": "K&lasik / Gelişmiş Düzenleyici..."},
     "The Experimental 3D Level Viewer is opening in its own window. Install its exported mod here, then play.": {"en": "The Experimental 3D Level Viewer is opening in its own window. Install its exported mod here, then play.", "tr": "Deneysel 3B Bölüm Görüntüleyici kendi penceresinde açılıyor. Dışa aktardığı modu buradan yükleyin, sonra oynayın."},
@@ -34,7 +60,7 @@
     "Enter a whole number from {from} to {to}, or {other}.": {"en": "Enter a whole number from {from} to {to}, or {other}.", "tr": "{from} ile {to} arasında bir tam sayı ya da {other} girin."},
     "Frame Generation (Experimental)": {"en": "Frame Generation (Experimental)", "tr": "Kare Üretimi (Deneysel)"},
     "Inserts a generated frame between rendered frames, for a Frame Rate Limit of 120 to 360 FPS: the game renders half of it (165 FPS renders 82.5) while gameplay simulation stays at 60 Hz. At 120 FPS this is the 120 Hz Frame Generation of earlier versions. Adds display latency, may show artifacts on fast motion or moving HUD elements, and pauses when the GPU lacks headroom. Above 120 FPS it turns V-Sync off; your V-Sync choice returns at 120 FPS or with it off. Applies next launch.": {"en": "Inserts a generated frame between rendered frames, for a Frame Rate Limit of 120 to 360 FPS: the game renders half of it (165 FPS renders 82.5) while gameplay simulation stays at 60 Hz. At 120 FPS this is the 120 Hz Frame Generation of earlier versions. Adds display latency, may show artifacts on fast motion or moving HUD elements, and pauses when the GPU lacks headroom. Above 120 FPS it turns V-Sync off; your V-Sync choice returns at 120 FPS or with it off. Applies next launch.", "tr": "120 ile 360 FPS arasındaki bir Kare Hızı Sınırı için çizilen kareler arasına üretilmiş bir kare ekler: oynanış simülasyonu 60 Hz'de kalırken oyun bu sınırın yarısını çizer (165 FPS için 82,5). 120 FPS'te bu, önceki sürümlerin 120 Hz Kare Üretimi'dir. Görüntü gecikmesi ekler, hızlı harekette veya hareket eden arayüz öğelerinde bozulmalar gösterebilir ve ekran kartında yeterli pay olmadığında duraklar. 120 FPS'in üzerinde V-Sync'i kapatır; V-Sync seçiminiz 120 FPS'te veya Kare Üretimi kapalıyken geri gelir. Bir sonraki başlatmada uygulanır."},
-    "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch; unknown or ambiguous controllers use Xbox. Restart after changing controllers.": {"en": "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch; unknown or ambiguous controllers use Xbox. Restart after changing controllers.", "tr": "Oyun içinde hangi kumanda düğme simgelerinin gösterileceğini seçin. Otomatik, başlangıçta birincil veya tek kumandayı tanır; bilinmeyen veya belirsiz kumandalarda Xbox kullanılır. Kumanda değiştirdikten sonra oyunu yeniden başlatın."},
+    "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch and when a controller is connected; unknown or ambiguous controllers use Xbox.": {"en": "Choose which controller button icons appear in-game. Auto identifies the primary or sole controller at launch and when a controller is connected; unknown or ambiguous controllers use Xbox.", "tr": "Oyun içinde hangi kumanda düğme simgelerinin gösterileceğini seçin. Otomatik, birincil veya tek kumandayı başlangıçta ve bir kumanda bağlandığında tanır; bilinmeyen veya belirsiz kumandalarda Xbox kullanılır."},
     "Controller button prompts": {"en": "Controller button prompts", "tr": "Oyun kumandası düğme simgeleri"},
     "Controller": {"en": "Controller", "tr": "Oyun kumandası"},
     "PlayStation": {"en": "PlayStation", "tr": "PlayStation"},
@@ -66,25 +92,25 @@
       "en": "Adaptive Trigger Strength",
       "tr": "Uyarlanabilir Tetik Sertliği"
     },
-    "0% turns the resistance off. Applies the next time the game starts.": {
-      "en": "0% turns the resistance off. Applies the next time the game starts.",
-      "tr": "%0 direnci kapatır. Değişiklik, oyun bir sonraki başlatılışında uygulanır."
+    "0% turns the resistance off.": {
+      "en": "0% turns the resistance off.",
+      "tr": "%0 direnci kapatır."
     },
     "DualSense controller speaker": {
       "en": "DualSense controller speaker",
       "tr": "DualSense kumanda hoparlörü"
     },
-    "Plays the game's own power-up jingle through the DualSense speaker when Rayman gains a power. USB only; the game's normal sound is unchanged. Applies the next time the game starts.": {
-      "en": "Plays the game's own power-up jingle through the DualSense speaker when Rayman gains a power. USB only; the game's normal sound is unchanged. Applies the next time the game starts.",
-      "tr": "Rayman yeni bir güç kazandığında oyunun kendi güç kazanma melodisini DualSense hoparlöründen çalar. Yalnızca USB; oyunun normal sesi değişmez. Değişiklik, oyun bir sonraki başlatılışında uygulanır."
+    "Plays the game's own power-up jingle through the DualSense speaker when Rayman gains a power. USB only; the game's normal sound is unchanged.": {
+      "en": "Plays the game's own power-up jingle through the DualSense speaker when Rayman gains a power. USB only; the game's normal sound is unchanged.",
+      "tr": "Rayman yeni bir güç kazandığında oyunun kendi güç kazanma melodisini DualSense hoparlöründen çalar. Yalnızca USB; oyunun normal sesi değişmez."
     },
     "Controller Speaker Volume": {
       "en": "Controller Speaker Volume",
       "tr": "Kumanda Hoparlörü Ses Düzeyi"
     },
-    "Volume of the controller speaker effect. 0% is silent. Applies the next time the game starts.": {
-      "en": "Volume of the controller speaker effect. 0% is silent. Applies the next time the game starts.",
-      "tr": "Kumanda hoparlörü efektinin ses düzeyi. %0 sessizdir. Değişiklik, oyun bir sonraki başlatılışında uygulanır."
+    "Volume of the controller speaker effect. 0% is silent.": {
+      "en": "Volume of the controller speaker effect. 0% is silent.",
+      "tr": "Kumanda hoparlörü efektinin ses düzeyi. %0 sessizdir."
     },
     "{n}%": {
       "en": "{n}%",
@@ -234,6 +260,8 @@
       "en": "Fixes upside-down Robo-Pirate statue textures in Hoodlum Headquarters and Ugly textures in the Bog of Murk.",
       "tr": "Hoodlum Karargâhı'ndaki Robo-Pirate heykellerinin ve Kasvet Bataklığı'ndaki Ugly yaratıklarının ters dokularını düzeltir."
     },
+    "Seamless Music and Sound Loops": {"en": "Seamless Music and Sound Loops", "tr": "Kesintisiz Müzik ve Ses Döngüleri"},
+    "Removes the short silence the HD release adds when music and looping sounds repeat.": {"en": "Removes the short silence the HD release adds when music and looping sounds repeat.", "tr": "HD sürümünün müzik ve döngülü sesler tekrarlanırken eklediği kısa sessizliği kaldırır."},
     "Gameplay subtitles": {
       "en": "Gameplay subtitles",
       "tr": "Oynanış altyazıları"
@@ -1782,9 +1810,9 @@
       "en": "Open Settings app",
       "tr": "Ayarlar uygulamasını aç"
     },
-    "Settings is open. Its changes apply the next time the game starts.": {
-      "en": "Settings is open. Its changes apply the next time the game starts.",
-      "tr": "Ayarlar açıldı. Oradaki değişiklikler oyun bir sonraki açılışında uygulanır."
+    "Settings is open. Save there, then reopen this panel and use the saved settings, or restart the game.": {
+      "en": "Settings is open. Save there, then reopen this panel and use the saved settings, or restart the game.",
+      "tr": "Ayarlar açıldı. Orada kaydedin, sonra bu paneli yeniden açıp kayıtlı ayarları kullanın veya oyunu yeniden başlatın."
     },
     "The Settings app could not be started.": {
       "en": "The Settings app could not be started.",
@@ -1850,17 +1878,81 @@
       "en": "Right Stick Deadzone",
       "tr": "Sağ Analog Ölü Bölgesi"
     },
-    "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged. Applies the next time the game starts.": {
-      "en": "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged. Applies the next time the game starts.",
-      "tr": "Oynanış sırasında sağ analog çubukla kameranın dönüş hızını ayarlar. %100, oyunun orijinal ve en yüksek dönüş hızıdır. Daha düşük değerlerde kamera daha yavaş döner. Menüleri ve Bakış Modunu etkilemez. Değişiklikler oyun yeniden başlatıldığında uygulanır."
+    "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged.": {
+      "en": "How fast the right stick turns the camera during gameplay. 100% is the game's own speed, which is also its fastest; lower values turn more slowly. Menus and Look Mode are unchanged.",
+      "tr": "Oynanış sırasında sağ analog çubukla kameranın dönüş hızını ayarlar. %100, oyunun orijinal ve en yüksek dönüş hızıdır. Daha düşük değerlerde kamera daha yavaş döner. Menüleri ve Bakış Modunu etkilemez."
     },
-    "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full. Applies the next time the game starts.": {
-      "en": "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full. Applies the next time the game starts.",
-      "tr": "Oyunun tepki vermesi için sol analog çubuğun ne kadar hareket ettirilmesi gerektiğini belirler. Orijinal değer %30'dur. Çubukta kayma varsa artırın, daha erken tepki almak için azaltın. Maksimum giriş değeri değişmez. Değişiklikler oyun yeniden başlatıldığında uygulanır."
+    "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full.": {
+      "en": "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full.",
+      "tr": "Oyunun tepki vermesi için sol analog çubuğun ne kadar hareket ettirilmesi gerektiğini belirler. Orijinal değer %30'dur. Çubukta kayma varsa artırın, daha erken tepki almak için azaltın. Maksimum giriş değeri değişmez."
     },
-    "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too. Applies the next time the game starts.": {
-      "en": "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too. Applies the next time the game starts.",
-      "tr": "Oyunun tepki vermesi için sağ analog çubuğun ne kadar hareket ettirilmesi gerektiğini belirler. Orijinal değer %30'dur. Kamera, varsayılan olarak çubuğun hareket aralığının yaklaşık üçte ikisi aşıldığında dönmeye başlar. Bu ayar söz konusu eşiği de değiştirir. Değişiklikler oyun yeniden başlatıldığında uygulanır."
+    "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too.": {
+      "en": "How far the right stick must move before the game responds. 30% is the game's own. The camera itself starts turning only past about two-thirds of the stick's travel; this setting moves that point too.",
+      "tr": "Oyunun tepki vermesi için sağ analog çubuğun ne kadar hareket ettirilmesi gerektiğini belirler. Orijinal değer %30'dur. Kamera, varsayılan olarak çubuğun hareket aralığının yaklaşık üçte ikisi aşıldığında dönmeye başlar. Bu ayar söz konusu eşiği de değiştirir."
+    },
+    "Applies now; the picture may stop for a moment.": {
+      "en": "Applies now; the picture may stop for a moment.",
+      "tr": "Hemen uygulanır; görüntü kısa süre donabilir."
+    },
+    "Applies when the next level loads.": {
+      "en": "Applies when the next level loads.",
+      "tr": "Sonraki bölüm yüklendiğinde uygulanır."
+    },
+    "Waiting for the next level load.": {
+      "en": "Waiting for the next level load.",
+      "tr": "Sonraki bölümün yüklenmesi bekleniyor."
+    },
+    "Applies as soon as the game uses it.": {
+      "en": "Applies as soon as the game uses it.",
+      "tr": "Oyun bu ayarı ilk kullandığında uygulanır."
+    },
+    "On. The game is showing generated frames.": {
+      "en": "On. The game is showing generated frames.",
+      "tr": "Açık. Oyun üretilen kareleri gösteriyor."
+    },
+    "On. Waiting for a steady frame rate.": {
+      "en": "On. Waiting for a steady frame rate.",
+      "tr": "Açık. Kare hızının dengelenmesi bekleniyor."
+    },
+    "Paused briefly: the display fell behind. It will try again.": {
+      "en": "Paused briefly: the display fell behind. It will try again.",
+      "tr": "Kısa süre durakladı: ekran geride kaldı. Yeniden denenecek."
+    },
+    "Stopped: the display could not keep up with V-Sync on. Turn it off and on to try again.": {
+      "en": "Stopped: the display could not keep up with V-Sync on. Turn it off and on to try again.",
+      "tr": "Durduruldu: V-Sync açıkken ekran yetişemedi. Yeniden denemek için kapatıp açın."
+    },
+    "Paused: the graphics card needs too long. It will try again.": {
+      "en": "Paused: the graphics card needs too long. It will try again.",
+      "tr": "Durakladı: ekran kartı yetişemiyor. Yeniden denenecek."
+    },
+    "Not working: the graphics driver refused it.": {
+      "en": "Not working: the graphics driver refused it.",
+      "tr": "Çalışmıyor: ekran kartı sürücüsü reddetti."
+    },
+    "Not applied. The previous setting is still in use.": {
+      "en": "Not applied. The previous setting is still in use.",
+      "tr": "Uygulanamadı. Önceki ayar kullanılmaya devam ediyor."
+    },
+    "Not applied: the PlayStation button artwork is not available.": {
+      "en": "Not applied: the PlayStation button artwork is not available.",
+      "tr": "Uygulanamadı: PlayStation düğme görselleri kullanılamıyor."
+    },
+    "Settings were changed in the launcher. Apply supported changes to the current game session.": {
+      "en": "Settings were changed in the launcher. Apply supported changes to the current game session.",
+      "tr": "Başlatıcıda ayarlar değiştirildi. Desteklenen değişiklikleri mevcut oyun oturumuna uygula."
+    },
+    "Apply Changes from Launcher": {
+      "en": "Apply Changes from Launcher",
+      "tr": "Başlatıcıdaki Değişiklikleri Uygula"
+    },
+    "The launcher's changes are in use now.": {
+      "en": "The launcher's changes are in use now.",
+      "tr": "Başlatıcıdaki değişiklikler artık kullanılıyor."
+    },
+    "Applied to the running game, but not saved. Check folder access and try again.": {
+      "en": "Applied to the running game, but not saved. Check folder access and try again.",
+      "tr": "Çalışan oyuna uygulandı ancak kaydedilemedi. Klasör erişimini denetleyip yeniden deneyin."
     }
   }
 }

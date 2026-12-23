@@ -1,0 +1,37 @@
+# G6-P227 (D-453), tools/g6p227_settings_page_hidden.py: intro_15 -> pause menu (Resume Game, Help & Options, ...) -> Help & Options -> PC Settings (first item, D-454) -> page (no pad input while
+# open: the schedule bypasses the host gate); Back; A opens it again; Back; B, B, Start resumes.
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+wait 10
+press 40
+wait 12
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 8
+press 44
+log intro_15\intro_15.lvl result=00000000 60
+wait 75
+press 40
+wait 3
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.5
+press 44
+wait 6
+press 44
+log R3HD page open 30
+log R3HD page close 60
+wait 3
+press 44
+wait 7
+# the second page is closed by the driver about 3 s after it opened
+press 52
+wait 6
+press 52
+wait 4
+press 40
+wait 10

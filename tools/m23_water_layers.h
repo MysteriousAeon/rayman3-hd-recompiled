@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
 #include <vector>
 
 namespace m23water {
@@ -56,8 +57,11 @@ inline bool Selected(const char* value) { return value && std::strcmp(value, "se
 // only without it, so earlier scripts keep working and a stale old variable cannot override the new one.
 inline const char* Value(const char* current, const char* legacy) { return current ? current : legacy; }
 inline bool Enabled() {
-  static const bool on = Selected(Value(std::getenv("R3HD_LAYER_COORDS"), std::getenv("R3HD_WATER_LAYERS")));
-  return on;
+  static r3hd_live::Cached<bool> on;
+  return on.Get([] {
+    const r3hd_live::Value current = r3hd_live::Env("R3HD_LAYER_COORDS");
+    return Selected(Value(current.c_str(), std::getenv("R3HD_WATER_LAYERS")));
+  });
 }
 
 constexpr uint32_t ByteSwap(uint32_t v) {

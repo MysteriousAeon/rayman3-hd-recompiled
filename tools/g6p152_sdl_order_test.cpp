@@ -24,6 +24,8 @@ void PauseBeforeControllerLock() {
 }  // namespace rex::input::sdl
 
 #include "driver.inc"
+// The launch hook also starts the live settings session (r3hd_live_apply_test.cpp), which has no part in the pad order.
+void StartLiveSettings() {}
 #include "launch.inc"
 #include <rex/input/input_system.h>
 
@@ -176,6 +178,12 @@ int main() {
   const auto ps = Attach(primary, 0x054c, 0x0ce6, "ps5");
   Require(SDL_GetGamepadTypeForID(ps) == SDL_GAMEPAD_TYPE_PS5, "virtual DualSense type");
   Preference("");
+  // G6-P227 acceptance 1 (D-454): PlayStation is published only with this launch's artwork plan; without one the game
+  // keeps its Xbox artwork, so Xbox is published and the host pages say so.
+  Require(_putenv_s("R3HD_BUTTON_PROMPTS_PLAN", "") == 0, "no artwork plan");
+  PublishLaunchStyle();
+  Check(EffectivePrompt() == "xbox", "Auto with virtual DualSense but no artwork plan publishes Xbox");
+  Require(_putenv_s("R3HD_BUTTON_PROMPTS_PLAN", "plan.txt") == 0, "an artwork plan");
   PublishLaunchStyle();
   Check(EffectivePrompt() == "playstation",
         "default Auto with virtual DualSense at launch publishes PlayStation");

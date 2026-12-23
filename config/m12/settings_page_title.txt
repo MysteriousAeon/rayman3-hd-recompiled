@@ -1,0 +1,36 @@
+# G6-P227 (D-453), tools/g6p227_settings_page_hidden.py: title -> main menu -> Help & Options -> first item (PC Settings, D-454: no cursor move) -> page (scheduled pad input bypasses the host gate, so
+# none is sent while it is open); the page closed by its own Back (live test word); A again on the same item opens it again; B back to the main menu, Load, intro_15.
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+wait 10
+press 40
+wait 12
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 1.5
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 6
+press 44
+log R3HD page open 30
+log R3HD page close 60
+wait 3
+press 44
+wait 7
+# the second page is closed by the driver about 3 s after it opened (this log line matched the first close at once)
+press 52
+wait 6
+# back in the main menu the cursor is on its first item (read-only probe, p227_menu_probe_2): down to Load
+axis 301 -32767
+wait 0.3
+axis 301 0
+wait 2
+press 44
+wait 8
+press 44
+log intro_15\intro_15.lvl result=00000000 60
+wait 10

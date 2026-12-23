@@ -36,7 +36,9 @@ def main():
              ("menu_manual_xbox", "xbox", "playstation", "xbox", "title"),
              ("tutorial_auto_xbox", "auto", "xbox", "xbox", "entry"),
              ("tutorial_manual_ps", "playstation", "xbox", "playstation", "entry"),
-             ("unknown", "auto", "unknown", "xbox", "unknown"))
+             ("unknown", "auto", "unknown", "xbox", "unknown"),
+             # G6-P227 acceptance 2 (E-728): Auto with a DualSense but no artwork plan publishes Xbox, as the game shows
+             ("menu_auto_ps_noplan", "auto", "playstation", "xbox", "title"))
     results = []
     for case, preference, identity, expected, mode in cases:
         if a.case and case not in a.case:
@@ -44,6 +46,8 @@ def main():
         name = f"bp_{a.tag}_{case}"
         env = dict(os.environ, R3HD_BUTTON_PROMPTS=preference, R3HD_BUTTON_PROMPTS_TEST=identity,
                    R3HD_BUTTON_PROMPTS_PLAN=str(a.plan.resolve()))
+        if case.endswith("_noplan"):
+            env.pop("R3HD_BUTTON_PROMPTS_PLAN")
         env.pop("R3HD_BUTTON_PROMPTS_EFFECTIVE", None)
         env.pop("R3HD_MODS_PLAN", None)
         print(f"BUTTON_PROMPT_HIDDEN starting={name}", flush=True)
@@ -65,7 +69,8 @@ def main():
         text = runtime.read_text(errors="replace") if runtime.is_file() else ""
         ok = (result.returncode == 0 and f"R3HD prompts launch_selection={expected} published=true" in text
               and f"R3HD prompts style={expected} policy=launch-time" in text
-              and "M23 haptics policy=suppressed physical_pad_drivers=none" in text)
+              and "M23 haptics policy=suppressed physical_pad_drivers=none" in text
+              and (not case.endswith("_noplan") or "launch_selection wanted=playstation reason=no_artwork_plan" in text))
         results.append({"run": name, "exit": result.returncode, "expected": expected, "pass": ok})
         (work / "results.json").write_text(json.dumps(results, indent=2))
         print(f"BUTTON_PROMPT_HIDDEN run={name} {'PASS' if ok else 'FAIL'}", flush=True)

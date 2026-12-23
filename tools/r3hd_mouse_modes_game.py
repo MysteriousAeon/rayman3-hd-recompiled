@@ -11,7 +11,7 @@ stops (bounded backlog, no jump).
 
 modes  isolated menu_20: normal camera, held Y (R) = first-person Look Mode, LT (Q) = photo mode and its exit (Escape).
 f4     isolated menu_20 with R3HD_PCSET_TEST toggles: held left button, right button, motion, arrow and Shift across the
-       in-game PC Settings panel: neutral while open, everything held withheld after it until released, motion made
+       in-game PC Settings page (the earlier panel with R3HD_PCSET_UI=panel): neutral while open, everything held withheld after it until released, motion made
        while open never turns the camera afterwards, the mouse camera and buttons work again after a fresh press.
 slide  isolated sk8_10 (a ride level: Rayman is carried forward under a chase camera): mouse against the arrow keys,
        relative to quiet windows.
@@ -229,9 +229,9 @@ def events(text):
         if m:
             out.append(("pad", (int(m[1], 16), int(m[2]), int(m[3]), int(m[4]), int(m[5]), int(m[6]), int(m[7]))))
             continue
-        if "R3HD pcset open" in ln:
+        if "R3HD pcset open" in ln or "R3HD page open" in ln:  # G6-P227 (D-453): F4 opens the settings page
             out.append(("pcset", "open"))
-        elif "R3HD pcset close" in ln:
+        elif "R3HD pcset close" in ln or "R3HD page close" in ln:
             out.append(("pcset", "close"))
         m = re.search(r"R3HD mouse context gameplay=(\d) level=(\S*)", ln)
         if m:
@@ -436,14 +436,14 @@ def scenario_f4(tag, checks):
         # first panel: left button and the Right key, motion while open
         r.mark("lmb_down")
         r.ev((410, 1))  # held into the panel
-        if not r.wait_for(r"R3HD pcset open", 40):
+        if not r.wait_for(r"R3HD (pcset|page) open", 40):
             row["error"] = "panel did not open"
             return row
         time.sleep(1.0)
         r.mark("open1")
         r.motion(dx=600)  # motion while the panel holds the input
         r.key(right, True)  # pressed while open, held through the close
-        n_close = r.wait_for(r"R3HD pcset close", 20)
+        n_close = r.wait_for(r"R3HD (pcset|page) close", 20)
         time.sleep(0.6)
         w["after_close1_held"] = summary(r.window("closed1_held", lambda: None, 1.4), 0.0)
         r.mark("release1")
@@ -462,11 +462,11 @@ def scenario_f4(tag, checks):
         r.mark("hold2")
         r.ev((411, 1))
         r.key(shift, True)
-        if not r.wait_for(r"R3HD pcset open", 30, after=1):
+        if not r.wait_for(r"R3HD (pcset|page) open", 30, after=1):
             row["error"] = "second panel did not open"
             return row
         r.mark("open2")
-        r.wait_for(r"R3HD pcset close", 30, after=n_close)
+        r.wait_for(r"R3HD (pcset|page) close", 30, after=n_close)
         time.sleep(0.8)
         r.mark("closed2_held")
         time.sleep(1.2)

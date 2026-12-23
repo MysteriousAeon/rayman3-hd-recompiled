@@ -27,6 +27,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#if __has_include(<rex/r3hd_live.h>)
+#include <rex/r3hd_live.h>  // G6-P221 (D-450)
+#else
+#include "r3hd_live.h"
+#endif
 
 namespace r3hd_rate {
 
@@ -122,11 +127,16 @@ inline HybridSelection SelectHybridOutput(const char* fg, const char* output, co
   return s;
 }
 
+// The four strings every selection is made of. Keep the object while the pointers are used.
+struct RateEnv {
+  r3hd_live::Value fg = r3hd_live::Env("R3HD_EXP_FRAMEGEN");
+  r3hd_live::Value output = r3hd_live::Env("R3HD_EXP_FRAMEGEN_OUTPUT_FPS");
+  r3hd_live::Value fps = r3hd_live::Env("R3HD_EXP_NATIVE_FPS");
+  r3hd_live::Value mode = r3hd_live::Env("R3HD_EXP_NATIVE_120");
+};
 inline HybridSelection SelectHybridOutputFromEnv() {
-  return SelectHybridOutput(std::getenv("R3HD_EXP_FRAMEGEN"),
-                            std::getenv("R3HD_EXP_FRAMEGEN_OUTPUT_FPS"),
-                            std::getenv("R3HD_EXP_NATIVE_FPS"),
-                            std::getenv("R3HD_EXP_NATIVE_120"));
+  const RateEnv env;
+  return SelectHybridOutput(env.fg.c_str(), env.output.c_str(), env.fps.c_str(), env.mode.c_str());
 }
 
 }  // namespace r3hd_rate

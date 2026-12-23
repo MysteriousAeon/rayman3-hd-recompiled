@@ -264,6 +264,7 @@ class Worker {
     const uint64_t now = NowMs();
     if (!v.ok) why = "no_clip";
     else if (suppressed) why = "suppressed";
+    else if (!Configured().on) why = "off";
     else if (Configured().volume == 0) why = "volume_0";
     else if (!focused_) why = "unfocused";
     else if (v.last_play_ms && now - v.last_play_ms < kRepeatMs) why = "repeat";
@@ -275,6 +276,7 @@ class Worker {
     }
     const char* route = RouteTo(true);
     SDL_ClearAudioStream(v.stream);
+    SDL_SetAudioStreamGain(v.stream, Configured().volume / 100.0f);  // G6-P221: the volume of this moment
     const bool put = SDL_PutAudioStreamData(v.stream, v.samples.data(),
                                             static_cast<int>(v.samples.size() * sizeof(float))) &&
                      SDL_FlushAudioStream(v.stream) && SDL_ResumeAudioDevice(device_);
@@ -430,7 +432,10 @@ inline Worker& Get() {
 }  // namespace detail
 
 void Post(Request r, int power_code) {
-  if (!Configured().on) return;
+  // G6-P221 (D-450): an off option starts and plays nothing, but a worker that already runs still hears focus, stop
+  // and shutdown (a worker that never started only remembers the focus).
+  if (!Configured().on && r != Request::kFocus && r != Request::kUnfocus && r != Request::kStop &&
+      r != Request::kShutdown) return;
   detail::Get().Post(r, power_code);
 }
 

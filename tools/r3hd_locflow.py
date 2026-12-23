@@ -129,15 +129,17 @@ def breaks(text: str) -> int:
     return text.count("\\l")
 
 
-class Glyphs(frozenset):
-    """M37: the Turkish letters a project adds, carrying the codes the game's font defines (`defined`, None without
+class Glyphs(rm.GlyphSet):
+    """M37: the letters a project adds (D-449: with their bytes), carrying the codes the game's font defines (`defined`, None without
     game data), so that every row check refuses a character the font cannot draw (; < > { } have no glyph), not only
     the build."""
     defined = None
 
 
 def with_font(glyphs, defined) -> "Glyphs":
+    glyphs = glyphs if isinstance(glyphs, rm.GlyphSet) else rm.glyph_codes(sorted(glyphs))
     g = Glyphs(glyphs)
+    g.released = glyphs.released
     g.defined = frozenset(defined) if defined is not None else None
     return g
 
@@ -299,10 +301,10 @@ def write_project(path: Path, src: dict):
     atomic_write(path, data)
 
 
-def project_glyphs(src: dict, base: Path) -> frozenset:
+def project_glyphs(src: dict, base: Path) -> rm.GlyphSet:
     try:
-        return frozenset(o["char"] for o in loc.glyph_overrides(src, base))
-    except (OSError, ValueError, KeyError) as x:
+        return rm.glyph_chars({"overrides": loc.glyph_overrides(src, base)})
+    except (OSError, ValueError, KeyError, rm.Refusal) as x:
         raise Problem(f"the glyphs file named by the project cannot be read: {x}")
 
 
@@ -1264,7 +1266,7 @@ def selftest_m37(check, sha, td, cat, glyphs, proj):
     r5 = cmd_import(p4, proj.parent, cat, row, "draft", "m", False, glyphs)
     check("font (M37): with the font's glyph set a ';' is refused at import; without it (no game data) it passes",
           r4["rejected"] and "no glyph" in r4["rejected"][0]["reason"] and r5["changed"] == ["en.1"]
-          and isinstance(font, frozenset) and "ş" in font, (r4, r5))
+          and isinstance(font, rm.GlyphSet) and "ş" in font, (r4, r5))
     # review rounds: an older round never replaces a newer pending review; the same sheet twice is a no-op
     p3 = {"strings": {"en.1": {"source_sha256": sha("a"), "status": "draft", "text": "Yarışı başlat"}}}
     r2 = [(1, {"id": "en.1", "check": sha("a")[:12], "turkish": "Yarışı başlat", "round": "2", "verdict": "change",
