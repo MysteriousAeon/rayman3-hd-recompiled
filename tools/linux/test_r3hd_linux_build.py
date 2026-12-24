@@ -614,7 +614,8 @@ class PatchChainTests(unittest.TestCase):
         steps = B.patch_chain()
         self.assertGreaterEqual(len(steps), 56)
         self.assertEqual(steps[0], "m2_runtime_patch.py")
-        self.assertEqual(steps[-1], "g6p221_live_settings_patch.py")  # G6-P221 (D-450) last
+        self.assertEqual(steps[-1], "r3hd_posix_wait_patch.py")  # Linux WaitMultiple, last
+        self.assertLess(steps.index("r3hd_thread_teardown_patch.py"), steps.index("r3hd_posix_wait_patch.py"))
         self.assertIn("r3hd_vulkan_parity_patch.py", steps)
         self.assertIn("g6p191_native120_patch.py", steps)
         self.assertIn("g6p202_texture_replace_patch.py", steps)
