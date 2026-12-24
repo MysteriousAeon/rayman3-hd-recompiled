@@ -279,6 +279,14 @@ class FirstLaunch(unittest.TestCase):
         self.assertEqual(P.primary_mode("HDMI-1 disconnected (normal)\nDP-2 connected 1920x1200+0+0 x\n"), (1920, 1200))
         self.assertIsNone(P.primary_mode("Screen 0: current 4480 x 1440\nDP-1 connected (normal)\n"))
 
+    def test_package_paths(self):
+        # Runs with the Python of the system: PurePath.is_reserved() is gone in Python 3.15.
+        import r3hd_portable as portable
+        for rel in ("bin/r3hd", "app/tools/play.ps1", "app/CONTROLS.txt", "app/COM10"):
+            self.assertTrue(portable.safe_path(rel), rel)
+        for rel in ("NUL", "app/nul.txt", "app/COM1", "Lpt9.tar.gz/a", "CON .txt", "app/../a", "/a", "a\\b", "a.", "a:b", 1):
+            self.assertFalse(portable.safe_path(rel), rel)
+
     def test_first_run_preset_question(self):
         import r3hd_portable as portable
         lines = []
