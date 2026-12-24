@@ -243,6 +243,7 @@ def cmd_test(args: argparse.Namespace) -> int:
         "clang++ -std=c++23 -O2 -Wall -Wextra -Werror tools/linux/g6p206_vulkan_texrepl_test.cpp "
         "-Itools/linux/test_stub -Itools -Iexternal/rexglue-sdk/include -Iexternal/rexglue-sdk/thirdparty/xxHash -pthread -o $OUT/g6p206_vulkan_texrepl_test; "
         "$OUT/g6p206_vulkan_texrepl_test; "
+        "python3 -B tools/linux/posix_wait_test.py; "
         "python3 -B tools/r3hd_vulkan_parity_regression.py; "
         "python3 -B tools/g6p206_vulkan_modern_regression.py; "
         "python3 -B tools/g6p208_vulkan_scale32_regression.py; "

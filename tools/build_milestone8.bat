@@ -133,8 +133,10 @@ rem G6-P215: probe RenderDoc only when already loaded (RTLD_NOLOAD / GetModuleHa
 python tools\g6p215_renderdoc_noload_patch.py || exit /b 1
 rem G6-P218 (D-447): XMA streams start at the guest's subframe and play to their end (R3HD_XMA_STREAM_END=legacy: SDK behaviour).
 python tools\g6p218_xma_stream_end_patch.py || exit /b 1
-rem G6-P221 (D-450): settings that change while the game runs (last; installs r3hd_live.h for the consumers above).
+rem G6-P221 (D-450): settings that change while the game runs (installs r3hd_live.h for the consumers above).
 python tools\g6p221_live_settings_patch.py || exit /b 1
+rem Linux only (threading_posix.cpp): threads that wait for several objects sleep instead of polling (last).
+python tools\r3hd_posix_wait_patch.py || exit /b 1
 rem M29 (D-066): the binaries carry no absolute path of the build machine. Source paths (__FILE__, debug info) are
 rem written relative to the repository and the PDB reference is the file name only. A repository path with a space
 rem cannot be one compiler argument inside CMAKE_*_FLAGS, so there the map is left out (the binaries then keep it).

@@ -274,7 +274,8 @@ class Static(unittest.TestCase):
         # D-370: native 3:2 (1.5x) D3D12 renderer (g6p89_scale32_patch.py) follows;
         # D-396 adds frame synthesis, followed by G6-P190 diagnostics and G6-P191 native timing;
         # D-428: G6-P202 texture replacement; D-433/D-435/D-436/D-437: Vulkan modernization, 1.5x, FrameGen, 16:10.
-        self.assertEqual(chain[-21:], ["python tools\\r3hd_display_vsync_patch.py || exit /b 1",
+        # r3hd_posix_wait_patch.py (Linux WaitMultiple, threading_posix.cpp only) is last.
+        self.assertEqual(chain[-22:], ["python tools\\r3hd_display_vsync_patch.py || exit /b 1",
                                       "python tools\\r3hd_lockon_runtime_patch.py || exit /b 1",
                                       "python tools\\r3hd_pad_motors_patch.py || exit /b 1",
                                       "python tools\\g6p152_sdl_order_runtime_patch.py || exit /b 1",
@@ -294,7 +295,8 @@ class Static(unittest.TestCase):
                                       "python tools\\g6p210_aspect_patch.py || exit /b 1",
                                       "python tools\\g6p215_renderdoc_noload_patch.py || exit /b 1",
                                       "python tools\\g6p218_xma_stream_end_patch.py || exit /b 1",
-                                      "python tools\\g6p221_live_settings_patch.py || exit /b 1"])
+                                      "python tools\\g6p221_live_settings_patch.py || exit /b 1",
+                                      "python tools\\r3hd_posix_wait_patch.py || exit /b 1"])
         self.assertLess(bat.index("r3hd_display_vsync_patch.py"), bat.index("cmake -S external"))
         self.assertIn("call tools\\build_display_vsync_test.bat || exit /b 1\n"
                       "call tools\\build_lockon_test.bat || exit /b 1\n"
