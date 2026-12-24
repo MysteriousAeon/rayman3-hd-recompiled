@@ -6,6 +6,7 @@ The top-level command files call this before the unchanged native launcher.
 """
 import argparse
 import json
+import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import re
@@ -139,6 +140,13 @@ def check_lgpl_dll(path, rel):
         raise engine.Refusal("PORTABLE_LGPL_FORMAT", f"{rel}: expected a Windows x64 PE32+ DLL; restore the original or rebuild it") from None
 
 
+def is_reserved_name(name):
+    """A name that Windows does not allow or gives to a device, such as NUL or COM1.txt."""
+    if hasattr(ntpath, "isreserved"):  # Python 3.13; its predecessor below is gone in 3.15
+        return ntpath.isreserved(name)
+    return PureWindowsPath(name).is_reserved()
+
+
 def safe_path(rel):
     if not isinstance(rel, str):
         return False
@@ -146,7 +154,7 @@ def safe_path(rel):
         parts = engine.intake.safe_parts(rel)
     except engine.intake.Refused:
         return False
-    return not any(PureWindowsPath(part).is_reserved() for part in parts)
+    return not any(is_reserved_name(part) for part in parts)
 
 
 def reject_links(paths):
