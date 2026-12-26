@@ -245,6 +245,19 @@ def python_side(exe):
         check("two entries with the same pixels: one row, the first picture serves both, reported",
               len(r7) == 1 and p7["hi.top"][0] == 1
               and any("menu\\a.dds has the same pixels" in n for n in p7["hi.top"][2]), str(p7))
+        # small textures: the padding behind the last block is not part of the identity (the runtime never hashes it)
+        size = M.layout(64, 64, "DXT1")[0]
+        small = bytes((i * 11 + (i >> 8)) & 0xFF for i in range(size))
+        (tmp / "game" / "small.btf").write_bytes(small)
+        st = (os.path.abspath(tmp / "game" / "small.btf"), "menu\\s.dds")
+        entry = {**hires("menu\\s.dds", fmt="DXT1", w=64, h=64), "btf": tmp / "game" / "small.btf", "o1": 0, "s1": size,
+                 "o2": 0, "s2": 0}
+        rs, _ = M.compile_hires(paths, ["hi.top"], {"hi.top": ({"_tex_targets": {st}, "_hires": [entry]}, [])}, [])
+        check("a 64x64 texture is identified by the bytes the GPU reads (3968 of 8192)",
+              size == 8192 and len(rs) == 1 and rs[0][3] == f"{M.xxh64(small[:3968]):016x}", str(rs))
+        check("with sides of 128 and its multiples that is the whole blob",
+              all(len(M.read_part(bytes(M.layout(w, h, f)[0]), w, h, f)) == M.layout(w, h, f)[0]
+                  for f in ("DXT1", "DXT5") for w, h in ((128, 128), (256, 512), (1024, 128))))
         sk = hires("menu\\a.dds")
         sk["skipped"] = ["transit_6"]
         r8, p8 = M.compile_hires(paths, ["hi.top"], {"hi.top": ({"_tex_targets": {tgt}, "_hires": [sk]}, [])}, [])

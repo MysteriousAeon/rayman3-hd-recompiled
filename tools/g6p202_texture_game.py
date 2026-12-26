@@ -106,7 +106,7 @@ def ident(run):
                 if (fmt, w, h) not in shapes:
                     continue
                 f.seek(o1)
-                hx = f"{M.xxh64(f.read(s1)):016x}"
+                hx = f"{M.xxh64(M.read_part(f.read(s1), w, h, fmt)):016x}"
                 blobs += 1
                 offline.setdefault((fmt, w, h, hx), []).append(f"{bhf.stem}:{name}")
     matched = [(s, offline.get((s[0], int(s[1]), int(s[2]), s[3]))) for s in seen]

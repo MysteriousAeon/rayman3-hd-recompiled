@@ -1289,6 +1289,15 @@ def xxh64(data: bytes, seed: int = 0) -> int:
     return h
 
 
+def read_part(blob: bytes, w, h, fmt) -> bytes:
+    """The bytes of a base blob that the GPU reads, and that the runtime hashes (GetGuestBaseSize): up to the last block
+    of the last row. The blob is padded to rows of 32 blocks and groups of 32 rows, so with sides that are not multiples
+    of 128 texels it goes on behind that."""
+    bpb = 16 if fmt == "DXT5" else 8
+    pitch = _align(_align((w + 3) // 4, 32) * bpb, 256)
+    return blob[:pitch * ((h + 3) // 4 - 1) + (w + 3) // 4 * bpb]
+
+
 def hires_header(data: bytes, where: str):
     """(width, height, kind) of a `hires` picture from its header only (the runtime decodes it). The formats the
     runtime accepts: PNG (any colour type) or DDS BC1 / BC2 / BC3 / RGBA8 / BGRA8 UNORM, 2D."""
@@ -1440,7 +1449,7 @@ def compile_hires(paths, order, applied, ranges_out, cache=None):
     refuses the correction and the guest reads the mod's bytes); pictures shared by entries with the same pixels are
     reported.
     Per bundle entry, the highest-priority applied mod with any texture override of it decides: its `hires` picture
-    (if it has one) replaces the entry, identified by the XXH64 of the entry's base blob as the guest reads it
+    (if it has one) replaces the entry, identified by the XXH64 of the entry's base level as the guest reads it
     (the game's bytes with every applied range); a lower mod's `hires` of the same entry is shadowed. One row per
     identity (the first in priority order)."""
     cache = {} if cache is None else cache
@@ -1494,9 +1503,11 @@ def compile_hires(paths, order, applied, ranges_out, cache=None):
             first = True
             for xform, data in variants:
                 k = sha256_bytes(data)
-                if k not in cache:
-                    cache[k] = known.get(k) or f"{xxh64(data):016x}"
-                ident = (h["fmt"], h["w"], h["h"], cache[k])
+                read = read_part(data, h["w"], h["h"], h["fmt"])
+                kr = sha256_bytes(read)
+                if kr not in cache:
+                    cache[kr] = known.get(kr) or f"{xxh64(read):016x}"
+                ident = (h["fmt"], h["w"], h["h"], cache[kr])
                 owner = seen.get(ident)
                 if owner:
                     if first and owner[1] != h["entry"].lower():
