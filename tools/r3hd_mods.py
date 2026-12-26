@@ -136,6 +136,7 @@ Exit 0 ok, 2 refused (reason code), 1 internal error. Standard library only (the
 """
 import argparse
 import datetime
+import functools
 import hashlib
 import json
 import math
@@ -1137,6 +1138,7 @@ def layout(w, h, fmt):
 # ---------------------------------------------------------------------------------------------------------------
 # Game data: bundles and texture records
 
+@functools.lru_cache(maxsize=None)
 def bhf_entries(path: Path):
     b = path.read_bytes()
     if len(b) < 4:
@@ -1158,30 +1160,30 @@ def bundle_level_file(bhf: Path) -> Path:
     return bhf.with_name((m.group(1) if m else stem) + ".lvl")
 
 
-def texture_record(lvl: Path, entry: str):
-    """(width, height, flags) of the texture record named like the entry (`.tga`), or None if absent / ambiguous."""
-    name = entry[:-4].encode("latin1").lower() + b".tga"
+@functools.lru_cache(maxsize=None)
+def texture_records(lvl: Path):
+    """{name in lower case: {(width, height, flags), ...}} of all texture records (`.tga`) of a level file. All of them
+    in one pass: a mod with hundreds of textures asks every level file about every name."""
     d = lvl.read_bytes()
-    low = d.lower()
-    found = set()
-    start = 0
-    while True:
-        i = low.find(name, start)
-        if i < 0:
-            break
-        start = i + 1
-        if d[i - 1:i] not in (b"\0", b"\\") and i > 0:
-            continue
-        s = d.rfind(b"\0", 0, i) + 1
-        if d[s:i + len(name)].lower() != name or d[i + len(name):i + len(name) + 1] != b"\0" or s < 0x4A:
+    found = {}
+    for m in re.finditer(rb"\.tga\0", d, re.I):
+        s = d.rfind(b"\0", 0, m.start()) + 1   # the name is a whole string: from one zero byte to the next
+        if s < 0x4A:
             continue
         rec = s - 0x4A
         hh, ww = struct.unpack_from(">HH", d, rec + 0x1C)
         flags, = struct.unpack_from(">I", d, rec + 0x14)
-        found.add((ww, hh, flags))
-    return found.pop() if len(found) == 1 else None
+        found.setdefault(d[s:m.end() - 1].lower(), set()).add((ww, hh, flags))
+    return found
 
 
+def texture_record(lvl: Path, entry: str):
+    """(width, height, flags) of the texture record named like the entry (`.tga`), or None if absent / ambiguous."""
+    found = texture_records(lvl).get(entry[:-4].encode("latin1").lower() + b".tga", ())
+    return next(iter(found)) if len(found) == 1 else None
+
+
+@functools.lru_cache(maxsize=None)
 def all_bundles(game: Path):
     return sorted(game.rglob("*.bhf"))
 
@@ -1285,6 +1287,15 @@ def xxh64(data: bytes, seed: int = 0) -> int:
     h = (h * _XP3) & _X64
     h ^= h >> 32
     return h
+
+
+def read_part(blob: bytes, w, h, fmt) -> bytes:
+    """The bytes of a base blob that the GPU reads, and that the runtime hashes (GetGuestBaseSize): up to the last block
+    of the last row. The blob is padded to rows of 32 blocks and groups of 32 rows, so with sides that are not multiples
+    of 128 texels it goes on behind that."""
+    bpb = 16 if fmt == "DXT5" else 8
+    pitch = _align(_align((w + 3) // 4, 32) * bpb, 256)
+    return blob[:pitch * ((h + 3) // 4 - 1) + (w + 3) // 4 * bpb]
 
 
 def hires_header(data: bytes, where: str):
@@ -1438,10 +1449,16 @@ def compile_hires(paths, order, applied, ranges_out, cache=None):
     refuses the correction and the guest reads the mod's bytes); pictures shared by entries with the same pixels are
     reported.
     Per bundle entry, the highest-priority applied mod with any texture override of it decides: its `hires` picture
-    (if it has one) replaces the entry, identified by the XXH64 of the entry's base blob as the guest reads it
+    (if it has one) replaces the entry, identified by the XXH64 of the entry's base level as the guest reads it
     (the game's bytes with every applied range); a lower mod's `hires` of the same entry is shadowed. One row per
     identity (the first in priority order)."""
     cache = {} if cache is None else cache
+    known_file = Path(paths["cache"]) / "xxh64_cache.json"   # xxh64 in pure Python takes most of the time
+    try:
+        known = json.loads(known_file.read_text(encoding="utf-8"))
+        known = {k: v for k, v in known.items() if re.fullmatch(r"[0-9a-f]{64}", k) and re.fullmatch(r"[0-9a-f]{16}", v)}
+    except (OSError, ValueError, AttributeError, TypeError):
+        known = {}
     winners = {}
     for mid in [i for i in order if i in applied]:
         for tgt in sorted(applied[mid][0].get("_tex_targets", ())):
@@ -1486,9 +1503,11 @@ def compile_hires(paths, order, applied, ranges_out, cache=None):
             first = True
             for xform, data in variants:
                 k = sha256_bytes(data)
-                if k not in cache:
-                    cache[k] = f"{xxh64(data):016x}"
-                ident = (h["fmt"], h["w"], h["h"], cache[k])
+                read = read_part(data, h["w"], h["h"], h["fmt"])
+                kr = sha256_bytes(read)
+                if kr not in cache:
+                    cache[kr] = known.get(kr) or f"{xxh64(read):016x}"
+                ident = (h["fmt"], h["w"], h["h"], cache[kr])
                 owner = seen.get(ident)
                 if owner:
                     if first and owner[1] != h["entry"].lower():
@@ -1513,6 +1532,14 @@ def compile_hires(paths, order, applied, ranges_out, cache=None):
                 notes.append(f"hires {h['entry']}: not in {', '.join(sorted(set(h['skipped'])))} (no unique texture "
                              "record there; the same pixels elsewhere are still replaced)")
         per_mod[mid] = (n, shadowed, sorted(set(notes)))
+    if any(k not in known for k in cache):
+        try:
+            known_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = known_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps({**known, **cache}), encoding="utf-8")
+            os.replace(tmp, known_file)
+        except OSError:
+            pass
     return rows, per_mod
 
 
