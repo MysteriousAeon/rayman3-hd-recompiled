@@ -718,6 +718,82 @@ int main() {
           }
   }
 
+  // 29. An animation begins that gives the bones of an actor other parents (Rayman's idle ones). The local matrices of
+  //     the two steps then do not belong together: the bones keep the pose of the new step, the actor itself still moves
+  //     smoothly, and an actor whose bones stay as they are is blended completely.
+  {
+    _putenv_s("R3HD_EXP_NATIVE_120_SKEL", "1");
+    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x100000000ull, MEM_RESERVE, PAGE_NOACCESS));
+    Check(base != nullptr, "skeleton_guest_reserve");
+    if (base) {
+      using namespace r3hd_native120;
+      for (const uint32_t at : {0x40000000u, 0x82830000u, 0x82870000u, 0x82C00000u, 0x82CA0000u})
+        VirtualAlloc(base + at, 0x10000, MEM_COMMIT, PAGE_READWRITE);
+      // 0 = world, 1 and 5 = actors, the others = bones
+      const auto so = [](uint32_t i) { return 0x40000000u + 0x100u * i; };
+      const auto matrix = [&](uint32_t i) { return so(i) + 0x40u; };
+      const auto link = [&](uint32_t i, uint32_t child, uint32_t next) {
+        StoreBE32(base, so(i) + 0x08, child ? so(child) : 0u);
+        StoreBE32(base, so(i) + 0x14, next ? so(next) : 0u);
+        StoreBE32(base, so(i) + 0x20, matrix(i));
+        StoreBE32(base, so(i) + 0x28, 1u);
+      };
+      const auto height = [&](uint32_t i) {
+        uint32_t w;
+        std::memcpy(&w, base + matrix(i) + 4 * 15, 4);
+        return R3Matrix::WordToF32(w);
+      };
+      const auto place = [&](float z) {
+        for (uint32_t i = 1; i <= 6; ++i) {
+          const R3Matrix m = MakeMat(0.0f, 1.0f, 0.0f, 0.0f, z);
+          std::memcpy(base + matrix(i), m.raw, sizeof(m.raw));
+        }
+      };
+      link(0, 1, 0);
+      link(1, 2, 5);  // 1 > 2 > 3 > 4
+      link(2, 3, 0);
+      link(3, 4, 0);
+      link(4, 0, 0);
+      link(5, 6, 0);  // 5 > 6
+      link(6, 0, 0);
+      StoreBE32(base, kDynamicWorldPtr, so(0));
+      StoreBE32(base, kWorldWordAddr, 1u);
+      std::memcpy(base + kLevelNameAddr, "wood_10", 8);
+      DecoupledController ctl;
+      const auto frame = [&](bool simulation, float z) {
+        for (int i = 0; i < 100000000; ++i)
+          if (ctl.OnSimGate(base) != simulation && (simulation || ctl.CurrentAlpha() > 0.1f)) break;
+        if (simulation) place(z);
+        ctl.OnTimerGate(base);
+        ctl.OnPreRender(base);
+      };
+      const auto end = [&] {
+        ctl.OnPostRender(base);
+        ctl.OnPostGpuGate(base);
+      };
+      for (int i = 0; i < 3; ++i) frame(true, 1.0f), end();
+      frame(true, 2.0f), end();
+      frame(false, 0.0f);
+      const auto between = [&](uint32_t i) { return height(i) > 1.0f && height(i) < 2.0f; };
+      Check(between(1) && between(2) && between(3) && between(4) && between(5) && between(6), "skeleton_same_is_blended");
+      end();
+      Check(height(3) == 2.0f && height(6) == 2.0f, "skeleton_restored_after_the_frame");
+      link(2, 3, 4);  // now 1 > 2 > 3 and 1 > 4
+      link(3, 0, 0);
+      place(1.0f);
+      frame(true, 1.0f), end();
+      frame(false, 0.0f);
+      Check(height(2) == 1.0f && height(3) == 1.0f && height(4) == 1.0f, "skeleton_changed_keeps_the_new_pose");
+      Check(between(1) && between(5) && between(6), "skeleton_changed_blends_the_rest");
+      end();
+      frame(true, 2.0f), end();
+      frame(false, 0.0f);
+      Check(between(2) && between(4), "skeleton_blended_again_after_the_change");
+      end();
+      VirtualFree(base, 0, MEM_RELEASE);
+    }
+  }
+
   std::printf("G6P191_NATIVE120_TEST %s pass=%d fail=%d\n", g_fail == 0 ? "PASS" : "FAIL", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
