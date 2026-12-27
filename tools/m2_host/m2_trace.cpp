@@ -733,6 +733,40 @@ REX_HOOK_RAW(sub_8211DAA8) {
   }
   __imp__sub_8211DAA8(ctx, base);
 }
+// Signs, particles and the other 2D parts of a picture (r3 = viewport). sub_82196290 moves them, ends the old ones and
+// draws, sub_821947E0 only draws. Native120HudUpdateGate leaves the first one out of the main picture of a render-only
+// frame, but the title also calls it for the picture in a reflecting floor, before the main picture. There it ended
+// everything that lives for one step of the simulation: the ring around the target flickered above 60 FPS.
+REX_EXTERN(__imp__sub_82196290);
+REX_EXTERN(sub_821947E0);
+REX_HOOK_RAW(sub_82196290) {
+  if (r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode()) && r3hd_native120::Controller().IsRenderOnlyPhase()) {
+    sub_821947E0(ctx, base);
+    return;
+  }
+  __imp__sub_82196290(ctx, base);
+}
+// Particles and signs such as the ring around the target (r3 = entry). Drawing one changes it: a sign (type 17), which the
+// title makes anew in every step of the simulation, is used up by its first draw, others move or fade a little. Above
+// 60 FPS a sign was therefore seen in one frame per step only and flickered. In a render-only frame the draw takes a used
+// sign once more, and leaves every entry as it was. Used entries of other types stay out: they have ended or are not in view.
+REX_EXTERN(__imp__sub_8218C338);
+REX_HOOK_RAW(sub_8218C338) {
+  constexpr uint32_t kEntries = 0x82C21D80, kCount = 800, kSize = 132, kUsed = 0x01000000, kSign = 17;
+  const uint32_t index = ctx.r3.u32;
+  if (index >= kCount || !r3hd_native120::IsDecoupledMode(r3hd_native120::GetMode()) ||
+      !r3hd_native120::Controller().IsRenderOnlyPhase()) {
+    __imp__sub_8218C338(ctx, base);
+    return;
+  }
+  uint8_t* entry = base + kEntries + index * kSize;
+  uint8_t before[kSize];
+  std::memcpy(before, entry, kSize);
+  const uint32_t word = r3hd_native120::LoadBE32(before, 0);
+  if ((word & 0xFF) == kSign) r3hd_native120::StoreBE32(entry, 0, word & ~kUsed);
+  __imp__sub_8218C338(ctx, base);
+  std::memcpy(entry, before, kSize);
+}
 static r3hd_subbg::Mode SubtitleBgModeOnce() {
   const auto mode = r3hd_subbg::ActiveMode();
   static std::once_flag logged;
