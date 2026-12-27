@@ -530,6 +530,7 @@ struct R3Matrix {
 struct MatrixEntry {
   uint32_t addr;
   R3Matrix mat;
+  uint32_t skeleton = 0;  // bones: which bone hangs on which in their actor (WalkSO); 0 = no bone
 };
 
 struct StampEntry {
@@ -1421,7 +1422,12 @@ class DecoupledController {
         R3Matrix mid{};
         float td = 0.0f;
         bool cut = false;
-        if (InterpolateTransform(prev_list_[ip].mat, curr_list_[ic].mat, alpha, mid, td, cut)) {
+        if (prev_list_[ip].skeleton != curr_list_[ic].skeleton) {
+          // The title gives the bones of an actor other parents and other jobs when some animations begin and end (21 of
+          // Rayman's 26 at his idle ones). A blend of the two local matrices then belongs to neither pose: he stood up to
+          // 2.3 units too high for one step. The bones keep the pose of the new step, as at 60 FPS.
+          ++cuts;
+        } else if (InterpolateTransform(prev_list_[ip].mat, curr_list_[ic].mat, alpha, mid, td, cut)) {
           std::memcpy(base + ac, mid.raw, sizeof(R3Matrix));
           restore_list_.push_back(curr_list_[ic]);
           ++moved;
@@ -1595,7 +1601,7 @@ class DecoupledController {
     visited_used_.clear();
   }
 
-  void WalkSO(const uint8_t* base, uint32_t so, int depth, int interp_max_depth, uint32_t cam_so,
+  void WalkSO(const uint8_t* base, uint32_t so, uint32_t parent, int depth, int interp_max_depth, uint32_t cam_so,
               uint32_t skip_so, uint32_t g_stamp, std::vector<MatrixEntry>& out) {
     while (so != 0) {
       if (visited_used_.size() >= kMaxWalkNodes) {
@@ -1605,15 +1611,20 @@ class DecoupledController {
       if (!VisitedInsert(so)) break;
       if (depth > window_walk_max_depth_) window_walk_max_depth_ = depth;
       if (!pages_.Readable(base, so, 0x2C)) break;
+      if (depth == 0) skeleton_ = 0;
+      else skeleton_ += (((so ^ (parent * 2654435761u)) * 2246822519u) >> 7) * 3266489917u;  // in any order
       if (so != skip_so) {
         RecordSOMatrices(base, so, so == cam_so, depth <= interp_max_depth, g_stamp, out);
       }
+      const size_t bones = out.size();
       if (depth < kMaxWalkDepth) {
         const uint32_t child = LoadBE32(base, so + 0x08);
-        if (child) WalkSO(base, child, depth + 1, interp_max_depth, cam_so, skip_so, g_stamp, out);
+        if (child) WalkSO(base, child, so, depth + 1, interp_max_depth, cam_so, skip_so, g_stamp, out);
       } else if (LoadBE32(base, so + 0x08) != 0) {
         ++window_walk_trunc_;
       }
+      if (depth == 0)
+        for (size_t i = bones; i < out.size(); ++i) out[i].skeleton = skeleton_ | 1u;
       so = LoadBE32(base, so + 0x14);
     }
   }
@@ -1640,7 +1651,7 @@ class DecoupledController {
         if (root && pages_.Readable(base, root, 0x2C)) {
           const uint32_t first_child = LoadBE32(base, root + 0x08);
           if (first_child) {
-            WalkSO(base, first_child, 0, interp_max_depth, cam_so,
+            WalkSO(base, first_child, root, 0, interp_max_depth, cam_so,
                    (m == Mode::kDecoupledActorOnly) ? cam_so : 0u, g_stamp, out);
           }
         }
@@ -1674,6 +1685,7 @@ class DecoupledController {
   bool clock_saved_ = false;
   uint64_t main_tid_ = 0;
   uint32_t rand_seed_addr_ = 0;
+  uint32_t skeleton_ = 0;  // MatrixEntry::skeleton of the actor that WalkSO is in
   uint32_t rand_pre_ = 0;
   uint32_t rand_post_ = 0;
   uint32_t rand_resume_ = 0;  // seed found at render-only PreRender; restored after the pass
