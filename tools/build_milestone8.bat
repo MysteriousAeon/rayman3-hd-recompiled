@@ -133,6 +133,8 @@ rem G6-P215: probe RenderDoc only when already loaded (RTLD_NOLOAD / GetModuleHa
 python tools\g6p215_renderdoc_noload_patch.py || exit /b 1
 rem G6-P218 (D-447): XMA streams start at the guest's subframe and play to their end (R3HD_XMA_STREAM_END=legacy: SDK behaviour).
 python tools\g6p218_xma_stream_end_patch.py || exit /b 1
+rem The emulated D3D12 renderer on Qualcomm Adreno: vertex fetch through an R32_UINT view (black picture otherwise).
+python tools\r3hd_adreno_patch.py || exit /b 1
 rem G6-P221 (D-450): settings that change while the game runs (last; installs r3hd_live.h for the consumers above).
 python tools\g6p221_live_settings_patch.py || exit /b 1
 rem M29 (D-066): the binaries carry no absolute path of the build machine. Source paths (__FILE__, debug info) are
@@ -295,5 +297,6 @@ python tools\g6p210_aspect_regression.py || exit /b 1
 python tools\g6p211_subtitle_bg_regression.py || exit /b 1
 python tools\g6p215_renderdoc_regression.py || exit /b 1
 python tools\g6p218_seamless_loops_regression.py || exit /b 1
+python tools\r3hd_adreno_regression.py || exit /b 1
 echo M8_BUILD_OK
 exit /b 0
