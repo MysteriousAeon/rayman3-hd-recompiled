@@ -1,9 +1,8 @@
 # Rayman 3 HD Recompiled
 
-A native port of **Rayman 3 HD** for Xbox 360 to Windows and Linux, with experimental editions for Android and Nintendo Switch. The game's code has been statically recompiled to run directly on the device, without a console emulator.
+<a href="https://recomplauncher.com/game/rayman3-hd-recompiled"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="28"></a> <a href="https://decompbuddy.com/games/rayman-3-hd-rayman-3-hd-recompiled-xbox-360"><img alt="Listed on Decomp Buddy" src="https://decompbuddy.com/badge.svg" height="28"></a>
 
-<a href="https://recomplauncher.com/game/rayman3-hd-recompiled"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
-[![Listed on Decomp Buddy](https://decompbuddy.com/badge.svg)](https://decompbuddy.com/games/rayman-3-hd-rayman-3-hd-recompiled-xbox-360)
+A native port of **Rayman 3 HD** for Xbox 360 to Windows and Linux, with experimental editions for Android and Nintendo Switch. The game's code has been statically recompiled to run directly on the device, without a console emulator.
 
 Setup uses your own Xbox 360 game package. Windows offers an installer and a portable ZIP; Linux uses a portable archive. Android and Nintendo Switch are described in [their own section](#android-and-nintendo-switch-experimental). Linux, Android and Nintendo Switch support is experimental. Downloads are on the project's [Releases page](https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases).
 
