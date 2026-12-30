@@ -1,0 +1,50 @@
+RAYMAN 3 HD RECOMPILED FOR ANDROID - THE GRAPHICS FILE          (Türkçesi aşağıda)
+
+You do not need this archive: the app makes the graphics file itself ("Make the graphics file"). This is the other way, for a phone on
+which that does not work, or when you prefer the computer. The result is the same file.
+
+The app plays without this file. With it, it can use the native renderer, which is much faster on many phones.
+The file is made on your computer from your own Rayman 3 HD of the Xbox 360. It holds parts of the game: it is for you alone, do not give
+it to others. Nothing is downloaded and nothing is sent.
+
+On the computer
+1. Unpack this whole archive into a folder.
+2. Windows: double-click "Make the graphics file.cmd".        Linux (Intel or AMD): sh make_graphics_file.sh
+3. Your game: choose the same package file or folder that you use for the app. It is only read.
+4. Folder for the graphics file: choose any folder, for example Documents.
+5. Press "Make the graphics file". It takes less than a minute.
+6. Copy native_renderer_shaders.bin to your phone, for example into Download.
+
+On the phone
+1. Open the app and press "Bring in a graphics file made on a computer". Choose the file.
+2. Play. The next start uses the native renderer. Afterwards you can delete the copy in Download.
+
+Settings, Renderer: here you choose between the native and the compatible renderer. Saves are the same for both.
+If the native renderer does not start, the next start uses the compatible one by itself, and the app offers to try again.
+After an update the app says so when the file has to be made again. Until then it uses the compatible renderer.
+
+
+ANDROID İÇİN GRAFİK DOSYASI
+
+Bu arşive ihtiyacınız yok: uygulama grafik dosyasını kendisi yapar ("Grafik dosyasını yap"). Bu, telefonda olmadığında ya da
+bilgisayarı yeğlediğinizde kullanılacak öbür yoldur. Sonuç aynı dosyadır.
+
+Uygulama bu dosya olmadan da çalışır. Dosya varsa birçok telefonda çok daha hızlı olan yerel görüntüleyiciyi kullanabilir.
+Dosya bilgisayarınızda, kendi Xbox 360 Rayman 3 HD'nizden yapılır. Oyunun parçalarını içerir: yalnızca sizin içindir, başkalarına
+vermeyin. Hiçbir şey indirilmez ve hiçbir yere gönderilmez.
+
+Bilgisayarda
+1. Bu arşivin tamamını bir klasöre açın.
+2. Windows: "Make the graphics file.cmd" dosyasına çift tıklayın.        Linux (Intel ya da AMD): sh make_graphics_file.sh
+3. Oyununuz: uygulama için kullandığınız paket dosyasını ya da klasörü seçin. Yalnızca okunur.
+4. Grafik dosyası için klasör: herhangi bir klasör seçin, örneğin Belgeler.
+5. "Grafik dosyasını yap"a basın. Bir dakikadan kısa sürer.
+6. native_renderer_shaders.bin dosyasını telefonunuza kopyalayın, örneğin Download klasörüne.
+
+Telefonda
+1. Uygulamayı açıp "Bilgisayarda yapılmış bir grafik dosyasını getir"e basın. Dosyayı seçin.
+2. Oynayın. Sonraki başlangıç yerel görüntüleyiciyi kullanır. Sonra Download klasöründeki kopyayı silebilirsiniz.
+
+Ayarlar, Görüntüleyici: yerel ve uyumlu görüntüleyici arasında burada seçim yaparsınız. Kayıtlar ikisinde de aynıdır.
+Yerel görüntüleyici başlamazsa sonraki başlangıç kendiliğinden uyumlu olanı kullanır ve uygulama yeniden denemeyi önerir.
+Bir güncellemeden sonra dosyanın yeniden yapılması gerekiyorsa uygulama bunu söyler. O zamana kadar uyumlu görüntüleyici kullanılır.

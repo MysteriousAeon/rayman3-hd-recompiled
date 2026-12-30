@@ -891,6 +891,7 @@ class Editor {
   // A fixed preset sets every correction; Custom starts from what is shown, or from the custom values left before.
   void ChoosePreset(const std::string& to) {
     if (to == preset_) return;
+    const std::string before = preset_ == "custom" ? base_ : preset_;
     if (preset_ == "custom")
       for (const auto& s : model_.settings)
         if (Correction(s)) custom_[s.key] = pending_[s.key];
@@ -901,6 +902,11 @@ class Editor {
       for (const auto& s : model_.settings)
         if (Correction(s)) pending_[s.key] = to == "hdplus" ? s.hdplus : s.vanilla;
     }
+    // D-549: a preference whose default differs between the profiles (gameplay subtitles) moves with them, unless the
+    // person chose something else than the profile's own value.
+    for (const auto& s : model_.settings)
+      if (!Correction(s) && s.vanilla != s.hdplus && pending_[s.key] == (before == "hdplus" ? s.hdplus : s.vanilla))
+        pending_[s.key] = base_ == "hdplus" ? s.hdplus : s.vanilla;
     for (const auto& s : model_.settings)
       if (Correction(s)) touched_.insert(s.key);
     preset_ = to;
@@ -1095,6 +1101,11 @@ class Editor {
     bool operator==(const Mod& o) const { return id == o.id && enabled == o.enabled; }
   };
 
+  struct KeptList {  // G6-P282 (D-511): which mods are on, in which order; kept in the Settings app
+    std::string number, names;
+    std::vector<std::string> items;  // "id=on", "id=off"
+  };
+
  protected:
   bool ModsChanged() const { return mods_ != saved_mods_; }
   void LoadMods() {
@@ -1118,6 +1129,7 @@ class Editor {
     }
     mods_job_.reset();
     std::vector<Mod> read;
+    std::vector<KeptList> lists;
     std::string result, code;
     bool end = false;
     for (std::string line : Split(out, '\n')) {
@@ -1126,9 +1138,11 @@ class Editor {
       auto at = [&](size_t i) { return i < f.size() ? f[i] : std::string(); };
       if (f[0] == "RESULT") { result = at(1); code = at(2); }
       else if (f[0] == "MOD") read.push_back({at(1), at(3), at(4), at(5), at(6), at(7), at(8), at(2) == "1", at(11) == "1", at(10) != "0"});
+      else if (f[0] == "KEPT" && f.size() > 2) lists.push_back({f[1], f[2], {f.begin() + 3, f.end()}});
       else if (f[0] == "END") end = true;
     }
     if (result == "ok" && end) {
+      kept_ = std::move(lists);
       mods_ = saved_mods_ = std::move(read);
       mods_loaded_ = true;
       mods_failed_ = false;
@@ -1145,6 +1159,22 @@ class Editor {
       error_ = true;
       LoadMods();
     }
+  }
+  // The mods as a kept list has them; a mod installed since goes to the end, off. Counts after Apply.
+  void UseKept(const KeptList& list) {
+    std::vector<Mod> next;
+    for (const auto& item : list.items)
+      for (const auto& m : mods_)
+        if (item == m.id + "=on" || item == m.id + "=off") {
+          next.push_back(m);
+          next.back().enabled = item.ends_with("=on");
+        }
+    for (const auto& m : mods_)
+      if (std::none_of(next.begin(), next.end(), [&](const Mod& n) { return n.id == m.id; })) {
+        next.push_back(m);
+        next.back().enabled = false;
+      }
+    mods_ = std::move(next);
   }
   // What the Settings app says about a mod that is not applied.
   std::string ModState(const Mod& m) const {
@@ -1335,10 +1365,27 @@ class Editor {
     }
     return T("Applies the next time the game starts.");
   }
+  // G6-P286 (D-515): for the settings that cost the graphics card the most: how busy it is and how full its memory is.
+  std::string LoadText(const std::string& key) const {
+    if (key != "render_scale" && key != "msaa" && key != "scale_when_slow") return "";
+    const auto& live = r3hd_live::Shared();
+    const uint32_t each = live.picture_us, gpu = live.gpu_us, used = live.video_used_mb, budget = live.video_budget_mb;
+    std::string out;
+    if (each && gpu) out = Fill(T("Graphics card: {percent} % busy"), "percent", std::to_string(std::min(gpu * 100ull / each, 100ull)));
+    if (used && budget) {
+      char a[16], b[16];
+      std::snprintf(a, sizeof a, "%.1f", used / 1024.0);
+      std::snprintf(b, sizeof b, "%.1f", budget / 1024.0);
+      out += (out.empty() ? "" : "\n") + Fill(Fill(T("Graphics memory: {used} of {all} GB in use"), "used", a), "all", b);
+    }
+    return out;
+  }
   std::string ResultText(const std::string& key, const std::string& otherwise) const {
     if (!host_.status) return otherwise;
     const r3hd_live_apply::Status s = host_.status(key);
     const auto when = r3hd_live_apply::WhenOf(key);
+    if (key == "scale_when_slow" && r3hd_live::Shared().chosen_scale_x2.load())  // G6-P273 (D-502)
+      return T("Your graphics card was too slow: a lower resolution is in use for now.");
     if (const char* text = key == "frame_gen" ? r3hd_live_apply::FrameGenText(s) : nullptr) return T(text);
     switch (s.state) {
       case r3hd_live_apply::State::kApplied: return T("Applied.");
@@ -1416,6 +1463,7 @@ class Editor {
   std::map<std::string, Slots> keys_;
   std::map<std::string, std::string> pad_;
   std::vector<Mod> mods_, saved_mods_;
+  std::vector<KeptList> kept_;
   std::shared_ptr<Job> mods_job_;
   bool mods_loaded_ = false, mods_failed_ = false, saving_mods_ = false;
   std::shared_ptr<Job> load_, save_;

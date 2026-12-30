@@ -97,16 +97,7 @@ static std::vector<uint8_t> GuestReadAll(const fs::path& file, const fs::path& p
   return all;
 }
 
-static void SetVar(const char* name, const char* value) {
-#ifdef _WIN32
-  _putenv_s(name, value ? value : "");
-#else
-  if (value) setenv(name, value, 1);
-  else unsetenv(name);
-#endif
-}
-
-// G6-P227 (E-726, experimental): a whole movie served from a verified replacement, only with R3HD_DEV_MOVIES=1.
+// G6-P227 (E-726), G6-P239 (D-465): a whole movie served from a verified replacement.
 static void MovieTests(const fs::path& dir) {
   fs::create_directories(dir / "Videos");
   const fs::path game = dir / "Videos" / "ubi.bik", other = dir / "Videos" / "notes.bik", plan = dir / "movie_plan.txt";
@@ -118,7 +109,7 @@ static void MovieTests(const fs::path& dir) {
   Write(other, own);
   Write(big, larger);
   Write(small, smaller);
-  auto H = [](const std::vector<uint8_t>& v) { return Hex(m33mods::Fnv1a(v.data(), v.size())); };
+  auto H = [](const std::vector<uint8_t>& v) { return m33mods::devtx::Sha256Hex(v.data(), v.size()); };
   auto plan_for = [&](const fs::path& file, const std::string& movie) {
     return "R3HD_MOD_PLAN 1\nmod movie.t 1\nfile 5000 " + U8(file) + "\n" + movie + "end 1 0\n";
   };
@@ -133,14 +124,6 @@ static void MovieTests(const fs::path& dir) {
     bool guards = false;
     return GuestReadAll(game, plan, 777, &guards) == own && guards && m33mods::GuestSize(game, 5000, Collect, &plan) == 5000;
   };
-  // Without the variable the record is unknown: the whole plan is refused.
-  SetVar("R3HD_DEV_MOVIES", nullptr);
-  WriteText(plan, good_big);
-  m33mods::ResetForTest();
-  g_log.clear();
-  Check(m33mods::GuestSize(game, 5000, Collect, &plan) == 5000 && refused_with("unknown_record") && own_view(),
-        "movie: without R3HD_DEV_MOVIES=1 the plan is refused and the movie is the game's own");
-  SetVar("R3HD_DEV_MOVIES", "1");
   for (const auto* text : {&good_big, &good_small}) {
     const auto& want = text == &good_big ? larger : smaller;
     WriteText(plan, *text);
@@ -201,7 +184,8 @@ static void MovieTests(const fs::path& dir) {
   const std::vector<Bad> bad = {
       {"a file that is not a movie", plan_for(other, "movie 0 9000 " + H(larger) + " movie.t " + U8(big) + "\n"),
        "movie_not_allowed"},
-      {"wrong hash", replace(good_big, H(larger), Hex(m33mods::Fnv1a(larger.data(), larger.size()) ^ 1)), "movie_hash"},
+      {"wrong hash", replace(good_big, H(larger), H(smaller)), "movie_hash"},
+      {"the short hash", replace(good_big, H(larger), Hex(m33mods::Fnv1a(larger.data(), larger.size()))), "bad_movie"},
       {"wrong size", replace(good_big, "movie 0 9000", "movie 0 8999"), "movie_size"},
       {"not Bink 1", replace(replace(good_big, U8(big), U8(wrong)), H(larger), H(bad_head)), "movie_format"},
       {"relative path", replace(good_big, U8(big), "big.bik"), "movie_size"},
@@ -222,7 +206,183 @@ static void MovieTests(const fs::path& dir) {
     if (!ok) std::printf("  movie case: %s (%s)\n", b.what, g_log.empty() ? "" : g_log.back().c_str());
     Check(ok, "movie: a damaged record is refused as a whole; size and bytes stay the game's own");
   }
-  SetVar("R3HD_DEV_MOVIES", nullptr);
+  m33mods::ResetForTest();
+}
+
+// G6-P239 (D-465): a sound container grown by more than VS.sub may, its new bytes named by SHA-256, a movie beside it.
+static void SoundTests(const fs::path& dir) {
+  fs::create_directories(dir / "SOUND");
+  fs::create_directories(dir / "Videos");
+  const fs::path stream = dir / "SOUND" / "Stream.h00", bank = dir / "SOUND" / "a.hxx", loose = dir / "Stream.h00",
+                 blob = dir / "voice.bin", rec = dir / "rec.bin", plan = dir / "sound_plan.txt",
+                 film = dir / "Videos" / "ubi.bik", film_new = dir / "new.bik";
+  const size_t added = (size_t(1) << 20) + 4096;  // more than VS.sub may grow by
+  const auto own = Pattern(4096, 31), voice = Pattern(added, 32), record = Pattern(40, 33);
+  auto movie = Pattern(900, 34);
+  std::memcpy(movie.data(), "BIKi", 4);
+  Write(stream, own);
+  Write(loose, own);
+  Write(bank, own);
+  Write(film, own);
+  Write(blob, voice);
+  Write(rec, record);
+  Write(film_new, movie);
+  auto S = [](const std::vector<uint8_t>& v) { return m33mods::devtx::Sha256Hex(v.data(), v.size()); };
+  const std::string none = Hex(m33mods::Fnv1a(nullptr, 0));
+  auto text = [&](const fs::path& container, uint64_t grown, const std::string& hash) {
+    return "R3HD_MOD_PLAN 1\nmod voice.t 1\nfile 4096 " + U8(container) + "\ngrow 0 " + std::to_string(grown) +
+           "\nfile 4096 " + U8(bank) + "\nfile 4096 " + U8(film) + "\nmovie 2 900 " + S(movie) + " voice.t " +
+           U8(film_new) + "\nrange 0 4096 " + std::to_string(added) + " " + none + " " + hash + " voice.t " + U8(blob) +
+           "\nrange 1 100 40 " + Hex(m33mods::Fnv1a(own.data() + 100, 40)) + " " +
+           Hex(m33mods::Fnv1a(record.data(), record.size())) + " voice.t " + U8(rec) + "\nend 3 2\n";
+  };
+  auto load = [&](const std::string& t) {
+    WriteText(plan, t);
+    m33mods::ResetForTest();
+    g_log.clear();
+    return m33mods::GuestSize(stream, 4096, Collect, &plan);
+  };
+  auto why = [&](const std::string& reason) {
+    for (const auto& l : g_log)
+      if (l.rfind("M33 mods state=refused reason=" + reason, 0) == 0) return true;
+    return false;
+  };
+  const uint64_t end = 4096 + added;
+  auto expected = own;
+  expected.insert(expected.end(), voice.begin(), voice.end());
+  Check(load(text(stream, end, S(voice))) == end, "sound: the container's guest size holds the new sounds");
+  bool guards = false, film_ok = false, bank_ok = false;
+  Check(GuestReadAll(stream, plan, 65536, &guards) == expected && guards, "sound: own bytes, then the new sounds, then the end");
+  auto bank_want = own;
+  std::copy(record.begin(), record.end(), bank_want.begin() + 100);
+  Check(GuestReadAll(bank, plan, 1000, &bank_ok) == bank_want && bank_ok, "sound: the bank's record is replaced in place");
+  Check(GuestReadAll(film, plan, 333, &film_ok) == movie && film_ok, "sound: a movie in the same plan");
+  Check(load(text(stream, end, Hex(m33mods::Fnv1a(voice.data(), voice.size())))) == end, "sound: the short hash works too");
+  Check(load(text(stream, end, S(record))) == 4096 && why("blob_hash"), "sound: a wrong SHA-256 refuses the plan");
+  Check(load(text(loose, end, S(voice))) == 4096 && why("grow_not_allowed"),
+        "sound: a file of that name outside the SOUND folder cannot grow");
+  Check(load(text(stream, end + 1, S(voice))) == 4096 && why("grow_uncovered"), "sound: every added byte needs a range");
+  Check(load(text(stream, 4096 + (256ull << 20) + 1, S(voice))) == 4096 && why("grow_bounds"), "sound: the growth is bounded");
+  m33mods::ResetForTest();
+}
+
+// G6-P301 (D-528): copies of a level's own objects. Synthetic files: two pointer entries, one entry of another file.
+static void CopiesTests(const fs::path& dir) {
+  const fs::path level = dir / "abc_10", far = dir / "abc_11", plan = dir / "copies_plan.txt";
+  fs::create_directories(level);
+  fs::create_directories(far);
+  auto put = [](std::vector<uint8_t>& b, size_t o, uint32_t v) {
+    for (int i = 0; i < 4; ++i) b[o + size_t(i)] = uint8_t(v >> (24 - 8 * i));
+  };
+  auto lvl = Pattern(4096, 41), ptr = Pattern(4 + 8 * 2 + 16, 42), transit = Pattern(3000, 43), tail = Pattern(512, 44);
+  put(lvl, 0, 1);
+  put(ptr, 0, 2);
+  put(transit, 0x9C4, 40);
+  for (const auto& f : {level, far}) {
+    Write(f / (f.filename().string() + ".lvl"), lvl);
+    Write(f / (f.filename().string() + ".ptr"), ptr);
+    Write(f / "transit.lvl", transit);
+  }
+  Write(level / "other.lvl", lvl);
+  struct Case {  // what a plan says; the defaults are a good one
+    uint32_t entries = 5, file = 1, at = 4096, count = 42;
+    std::string copies = "2", lvl = "abc_10.lvl", grow_lvl = "4608", grow_ptr = "60";
+    int damage = 0;
+    bool record = true, twice = false, late = false, transit = true;
+  };
+  int serial = 0;
+  auto text = [&](const Case& c) {
+    std::vector<uint8_t> word(4), rest;
+    auto range = [&](int file, const std::vector<uint8_t>& own, size_t off, const std::vector<uint8_t>& now) {
+      const fs::path blob = dir / ("copies_" + std::to_string(serial++) + ".bin");
+      Write(blob, now);
+      const size_t inside = off >= own.size() ? 0 : std::min(now.size(), own.size() - off);
+      return "range " + std::to_string(file) + " " + std::to_string(off) + " " + std::to_string(now.size()) + " " +
+             Hex(m33mods::Fnv1a(own.data() + (inside ? off : 0), inside)) + " " +
+             Hex(m33mods::Fnv1a(now.data(), now.size())) + " copy.t " + U8(blob) + "\n";
+    };
+    put(word, 0, c.entries);
+    rest.assign(24, 0);
+    for (size_t i = 0; i < 3; ++i) {
+      put(rest, 8 * i, c.file);
+      put(rest, 8 * i + 4, uint32_t(c.at + 4 * i));
+    }
+    rest.insert(rest.end(), ptr.begin() + 20, ptr.end());
+    if (c.damage == 1) rest.back() ^= 1;
+    std::string t = "R3HD_MOD_PLAN 1\nmod copy.t 1\nfile 4096 " + U8(level / c.lvl) + "\nfile 36 " +
+                    U8(level / "abc_10.ptr") + "\nfile 3000 " + U8((c.damage == 3 ? far : level) / "transit.lvl") + "\n";
+    const std::string record = "level-copies 0 1 2 " + c.copies + "\n";
+    if (c.record && !c.late) t += record;
+    if (c.twice) t += record;
+    t += "grow 0 " + c.grow_lvl + "\ngrow 1 " + c.grow_ptr + "\n";
+    if (c.late) t += record;
+    int ranges = 3;
+    t += range(0, lvl, 4096, tail) + range(1, ptr, 0, word) + range(1, ptr, 20, rest);
+    if (c.damage == 2) t += range(1, ptr, 8, {1, 2, 3, 4}), ++ranges;
+    if (c.damage == 4) t += range(0, lvl, 0, {0, 0, 0, 2}), ++ranges;
+    put(word, 0, c.count);
+    if (c.transit) t += range(2, transit, 0x9C4, word), ++ranges;
+    return t + "end 3 " + std::to_string(ranges) + "\n";
+  };
+  auto load = [&](const Case& c) {
+    WriteText(plan, text(c));
+    m33mods::ResetForTest();
+    g_log.clear();
+    return m33mods::GuestSize(level / "abc_10.lvl", 4096, Collect, &plan);
+  };
+  auto why = [&](const std::string& reason) {
+    for (const auto& l : g_log)
+      if (l.rfind("M33 mods state=refused reason=" + reason, 0) == 0) return true;
+    return false;
+  };
+  Check(load({}) == 4608, "copies: the level file is told larger");
+  bool logged = false, a = false, b = false;
+  for (const auto& l : g_log) logged |= l == "M33 level-copies level=abc_10 copies=2";
+  Check(logged, "copies: the level and the number are logged");
+  auto want = lvl;
+  want.insert(want.end(), tail.begin(), tail.end());
+  Check(GuestReadAll(level / "abc_10.lvl", plan, 700, &a) == want && a, "copies: own bytes, then the copies, then the end");
+  const auto table = GuestReadAll(level / "abc_10.ptr", plan, 7, &b);
+  Check(b && table.size() == 60 && std::equal(ptr.begin() + 4, ptr.begin() + 20, table.begin() + 4) &&
+            std::equal(ptr.begin() + 20, ptr.end(), table.begin() + 44),
+        "copies: the pointer table keeps every old entry, the new ones behind them");
+  struct Bad {
+    const char* what;
+    Case c;
+    const char* reason;
+  };
+  auto with = [](auto change) {
+    Case c;
+    change(c);
+    return c;
+  };
+  const std::vector<Bad> bad = {
+      {"no record", with([](Case& c) { c.record = false; }), "grow_not_allowed"},
+      {"record twice", with([](Case& c) { c.twice = true; }), "copies_duplicate"},
+      {"record after a grow", with([](Case& c) { c.late = true; }), "grow_not_allowed"},
+      {"another file name", with([](Case& c) { c.lvl = "other.lvl"; }), "copies_file"},
+      {"another folder", with([](Case& c) { c.damage = 3; }), "copies_file"},
+      {"no copies", with([](Case& c) { c.copies = "0"; }), "bad_copies"},
+      {"too many copies", with([](Case& c) { c.copies = "33"; }), "bad_copies"},
+      {"a fifth word", with([](Case& c) { c.copies = "2 2"; }), "bad_copies"},
+      {"level too large", with([](Case& c) { c.grow_lvl = std::to_string(4096 + (256 << 10) + 4); }), "grow_bounds"},
+      {"table too large", with([](Case& c) { c.grow_ptr = std::to_string(36 + (64 << 10) + 8); }), "grow_bounds"},
+      {"wrong number of entries", with([](Case& c) { c.entries = 4; }), "copies_pointers"},
+      {"an old entry changed", with([](Case& c) { c.damage = 2; }), "copies_pointers"},
+      {"the other table changed", with([](Case& c) { c.damage = 1; }), "copies_pointers"},
+      {"the level's count of other entries changed", with([](Case& c) { c.damage = 4; }), "copies_pointers"},
+      {"an entry behind the level", with([](Case& c) { c.at = 4596; }), "copies_pointers"},
+      {"an entry off a word", with([](Case& c) { c.at = 4097; }), "copies_pointers"},
+      {"an entry of an unknown file", with([](Case& c) { c.file = 4; }), "copies_pointers"},
+      {"a wrong object count", with([](Case& c) { c.count = 43; }), "copies_count"},
+      {"an unchanged object count", with([](Case& c) { c.transit = false; }), "copies_count"},
+  };
+  for (const auto& x : bad) {
+    const bool ok = load(x.c) == 4096 && why(x.reason);
+    if (!ok)
+      for (const auto& l : g_log) std::printf("  %s\n", l.c_str());
+    Check(ok, (std::string("copies refused: ") + x.what).c_str());
+  }
   m33mods::ResetForTest();
 }
 
@@ -501,6 +661,8 @@ int main() {
   }
   GrowTests(dir);
   MovieTests(dir);
+  CopiesTests(dir);
+  SoundTests(dir);
   std::error_code ec;
   fs::remove_all(dir, ec);
   std::printf("M33_OVERLAY_TEST %s %d/%d\n", failures ? "FAIL" : "PASS", checks - failures, checks);

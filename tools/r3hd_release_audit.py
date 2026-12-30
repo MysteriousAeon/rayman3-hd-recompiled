@@ -50,9 +50,12 @@ MAGIC = [
     (b"\x89PNG\r\n\x1a\n", "PNG"), (b"\xff\xd8\xff", "JPEG"),
     (b"DDS ", "DDS"), (b"GIF87a", "GIF"), (b"GIF89a", "GIF"),
     (b"KB2", "BINK"),
+    (b"R3SP", "GAME_SHADERS"),   # G6-P338: a shader pack of the native renderer holds converted shaders of the game
     (b"OggS", "OGG"), (b"fLaC", "FLAC"), (b"ID3", "MP3"), (b"\x1a\x45\xdf\xa3", "MATROSKA"),
     (b"Microsoft C/C++ MSF 7.00", "PDB"), (b"Microsoft C/C++ program database", "PDB"),
 ]
+# title_shaders.cpp: a Windows build of the native renderer for its builder alone
+EMBEDDED_SHADERS = b"R3PLUME private build: shaders of the title"
 MAGIC_BINK = re.compile(rb"BIK[bfghik]")
 
 
@@ -713,8 +716,8 @@ def load_payload_rules(allow_path, def_path):
                 pins[path] = pin["sha256"]
                 pins[path + ":size"] = pin["size"]
             # D-297: public-format Windows candidates only. Actual publication still requires approval.
-            if record.get("public_candidate_version") == "1.8.0" and definition.get("version") == "1.8.0":
-                pins["controller_prompt_public_candidate_version"] = "1.8.0"
+            if record.get("public_candidate_version") == "2.0.0" and definition.get("version") == "2.0.0":
+                pins["controller_prompt_public_candidate_version"] = "2.0.0"
         except (OSError, ValueError, KeyError, TypeError) as e:
             raise ConfigError("cannot load exact controller prompt policy: %s" % e)
     return allow, binaries, pins
@@ -791,6 +794,8 @@ def audit_payload(root, allow, binaries, pins, hashes, public_release=False):
                 found.append({"code": "PIN_MISMATCH", "detail": "not the pinned payload input"})
             if digest in hashes.hashes:
                 found.append({"code": "GAME_FILE_HASH", "detail": hashes.hashes[digest]})
+            if EMBEDDED_SHADERS in data:
+                found.append({"code": "GAME_SHADERS_BUILT_IN", "detail": "a private native renderer build"})
             if role in ("native", "launcher_native", "editor_native"):
                 native += role == "native"
                 n = binary_dev_paths(data)
@@ -942,6 +947,7 @@ def selftest():
                      ("k", "BINK"), ("d", "DDS"), ("b", "BMP"), ("p", "PDB")):
             check("PNG-renamed-json style magic %s" % t, has(m, "config/%s.json" % p, "BINARY_MAGIC_" + t))
         m, _ = reasons({"docs.md": b"a\0b\n"}, "nulcase")
+        check("shader pack of the native renderer", magic_type(b"R3SP\x02\0\0\0") == "GAME_SHADERS")
         check("NUL byte in text file", has(m, "docs.md", "BINARY_CONTENT"))
         m, _ = reasons({"docs.md": b"caf\xe9 latin-1\n"}, "badutf")
         check("invalid UTF-8 in text file", has(m, "docs.md", "BINARY_CONTENT"))

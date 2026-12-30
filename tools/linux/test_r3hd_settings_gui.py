@@ -66,7 +66,15 @@ class SettingsModel(unittest.TestCase):
             d = saved(home)
             self.assertTrue(ok)
             self.assertEqual((d["preset"], d.get("overrides")), ("hdplus", None))
-            self.assertEqual((d["preferences"]["dualsense_speaker"], d["preferences"]["gameplay_subtitles"]), ("on", "all"))
+            self.assertEqual(d["preferences"]["dualsense_speaker"], "on")
+            self.assertEqual(G.Model(home).chosen["gameplay_subtitles"], "all")
+            m.choose_profile("vanilla")   # D-549: they go with the profile, unless the person chose otherwise
+            self.assertEqual(m.chosen["gameplay_subtitles"], "original")
+            m.choose_profile("hdplus")
+            self.assertEqual(m.chosen["gameplay_subtitles"], "all")
+            m.set_value("gameplay_subtitles", "original")
+            m.save()
+            self.assertEqual((saved(home)["preset"], saved(home)["preferences"]["gameplay_subtitles"]), ("hdplus", "original"))
             self.assertEqual(d["preferences"]["dualsense_light"], "on")  # install default kept
 
     def test_one_correction_becomes_custom_on_that_preset(self):
@@ -90,7 +98,7 @@ class SettingsModel(unittest.TestCase):
         self.assertNotIn("Windows only", shown)
         self.assertIn("Vulkan FIFO", shown)
         self.assertTrue(shown.startswith(reg))
-        self.assertEqual(G.linux_help("discord_presence", "x"), "x Windows only: no effect on Linux yet.")
+        self.assertEqual(G.linux_help("discord_presence", "x"), "x")   # D-496: works on Linux too
         self.assertEqual(G.linux_help("combo_close", "y"), "y")
 
     def test_lx2d_custom_equal_to_hdplus_is_recognised(self):
@@ -263,7 +271,7 @@ class FirstStart(unittest.TestCase):
 
     def test_existing_settings_are_kept_or_replaced_as_setup_does(self):
         """Windows setup's "Keep my current settings": preselected when settings.json exists; another choice keeps
-        the preferences (here the LX2D speaker and subtitles)."""
+        the preferences (here the LX2D speaker); gameplay subtitles go with the profile (D-549)."""
         for choice, expect in (("keep", "hdplus"), ("vanilla", "vanilla")):
             (self.root / choice).mkdir()
             home = fresh(self.root / choice, "hdplus")
@@ -279,8 +287,8 @@ class FirstStart(unittest.TestCase):
             self.assertEqual(calls, [("pkg", None if choice == "keep" else choice)])
             d = saved(home)
             self.assertEqual(d["preset"], expect, choice)
-            self.assertEqual((d["preferences"]["dualsense_speaker"], d["preferences"]["gameplay_subtitles"]),
-                             ("on", "all"), choice)
+            self.assertEqual((d["preferences"]["dualsense_speaker"], G.Model(home).chosen["gameplay_subtitles"]),
+                             ("on", "all" if expect == "hdplus" else "original"), choice)
         self.assertFalse(G.Setup(self.home, self.fake_prepare([]), data_home=self.menu).keep)
 
     def test_refused_preparation_stays_in_setup(self):
@@ -333,6 +341,21 @@ class FirstStart(unittest.TestCase):
     def test_cancelled_setup_starts_nothing(self):
         self.assertEqual(self.main("play", setup=None), (2, [], []))
 
+    def test_settings_as_a_file(self):
+        """G6-P276: out of one home, into another; another kind of file and an outdated window change nothing."""
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "a").mkdir(), (Path(root) / "b").mkdir()
+            a, b = G.Model(fresh(Path(root) / "a", "hdplus")), G.Model(fresh(Path(root) / "b", "vanilla"))
+            a.set_value("brightness", "120")
+            self.assertTrue(a.save()[0])
+            f = Path(root) / "mine.json"
+            self.assertTrue(G.settings_file(a, f, False)[0])
+            self.assertTrue(G.settings_file(b, f, True)[0])
+            self.assertEqual((b.profile, b.chosen["brightness"]), ("hdplus", "120"))
+            f.write_text("{}")
+            self.assertFalse(G.settings_file(b, f, True)[0])
+            self.assertTrue(G.settings_file(b, a.home / "settings.json", True)[0])
+
     def test_a_ready_home_skips_setup(self):
         code, started, windows = self.main("play", prepare_result={"data": "verified"},
                                            setup=lambda: no_process("setup window"))
@@ -359,7 +382,8 @@ def _tk_usable():
         import tkinter  # noqa: F401
     except ImportError:
         return False
-    return G.os.name == "nt" or bool(G.os.environ.get("DISPLAY"))
+    import r3hd_gui_test
+    return r3hd_gui_test.allowed()
 
 
 @unittest.skipUnless(_tk_usable(), "tkinter or a display missing (the model tests above still ran)")
@@ -392,4 +416,6 @@ class WindowSmoke(unittest.TestCase):
             self.assertEqual(calls, [("pkg.bin", "hdplus")])
 
 if __name__ == "__main__":
+    import r3hd_gui_test  # D-519: windows only on a private desktop
+    r3hd_gui_test.private(__file__)
     unittest.main()

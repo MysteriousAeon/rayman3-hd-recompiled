@@ -74,6 +74,7 @@ import argparse
 import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,9 +155,13 @@ def load_registry(path: Path = REGISTRY) -> dict:
             raise Refused("REGISTRY_INVALID", f"{key}: an experimental setting is off in both fixed presets")
         if scope(s) not in SCOPES:
             raise Refused("REGISTRY_INVALID", f"{key}: scope {scope(s)!r}")
-        if scope(s) == "preference" and (s["category"] in ("mandatory", "experimental") or s["vanilla"] != s["hdplus"]
+        if scope(s) == "preference" and (s["category"] in ("mandatory", "experimental")
+                                         or (s["vanilla"] != s["hdplus"]) != (s.get("follows_profile") is True)
                                          or s.get("hdplus_candidate")):
-            raise Refused("REGISTRY_INVALID", f"{key}: a preference is adjustable and the same in every preset")
+            raise Refused("REGISTRY_INVALID", f"{key}: a preference is adjustable and the same in every preset, "
+                                               "or marked follows_profile (D-549)")
+        if "follows_profile" in s and scope(s) != "preference":
+            raise Refused("REGISTRY_INVALID", f"{key}: follows_profile is for a preference only")
         if s.get("provisional") is not None and (s["provisional"] is not True or s["category"] != "hd_correction"
                                                  or s["hdplus"] == s["vanilla"] or s.get("hdplus_candidate")):
             raise Refused("REGISTRY_INVALID", f"{key}: provisional marks an HD+ correction that differs from vanilla")
@@ -178,6 +183,10 @@ def load_registry(path: Path = REGISTRY) -> dict:
                 raise Refused("REGISTRY_INVALID", f"{key}: requires {other}={value!r}")
         if s.get("lenient_stored") is not None and (s["lenient_stored"] is not True or scope(s) != "preference"):
             raise Refused("REGISTRY_INVALID", f"{key}: lenient_stored is true for a preference only")
+    for key, value in reg.get("slower_computer", {}).items():  # G6-P284 (D-513): one step, preferences only
+        s = reg["settings"].get(key)
+        if s is None or scope(s) != "preference" or value not in s["values"]:
+            raise Refused("REGISTRY_INVALID", f"slower_computer: {key}={value!r}")
     for key, s in reg["settings"].items():  # G6-P199 (D-421): narrow_when needs both settings' values
         for other, by_value in (s.get("narrow_when") or {}).items():
             o = reg["settings"].get(other)
@@ -215,8 +224,9 @@ def load_registry(path: Path = REGISTRY) -> dict:
                                              or len(s["values"]) < 3):
             raise Refused("REGISTRY_INVALID", f"{key}: slider is true for a preference with three or more values")
     left = [s for s in reg["settings"].values() if s.get("ui") == "left_column"]
-    if sum(len(s["values"]) == 2 for s in left) > 2 or sum(len(s["values"]) > 2 for s in left) > 1:
-        raise Refused("REGISTRY_INVALID", "at most two left-column check boxes and one left-column value are supported")
+    if sum(len(s["values"]) == 2 for s in left) > 2 or sum(len(s["values"]) > 2 for s in left) > 2 \
+            or sum(s.get("slider") is True for s in left) > 1:  # G6-P295: and one drop-down (the subtitle size)
+        raise Refused("REGISTRY_INVALID", "at most two left-column check boxes, one slider and one drop-down are supported")
     if sum(s.get("ui") == "profile_radios" for s in reg["settings"].values()) > 1:
         raise Refused("REGISTRY_INVALID", "only one profile radio section is supported")
     reg["_sha256"] = hashlib.sha256(raw).hexdigest()
@@ -265,9 +275,113 @@ def check_value(reg: dict, key: str, value: str, origin: str) -> dict:
     return s
 
 
+# --- a safe start (G6-P281, D-510) ----------------------------------------------------------------------------------
+# After two starts in a row that failed because of the graphics, with the same graphics settings, the next starts use
+# the basic value of these settings. settings.json is never written: changing one of them, or a day, tries it again.
+SAFE_KEYS = ("render_scale", "msaa", "ultrawide", "frame_gen", "edge_smoothing", "picture_scaling")
+SAFE_VALUES = {"render_scale": "1"}  # "auto" follows the display; the others' basic value is Vanilla's
+SAFE_AFTER, SAFE_SECONDS, SAFE_LOOK_BACK = 2, 24 * 3600, 20
+RECORDS_SECONDS = 7 * 24 * 3600
+GRAPHICS_FAILURES = ("Graphics device lost", "Unable to create graphics provider", "Unable to create presenter",
+                     "Graphics presentation setup failed", "Unable to setup command processor",
+                     "DXGI_ERROR_DEVICE_REMOVED", "VK_ERROR_DEVICE_LOST", "D3D12 device removed")
+LOST_CARD = ("Graphics device lost", "D3D12 device removed", "DXGI_ERROR_DEVICE_REMOVED")
+# Ctrl+C, a closed console, logging off or a polite stop: somebody ended it (Windows 0xC000013A, signals 2 and 15)
+ENDED_BY_SOMEONE = (-1073741510, 0xC000013A, -2, -15, 130, 143)
+
+
+def safe_values(reg: dict) -> dict:
+    return {k: SAFE_VALUES.get(k, reg["settings"][k]["vanilla"]) for k in SAFE_KEYS if k in reg["settings"]}
+
+
+def graphics_key(values: dict) -> str:
+    return " ".join(f"{k}={values[k]}" for k in SAFE_KEYS if k in values)
+
+
+def graphics_failed(session: dict) -> bool:
+    """Did this finished session (session.json) fail because of the graphics? It names a graphics failure in its last
+    log lines, or it ended badly before the first picture was shown. An ordinary crash while playing is not one, and
+    neither is a start that somebody ended or that stopped, without crashing, before the graphics card was asked (a
+    missing file, for example): lower graphics would not help there and the message would mislead."""
+    if "exit_code" not in session or (session.get("clean_exit") and not session.get("crash_report")):
+        return False
+    log = session.get("log") if isinstance(session.get("log"), dict) else {}
+    text = "\n".join(str(x) for key in ("error_lines", "last_lines") for x in (log.get(key) or []))
+    if any(f in text for f in GRAPHICS_FAILURES):
+        return True
+    if session.get("exit_code") in ENDED_BY_SOMEONE:
+        return False
+    if session.get("platform") == "linux":  # its log has no stages; the window's pictures are made before the game runs
+        return bool(log.get("lines")) and not log.get("swapchain")
+    if log.get("last_stage") == "host_start":  # nothing about graphics yet, except when a driver crashes while it is opened
+        return bool(session.get("crash_report"))
+    return log.get("last_stage") in ("d3d12_adapter", "swapchain_created")
+
+
+def safe_start(reg: dict, values: dict, sessions: Path, now: float = None) -> dict:
+    """{"key", "active"}: whether this start uses the basic graphics. Anything unreadable means no."""
+    out = {"key": graphics_key(values), "active": False}
+    safe = safe_values(reg)
+    if all(values.get(k) == v for k, v in safe.items()):
+        return out  # nothing left to lower
+    now = time.time() if now is None else now
+    failures = 0
+    try:
+        records = sorted((d / "session.json" for d in Path(sessions).iterdir()), reverse=True)
+    except OSError:
+        return out
+    for f in records[:SAFE_LOOK_BACK]:
+        try:
+            s = json.loads(f.read_text(encoding="utf-8-sig"))
+            old = now - f.stat().st_mtime > SAFE_SECONDS
+        except (OSError, ValueError):
+            continue
+        mark = s.get("safe_graphics") if isinstance(s, dict) else None
+        if not isinstance(mark, dict) or s.get("record") == "launcher_only":
+            continue
+        if mark.get("key") != out["key"] or (old and not failures):
+            break
+        if mark.get("active"):
+            continue  # a start with basic graphics says nothing about the person's own settings
+        if not graphics_failed(s):
+            break
+        failures += 1
+        if failures >= SAFE_AFTER:
+            out["active"] = True
+            break
+    return out
+
+
+def gpu_records(sessions: Path, now: float = None) -> bool:
+    """G6-P311 (D-540): did one of the last sessions of this week lose the graphics card? Then Windows keeps records of
+    what the card was doing (D3D12 "device removed extended data"); they cost a little speed, so nobody else has them."""
+    now = time.time() if now is None else now
+    try:
+        records = sorted((d / "session.json" for d in Path(sessions).iterdir()), reverse=True)
+    except OSError:
+        return False
+    for f in records[:SAFE_LOOK_BACK]:
+        try:
+            if now - f.stat().st_mtime > RECORDS_SECONDS:
+                return False
+            log = json.loads(f.read_text(encoding="utf-8-sig")).get("log")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(log, dict) and any(m in str(x) for k in ("error_lines", "last_lines") for x in (log.get(k) or []) for m in LOST_CARD):
+            return True
+    return False
+
+
 def resolve(reg: dict, preset: str = None, settings: dict = None, explicit: dict = None,
-            key_layout: str = None, keymap: dict = None, padmap: dict = None) -> dict:
+            key_layout: str = None, keymap: dict = None, padmap: dict = None, sessions: Path = None) -> dict:
     out = resolve_presets(reg, preset, settings, explicit)
+    if sessions is not None:
+        out["safe_graphics"] = safe_start(reg, out["values"], sessions)
+        out["gpu_records"] = gpu_records(sessions)
+        if out["safe_graphics"]["active"]:
+            out["values"].update({k: v for k, v in safe_values(reg).items() if k not in (explicit or {})})
+            out["warnings"].append("graphics: the game failed twice with your graphics settings, so this start uses basic "
+                                   "graphics. Your settings are kept; change a graphics setting to use them again.")
     if "frame_rate_limit" in out["values"] and "frame_gen" in out["values"]:
         out["frame_rate"] = frame_rate_plan(out["values"]["frame_rate_limit"], out["values"]["frame_gen"])
         if out["frame_rate"]["adjusted"]:
@@ -801,7 +915,8 @@ def make_settings(reg: dict, preset: str, base: str = None, pairs=None, allow_ex
                   keep_preferences=None, keyboard=None, controller=None) -> dict:
     """A settings file for a preset (M30, D-067). Preference pairs go to "preferences" in every preset, the other
     pairs to the custom overrides; keep_preferences (the current file's) are carried over unless a pair names them;
-    a preference equal to its default is not stored unless preserve_default records an explicit choice.
+    a preference equal to its default is not stored unless preserve_default records an explicit choice. The default is
+    the profile's own (D-549: gameplay subtitles are on with HD+), so an Off under HD+ is stored.
     M32: keyboard is a section
     from keyboard_section (or a kept one); the default layout without changes is not stored. D-115: controller is a
     section from controller_section (or a kept one); the original controls are not stored, and only a file that holds
@@ -815,9 +930,10 @@ def make_settings(reg: dict, preset: str, base: str = None, pairs=None, allow_ex
             prefs[key] = value
         else:
             overrides[key] = value
+    column = (base or "vanilla") if preset == "custom" else preset
     for key in list(prefs):
         check_value(reg, key, prefs[key], "write")
-        if prefs[key] == reg["settings"][key]["vanilla"] and not reg["settings"][key].get("preserve_default"):
+        if prefs[key] == reg["settings"][key].get(column) and not reg["settings"][key].get("preserve_default"):
             del prefs[key]
     data = {"schema": SETTINGS_SCHEMA, "preset": preset}
     if preset == "custom":
@@ -850,6 +966,7 @@ def main() -> int:
     r.add_argument("--preset")
     r.add_argument("--settings", type=Path)
     r.add_argument("--explicit", nargs="*", default=[])
+    r.add_argument("--sessions", type=Path, help="D-510: the play sessions; two failed starts give basic graphics")
     r.add_argument("--key-layout", help="M32: a keyboard layout for this launch (the saved keys are not used)")
     w = sub.add_parser("write")
     w.add_argument("file", type=Path)
@@ -893,7 +1010,7 @@ def main() -> int:
             print(f"R3HD_SETTINGS WRITTEN {a.file} preset={data['preset']}", file=sys.stderr)
             return 0
         settings = load_settings_file(a.settings) if a.settings else None
-        out = resolve(reg, a.preset, settings, parse_pairs(a.explicit, reg, "launcher"), a.key_layout)
+        out = resolve(reg, a.preset, settings, parse_pairs(a.explicit, reg, "launcher"), a.key_layout, sessions=a.sessions)
     except Refused as e:
         print(json.dumps({"result": "refused", "code": e.code, "detail": e.detail}))
         print(f"R3HD_SETTINGS REFUSED {e.code}: {e.detail}", file=sys.stderr)

@@ -1,0 +1,48 @@
+{
+ "schema": 1,
+ "note": "G6-P338: how the graphics file (shader pack) of the native renderer is made on the player's computer. recipe: make_shader_pack.py --recipe. packs: what must come out for each release of config/intake/known_releases.json; hashes and sizes only, a pack itself holds parts of the game and is never published. dxc: the only program that a setup package carries for it. dxil.dll is not needed for SPIR-V and stays away (it has other licence terms).",
+ "recipe": "22f55997b0a1b58e40419faadfbe15a4",
+ "packs": {
+  "x360-xbla-5841123F-v1": {
+   "size": 1126204,
+   "sha256": "4708c4f82482134b29de9195aedd2e6b7a4757d23fb3a19af5db29813ef9db8c"
+  }
+ },
+ "dxc": {
+  "name": "DirectX Shader Compiler 1.8.2407.7",
+  "repository": "https://github.com/renderbag/dxc-bin",
+  "commit": "781065589d5dba23598b746b3d2e457e985b1442",
+  "source": "https://github.com/microsoft/DirectXShaderCompiler",
+  "license": "LLVM Release License (NCSA); SPIRV-Tools in it: Apache-2.0",
+  "systems": {
+   "windows-x86_64": [
+    {
+     "name": "dxc.exe",
+     "from": "bin/x64/dxc.exe",
+     "size": 1205792,
+     "sha256": "a0ea17e77bca8eaf8d5da7758c9821db478c066d5ebcc6cdc5ca20f838200b5a"
+    },
+    {
+     "name": "dxcompiler.dll",
+     "from": "bin/x64/dxcompiler.dll",
+     "size": 17972656,
+     "sha256": "1220478c87af97551d2342906c5a08d888ee9fa26f6f99b6072d674801f492d1"
+    }
+   ],
+   "linux-x86_64": [
+    {
+     "name": "dxc",
+     "from": "bin/x64/dxc-linux",
+     "size": 844656,
+     "sha256": "e48ba27c7e989726d1219b0b900b15eb1b99b669faa3905da3ffba46c52306a9"
+    },
+    {
+     "name": "libdxcompiler.so",
+     "from": "lib/x64/libdxcompiler.so",
+     "size": 29506424,
+     "sha256": "da5e0cdfaabcc004b6e29231eec565249835412ad33654e074623d707b5ede11"
+    }
+   ]
+  }
+ }
+}

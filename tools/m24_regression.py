@@ -43,9 +43,12 @@ check(all(word not in header for word in ("WriteProcessMemory", "ReadProcessMemo
                                            "Sleep(", "SetEvent", "WaitForSingleObject", "SuspendThread")),
       "the header reads no guest memory, writes none and waits on nothing")
 check("static_assert(sizeof(Record) == 24" in header, "record layout asserted")
-check(header.count("REXLOG_INFO(") == 1 and 'REXLOG_INFO("M24 gpu_bound waits={} total_ms={} longest_ms={} span_ms={}"' in header,
-      "the one always-on output is the M24 gpu_bound log line")
-body = header[header.index("inline void FenceWaited"):header.index("// Pad state and vibration")]
+check(header.count("REXLOG_INFO(") == 2 and 'REXLOG_INFO("M24 gpu_bound waits={} total_ms={} longest_ms={} span_ms={}"' in header,
+      "the always-on outputs are the M24 gpu_bound log line and the first press of each button")
+press = header[header.index("inline void FirstPress"):header.index("// Pad state and vibration")]
+check(press.count("REXLOG_INFO(") == 1 and "seen.fetch_or(now)" in press and "if (now & ~before) REXLOG_INFO(" in press,
+      "G6-P297: a button is written once in a session, so at most 18 lines")
+body = header[header.index("inline void FenceWaited"):header.index("inline void FirstPress")]
 check("if (us < kFenceSlowUs) return;" in body and "if (Now() - b.last < Frequency()) return;" in body,
       "gpu_bound: only waits of kFenceSlowUs or more count, logged one second after the last")
 

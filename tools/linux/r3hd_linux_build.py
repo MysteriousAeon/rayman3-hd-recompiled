@@ -134,6 +134,21 @@ SDK_PRESET = "linux-amd64"  # The SDK's own Linux preset: Clang, Ninja Multi-Con
 SDK_CLANG_REQUIREMENT = "ReXGlue requires the Clang compiler"
 
 
+def older_systems(out):
+    """(flags for C, libraries for the C++ linker) that let the programs run from glibc 2.35 and GCC 12's C++ library on
+    (Ubuntu 22.04, Linux Mint 21, Debian 12), though they are built on Ubuntu 24.04 (D-488). The few newer functions are linked
+    in, private to each file; tools/portability/older_linux. The LGPL libraries get no code of ours, only the old fmod."""
+    here, to = ROOT / "tools/portability/older_linux", out / "older"
+    to.mkdir(parents=True, exist_ok=True)
+    common = ["-O2", "-fPIC", "-march=x86-64-v2", f"-ffile-prefix-map={ROOT}=.", "-c"]
+    sh(["clang++", "-std=c++23", *common, here / "older_stdcxx.cpp", "-o", to / "older_stdcxx.o"], out / "older.log")
+    sh(["clang", "-fno-builtin", "-D_GNU_SOURCE", *common, here / "older_libc.c", "-o", to / "older_libc.o"], out / "older.log")
+    library = to / "libr3hd_older.a"
+    library.unlink(missing_ok=True)
+    sh(["ar", "rcsD", library, to / "older_stdcxx.o", to / "older_libc.o"], out / "older.log")
+    return f" -include {here / 'older_math.h'}", f"-DCMAKE_CXX_STANDARD_LIBRARIES={library} -Wl,--exclude-libs,{library.name} -lm"
+
+
 def build_sdk(out, jobs):
     """Configure, build and install the patched SDK exactly as its supported preset does (Clang only).
 
@@ -146,7 +161,8 @@ def build_sdk(out, jobs):
     build, prefix = SDK / f"out/build/{SDK_PRESET}", SDK / f"out/install/{SDK_PRESET}"
     flags = f"-march=x86-64-v2 -ffile-prefix-map={ROOT}=."
     result = {"preset": SDK_PRESET, "compiler": "clang", "config": "Release"}
-    rc, text = sh(["cmake", "--preset", SDK_PRESET, f"-DCMAKE_C_FLAGS={flags}", f"-DCMAKE_CXX_FLAGS={flags}"], log,
+    c_flags, libraries = older_systems(out)
+    rc, text = sh(["cmake", "--preset", SDK_PRESET, f"-DCMAKE_C_FLAGS={flags}{c_flags}", f"-DCMAKE_CXX_FLAGS={flags}", libraries], log,
                   cwd=SDK, check=False)
     result["configure_exit"] = rc
     if rc:
@@ -372,7 +388,7 @@ def build_game(out, tree, jobs):
     flags = f"-march=x86-64-v2 -ffile-prefix-map={ROOT}=."
     rc, text = sh(["cmake", "-S", ROOT / "tools/linux/game", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                    "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++", f"-DCMAKE_C_FLAGS={flags}",
-                   f"-DCMAKE_CXX_FLAGS={flags}", f"-DCMAKE_PREFIX_PATH={prefix}", f"-DR3HD_TREE={tree}"], log,
+                   f"-DCMAKE_CXX_FLAGS={flags}", f"-DCMAKE_PREFIX_PATH={prefix}", f"-DR3HD_TREE={tree}", older_systems(out)[1]], log,
                   check=False)
     result["configure_exit"] = rc
     if rc:

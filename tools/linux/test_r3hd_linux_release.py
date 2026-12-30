@@ -247,7 +247,23 @@ class ReleaseTest(unittest.TestCase):
                     if n not in P.BINARIES and n not in ('Play.sh', 'Settings.sh', 'payload.json', 'portable.json')}
         with patch.object(P, 'definition_files', return_value=({'version': '1.1.0'}, expected)), \
              patch.object(P, 'key_hits', return_value=P.KEY_BOUNDARY):
-            self.assertFalse(P.check(self.input)['publishable'])
+            # D-547: today's private packages also carry RecompLauncher's two files; the v1.1.0 package of this fixture did not.
+            now = {**self.files, P.portable_zip.RECOMPLAUNCHER: P.portable_zip.RECOMPLAUNCHER_SOURCE.read_bytes().replace(b'\r\n', b'\n'),
+                   P.portable_zip.RECOMPLAUNCHER_LINUX: P.recomplauncher_script()}
+            portable, payload = (R.strict(now.pop(n)) for n in ('portable.json', 'payload.json'))
+            private = self.root / 'private.tar.gz'
+
+            def package(glibc):
+                files = {**now, 'payload.json': P.encoded({**payload, 'requires': {**payload['requires'], 'glibc': glibc}})}
+                files['portable.json'] = P.encoded({**portable, 'files': R.inventory(files)})
+                private.write_bytes(R.pack(files))
+                return P.check(private)
+
+            self.assertFalse(package('2.35')['publishable'])
+            with self.assertRaisesRegex(ValueError, 'promises glibc'):
+                package('2.38')
+            with self.assertRaisesRegex(ValueError, 'Unexpected package contents'):
+                P.check(self.input)
             public = self.root / 'public.tar.gz'
             public.write_bytes(R.pack(R.promoted(self.files, self.lock)))
             with self.assertRaises(ValueError):

@@ -116,9 +116,9 @@ reg = json.loads(read(ROOT / "config/settings/registry.json"))
 s = reg["settings"].get("gameplay_subtitles", {})
 check(s.get("category") == "enhancement" and s.get("scope") == "preference" and s.get("values") == ["original", "all"],
       "registry (D-090): a preference, original | all")
-check(s.get("vanilla") == "original" and s.get("hdplus") == "original", "registry: off by default in Vanilla and HD+")
+check(s.get("vanilla") == "original" and s.get("hdplus") == "all" and s.get("follows_profile") is True, "registry: off with Vanilla, on with HD+ (D-549)")
 check("ui" not in s and s.get("group") == "corrections" and s.get("launcher") == "GameplaySubtitles"
-      and s.get("decision") == "D-081, D-090", "registry: shown under Corrections; -GameplaySubtitles; D-081, D-090")
+      and s.get("decision") == "D-081, D-090, D-549", "registry: shown under Corrections; -GameplaySubtitles; its decisions")
 play = read(TOOLS / "play.ps1")
 check("[ValidateSet('original', 'all')][string]$GameplaySubtitles = 'original'," in play, "play.ps1: parameter, default original")
 check(play.count("$env:R3HD_GAMEPLAY_SUBTITLES = $GameplaySubtitles") == 1
@@ -129,7 +129,9 @@ import r3hd_settings as rs  # noqa: E402
 
 r = rs.load_registry()
 check(rs.resolve(r, preset="vanilla")["values"]["gameplay_subtitles"] == "original", "resolve: vanilla original")
-check(rs.resolve(r, preset="hdplus")["values"]["gameplay_subtitles"] == "original", "resolve: hdplus original")
+check(rs.resolve(r, preset="hdplus")["values"]["gameplay_subtitles"] == "all", "resolve: hdplus all (D-549)")
+check(rs.resolve(r, settings={"schema": 3, "preset": "hdplus", "preferences": {"gameplay_subtitles": "original"}})
+      ["values"]["gameplay_subtitles"] == "original", "resolve (D-549): HD+ with the preference off")
 check(rs.resolve(r, settings={"schema": 3, "preset": "hdplus", "preferences": {"gameplay_subtitles": "all"}})
       ["values"]["gameplay_subtitles"] == "all", "resolve (D-090): HD+ with the preference on")
 check(rs.resolve(r, settings={"schema": 1, "preset": "custom", "allow_experimental": True,

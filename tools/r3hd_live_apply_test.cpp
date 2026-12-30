@@ -25,11 +25,18 @@ static void Dump() {
   for (const Row& r : kRows) std::printf("ROW\t%s\t%s\t%d\n", r.key, r.env, int(r.when));
   for (const Area& a : {Area{2560, 1400, 16, 39, 1.0}, Area{1920, 1040, 16, 39, 1.0}, Area{3840, 2100, 20, 50, 1.5},
                         Area{1366, 728, 16, 39, 1.0}, Area{1024, 560, 16, 39, 1.25}, Area{0, 0, 0, 0, 1.0}})
-    for (const char* s : {"auto", "1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440", "2560x1600"}) {
+    for (const char* s : {"auto", "1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440", "2560x1600",
+                          "1720x720", "2560x720", "2560x1080", "3440x1440"}) {
       const Size w = WindowSize(s, a);
       std::printf("WINDOW\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%d\n", a.width, a.height, a.frame_width, a.frame_height,
                   int(a.scale * 96), s, w.width, w.height);
     }
+  for (const Size& s : {Size{0, 0}, Size{1280, 720}, Size{1280, 800}, Size{1600, 900}, Size{1720, 720}, Size{1920, 1080},
+                        Size{1920, 1200}, Size{2560, 720}, Size{2560, 1080}, Size{2560, 1440}, Size{3440, 1440},
+                        Size{3840, 1080}, Size{3840, 2160}, Size{5120, 1440}, Size{5120, 2160}, Size{900, 1400}})
+    for (const char* setting : {"auto", "1", "1.5", "2", "3"})
+      for (int wide = 0; wide < 2; ++wide)
+        std::printf("SCALE\t%d\t%d\t%s\t%d\t%s\n", s.width, s.height, setting, wide, DrawScale(setting, wide, s).c_str());
 }
 
 int main(int argc, char** argv) {
@@ -78,6 +85,17 @@ int main(int argc, char** argv) {
   CHECK(StatusOf("frame_rate_limit", record).state == State::kWaiting);
   r3hd_live::Env("R3HD_EXP_NATIVE_FPS");
   CHECK(StatusOf("frame_rate_limit", record).state == State::kApplied);
+  // G6-P243: the renderer's report in the words of the request, and the state of the resolution's own request.
+  CHECK(DrawScaleNow(0).empty() && DrawScaleNow(3u << 16 | 3) == "1.5" && DrawScaleNow(2u << 16 | 2) == "1x1");
+  CHECK(DrawScaleNow(6u << 16 | 4) == "3x2" && DrawScaleNow(8u << 16 | 6) == "4x3");
+  record["render_scale"] = {State::kApplied, ""};
+  CHECK(StatusOf("render_scale", record).state == State::kApplied);
+  r3hd_live::Change({{kDrawScaleEnv, "3x3"}});
+  CHECK(StatusOf("render_scale", record).state == State::kWaiting);
+  r3hd_live::Env(kDrawScaleEnv);
+  CHECK(StatusOf("render_scale", record).state == State::kApplied);
+  r3hd_live::Fail(kDrawScaleEnv, "memory");
+  CHECK(StatusOf("render_scale", record).state == State::kFailed && StatusOf("render_scale", record).reason == "memory");
   // "Applied" is not "generating": each state that a person can see has its own text; an unusable setting keeps its own.
   for (const char* name : {"active", "uneven", "display_pause", "display_limit", "gpu_pause", "failed"})
     CHECK(FrameGenText({State::kApplied, name}) && FrameGenText({State::kUnchanged, name}) && !FrameGenText({State::kFailed, name}));

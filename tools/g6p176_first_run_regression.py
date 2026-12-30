@@ -43,9 +43,13 @@ class FreshDefault(unittest.TestCase):
     def test_fresh_hdplus_turns_gameplay_subtitles_on_through_the_resolver(self):
         hd = engine.settings_from_args("hdplus", None, (), False, fresh=True)
         van = engine.settings_from_args("vanilla", None, (), False, fresh=True)
-        self.assertEqual((hd["preset"], hd["preferences"].get("gameplay_subtitles")), ("hdplus", "all"))
+        self.assertEqual((hd["preset"], engine.presets.resolve(self.reg, settings=hd)["values"]["gameplay_subtitles"]), ("hdplus", "all"))
         self.assertEqual(van["preset"], "vanilla")
-        self.assertNotEqual(van.get("preferences", {}).get("gameplay_subtitles"), "all")
+        self.assertEqual(engine.presets.resolve(self.reg, settings=van)["values"]["gameplay_subtitles"], "original")
+        # D-549: an older HD+ file without the choice has them on; a stored Off stays off
+        for stored, want in (({}, "all"), ({"gameplay_subtitles": "original"}, "original")):
+            file = {"schema": 3, "preset": "hdplus", "preferences": stored}
+            self.assertEqual(engine.presets.resolve(self.reg, settings=file)["values"]["gameplay_subtitles"], want)
         out = engine.presets.resolve(self.reg, settings=hd)
         for key, s in self.reg["settings"].items():
             if engine.presets.scope(s) == "preset":

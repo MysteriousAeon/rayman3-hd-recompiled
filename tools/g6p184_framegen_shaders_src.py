@@ -46,8 +46,10 @@ float RgbToLuma(float3 c) {
 void LumaDownsampleInitCS(uint3 dtid : SV_DispatchThreadID) {
   if (dtid.x >= dst_w || dtid.y >= dst_h) return;
   float2 uv = (float2(dtid.xy) + 0.5) / float2(dst_w, dst_h);
-  float l0 = RgbToLuma(g_src_rgba0.SampleLevel(g_linear_clamp, uv, 0).rgb);
-  float l1 = RgbToLuma(g_src_rgba1.SampleLevel(g_linear_clamp, uv, 0).rgb);
+  float4 c0 = g_src_rgba0.SampleLevel(g_linear_clamp, uv, 0);
+  float4 c1 = g_src_rgba1.SampleLevel(g_linear_clamp, uv, 0);
+  float l0 = RgbToLuma(c0.rgb);
+  float l1 = RgbToLuma(c1.rgb);
   g_out_luma0[dtid.xy] = l0;
   g_out_luma1[dtid.xy] = l1;
   if ((dtid.x & 3) == 0 && (dtid.y & 3) == 0) {
@@ -55,6 +57,7 @@ void LumaDownsampleInitCS(uint3 dtid : SV_DispatchThreadID) {
     InterlockedAdd(g_out_stats[0], uint(round(ad * 255.0)));
     InterlockedAdd(g_out_stats[1], 1u);
     if (ad > 0.12) InterlockedAdd(g_out_stats[2], 1u);
+    if (min(c0.a, c1.a) > 0.5) InterlockedAdd(g_out_stats[3], 1u);
   }
 }
 
@@ -184,6 +187,22 @@ void FlowSmoothCS(uint3 dtid : SV_DispatchThreadID) {
   g_out_mv[dtid.xy] = best_v;
 }
 
+// G6-P245: the middle between a colour of each picture. With the HUD known, a colour counts only when the HUD covers its
+// place as much as the pixel being made: nothing is taken from under the HUD, and the world behind a clear panel moves.
+float4 Blend(float4 a, float4 b, bool hud_known, float hud, out float err) {
+  bool bad_a = hud_known && abs(a.a - hud) > 0.1, bad_b = hud_known && abs(b.a - hud) > 0.1;
+  err = length(a.rgb - b.rgb);
+  if (bad_a && bad_b) {
+    err = 1.0;
+    return b;
+  }
+  if (bad_a || bad_b) {
+    err = 0.1;
+    return bad_a ? b : a;
+  }
+  return 0.5 * (a + b);
+}
+
 [numthreads(8, 8, 1)]
 void SynthesizeMidpointCS(uint3 dtid : SV_DispatchThreadID) {
   if (dtid.x >= full_w || dtid.y >= full_h) return;
@@ -212,6 +231,16 @@ void SynthesizeMidpointCS(uint3 dtid : SV_DispatchThreadID) {
   float high_frac = float(high_cnt) / float(sample_cnt);
   if (global_mad > cut_threshold && high_frac > 0.65) {
     if (record_sample) InterlockedAdd(g_qual_stats[2], 1u);
+    g_out_rgba[dtid.xy] = c1_static;
+    return;
+  }
+
+  // G6-P245: alpha is the title's HUD (rex/r3hd_hud_mask.h): 0 none, 1/3 lightly over the world, 2/3 and 1 HUD; 1 all
+  // over a picture when that is not known. The HUD is shown as in the newer picture: never moved, never blended.
+  bool hud_known = g_cut_stats[3] * 2 < sample_cnt;
+  float hud = hud_known ? max(c0_static.a, c1_static.a) : 0.0;
+  if (hud > 0.5) {
+    if (record_sample) InterlockedAdd(g_qual_stats[1], 1u);
     g_out_rgba[dtid.xy] = c1_static;
     return;
   }
@@ -247,38 +276,43 @@ void SynthesizeMidpointCS(uint3 dtid : SV_DispatchThreadID) {
   float2 b_at_1 = g_mv_bwd.SampleLevel(g_linear_clamp, uv1, 0) * mv_scale;
   float fb_inconsistency = length(f_at_0 + b_at_1);
 
-  float4 w0 = g_src_rgba0.SampleLevel(g_linear_clamp, uv0, 0);
-  float4 w1 = g_src_rgba1.SampleLevel(g_linear_clamp, uv1, 0);
-  float color_err = length(w0.rgb - w1.rgb);
+  float color_err, err_f, err_b;
+  float4 mid = Blend(g_src_rgba0.SampleLevel(g_linear_clamp, uv0, 0), g_src_rgba1.SampleLevel(g_linear_clamp, uv1, 0),
+                     hud_known, hud, color_err);
 
   float2 uv0_f = clamp(uv - 0.5 * mv_fwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
   float2 uv1_f = clamp(uv + 0.5 * mv_fwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
   float4 w0_f = g_src_rgba0.SampleLevel(g_linear_clamp, uv0_f, 0);
-  float4 w1_f = g_src_rgba1.SampleLevel(g_linear_clamp, uv1_f, 0);
-  float err_f = length(w0_f.rgb - w1_f.rgb);
+  float4 mid_f = Blend(w0_f, g_src_rgba1.SampleLevel(g_linear_clamp, uv1_f, 0), hud_known, hud, err_f);
 
   float2 uv0_b = clamp(uv + 0.5 * mv_bwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
   float2 uv1_b = clamp(uv - 0.5 * mv_bwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
-  float4 w0_b = g_src_rgba0.SampleLevel(g_linear_clamp, uv0_b, 0);
   float4 w1_b = g_src_rgba1.SampleLevel(g_linear_clamp, uv1_b, 0);
-  float err_b = length(w0_b.rgb - w1_b.rgb);
+  float4 mid_b = Blend(g_src_rgba0.SampleLevel(g_linear_clamp, uv0_b, 0), w1_b, hud_known, hud, err_b);
 
   float4 out_col;
   if (fb_inconsistency < 2.5 && color_err <= err_f + 0.02 && color_err <= err_b + 0.02) {
-    out_col = 0.5 * (w0 + w1);
+    out_col = mid;
   } else if (err_f < err_b) {
-    out_col = (err_f < 0.25) ? 0.5 * (w0_f + w1_f) : w0_f;
+    out_col = (err_f < 0.25) ? mid_f : w0_f;
   } else {
-    out_col = (err_b < 0.25) ? 0.5 * (w0_b + w1_b) : w1_b;
+    out_col = (err_b < 0.25) ? mid_b : w1_b;
   }
 
   float best_err = min(color_err, min(err_f, err_b));
   bool hard_fallback = (best_err > 0.22) || (best_err > 0.12 && fb_inconsistency > 2.5);
-  if (hard_fallback) {
+  // G6-P246: where no movement fits (a spinning or flashing thing), the pictures are still moved, never shown at the old
+  // place: their middle, or the newer one alone where they differ strongly. Pixels left unmoved gave such things ragged edges.
+  // Not without a known HUD (movies): there it would pull lines that stand still along with the picture behind them.
+  float4 moved = g_src_rgba1.SampleLevel(g_linear_clamp, uv1, 0);
+  if (!hud_known || abs(moved.a - hud) > 0.1) moved = c1_static;
+  if (hard_fallback && !hud_known) {
     out_col = c1_static;
+  } else if (hard_fallback) {
+    out_col = lerp(0.5 * (moved + g_src_rgba0.SampleLevel(g_linear_clamp, uv0, 0)), moved, smoothstep(0.3, 0.6, color_err));
   } else if (fb_inconsistency > 1.8 && best_err > 0.10) {
     float alpha = smoothstep(0.10, 0.22, best_err);
-    out_col = lerp(out_col, c1_static, alpha);
+    out_col = lerp(out_col, moved, alpha);
   }
 
   if (record_sample) {

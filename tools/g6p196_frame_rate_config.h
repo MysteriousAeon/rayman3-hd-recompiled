@@ -23,7 +23,9 @@
 // Unlimited-source frame generation is not supported.
 #pragma once
 
+#include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -138,5 +140,34 @@ inline HybridSelection SelectHybridOutputFromEnv() {
   const RateEnv env;
   return SelectHybridOutput(env.fg.c_str(), env.output.c_str(), env.fps.c_str(), env.mode.c_str());
 }
+
+// G6-P296 (D-526): Frame Generation needs pictures of its own at the size the game renders at. When the card has no room for them after a
+// change of the resolution, the game goes on without generated frames and it is tried again: at once for another size, for the same size
+// after 5 s, then 10, 20, 40, and every 60 s. Both renderers.
+class Room {
+ public:
+  using Clock = std::chrono::steady_clock;
+  // May the pictures be made now?
+  bool Try(uint32_t w, uint32_t h, Clock::time_point now) const { return !w_ || w != w_ || h != h_ || now >= next_; }
+  void Failed(uint32_t w, uint32_t h, Clock::time_point now) {
+    wait_ = w == w_ && h == h_ ? std::min(wait_ * 2, 60) : 5;
+    w_ = w, h_ = h;
+    next_ = now + std::chrono::seconds(wait_);
+  }
+  void Made() { *this = {}; }
+  // For tests: R3HD_TEST_FRAMEGEN_NO_ROOM=n lets the first n tries of this run fail.
+  static bool Refused() {
+    static int left = [] {
+      const char* n = std::getenv("R3HD_TEST_FRAMEGEN_NO_ROOM");
+      return n ? std::atoi(n) : 0;
+    }();
+    return left > 0 && left-- > 0;
+  }
+
+ private:
+  uint32_t w_ = 0, h_ = 0;
+  int wait_ = 0;
+  Clock::time_point next_{};
+};
 
 }  // namespace r3hd_rate

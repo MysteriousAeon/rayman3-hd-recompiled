@@ -25,9 +25,13 @@
 // (D-143, where the title ignores the right stick); menus, pause, scenes before the first swap get the stick
 // unchanged. The vertical axis is never modulated: the title moves the camera height only on a sustained push (E-315).
 //
+// Inverted camera (G6-P258, D-479): the horizontal axis, the vertical axis or both change sign where the stick moves the
+// camera: the guest right stick in gameplay, and the guest left stick in Look Mode. Never in menus, pause or movement.
+//
 // Configuration (play.ps1 sets these from the Settings; absent = default; anything else than a plain integer in range
 // = default and the start-up line says state=invalid): R3HD_PAD_LEFT_DEADZONE / R3HD_PAD_RIGHT_DEADZONE = 5 .. 60
-// (percent, default 30), R3HD_PAD_CAMERA = 20 .. 100 (percent, default 100). Read once per process.
+// (percent, default 30), R3HD_PAD_CAMERA = 20 .. 100 (percent, default 100),
+// R3HD_PAD_INVERT = off | horizontal | vertical | both (default off).
 #pragma once
 
 #include <atomic>
@@ -37,6 +41,7 @@
 #include <mutex>
 #include <string>
 #include "r3hd_live.h"  // G6-P221 (D-450): follows a live change; the launch value without one
+#include "r3hd_mouse.h"  // D-138 / D-145: gameplay and Look Mode, read-only facts of the title
 
 namespace r3hd_padtune {
 
@@ -83,27 +88,44 @@ inline int Percent(const char* text, int min, int max, int fallback, bool* bad) 
 
 struct Config {
   int left = kDefaultDeadzone, right = kDefaultDeadzone, camera = kDefaultCamera;  // percent
+  bool invert_x = false, invert_y = false;
   State state = State::kDefault;
 
-  static Config Parse(const char* left, const char* right, const char* camera) {
+  static Config Parse(const char* left, const char* right, const char* camera, const char* invert = nullptr) {
     Config c;
     bool bad = false;
     c.left = Percent(left, kMinDeadzone, kMaxDeadzone, kDefaultDeadzone, &bad);
     c.right = Percent(right, kMinDeadzone, kMaxDeadzone, kDefaultDeadzone, &bad);
     c.camera = Percent(camera, kMinCamera, kMaxCamera, kDefaultCamera, &bad);
-    const bool custom = c.left != kDefaultDeadzone || c.right != kDefaultDeadzone || c.camera != kDefaultCamera;
+    const std::string turned = invert ? invert : "";
+    c.invert_x = turned == "horizontal" || turned == "both";
+    c.invert_y = turned == "vertical" || turned == "both";
+    bad = bad || !(c.invert_x || c.invert_y || turned.empty() || turned == "off");
+    const bool custom = !c.Default();
     c.state = bad ? State::kInvalid : custom ? State::kCustom : State::kDefault;  // a bad value is its default
     return c;
   }
-  bool Default() const { return left == kDefaultDeadzone && right == kDefaultDeadzone && camera == kDefaultCamera; }
+  bool Default() const {
+    return left == kDefaultDeadzone && right == kDefaultDeadzone && camera == kDefaultCamera && !invert_x && !invert_y;
+  }
+
+  // The camera's axes with the other sign: of the guest right stick in gameplay, of the left one in Look Mode.
+  void Invert(int16_t& lx, int16_t& ly, int16_t& rx, int16_t& ry, bool gameplay, bool look) const {
+    if (!gameplay) return;
+    int16_t& x = look ? lx : rx;
+    int16_t& y = look ? ly : ry;
+    if (invert_x) x = int16_t(x == -32768 ? kFull : -x);
+    if (invert_y) y = int16_t(y == -32768 ? kFull : -y);
+  }
 
   // The PHYSICAL sticks' zones on the GUEST sticks' values: sticks_swapped = the D-116 map gave the guest's left stick
-  // the physical right stick (and the right the left).
+  // the physical right stick (and the right the left). Then the inverted camera.
   void ApplyDeadzones(int16_t& lx, int16_t& ly, int16_t& rx, int16_t& ry, bool sticks_swapped) const {
     const int guest_left = RawFromPercent(sticks_swapped ? right : left);
     const int guest_right = RawFromPercent(sticks_swapped ? left : right);
     lx = Axis(lx, guest_left), ly = Axis(ly, guest_left);
     rx = Axis(rx, guest_right), ry = Axis(ry, guest_right);
+    Invert(lx, ly, rx, ry, r3hd_mouse::Gameplay(r3hd_mouse::Context()), r3hd_mouse::LookMode());
   }
 };
 
@@ -182,7 +204,8 @@ class CameraTurn {
 
 inline std::string Describe(const Config& c) {
   return "left_deadzone=" + std::to_string(c.left) + " right_deadzone=" + std::to_string(c.right) +
-         " camera=" + std::to_string(c.camera);
+         " camera=" + std::to_string(c.camera) +
+         (c.invert_x && c.invert_y ? " invert=both" : c.invert_x ? " invert=horizontal" : c.invert_y ? " invert=vertical" : "");
 }
 
 // The configuration in force: the launch one, or the one chosen while the game runs (G6-P221).
@@ -192,7 +215,8 @@ inline const Config& Get() {
     const r3hd_live::Value left = r3hd_live::Env("R3HD_PAD_LEFT_DEADZONE");
     const r3hd_live::Value right = r3hd_live::Env("R3HD_PAD_RIGHT_DEADZONE");
     const r3hd_live::Value camera = r3hd_live::Env("R3HD_PAD_CAMERA");
-    return Config::Parse(left.c_str(), right.c_str(), camera.c_str());
+    const r3hd_live::Value invert = r3hd_live::Env("R3HD_PAD_INVERT");
+    return Config::Parse(left.c_str(), right.c_str(), camera.c_str(), invert.c_str());
   });
 }
 

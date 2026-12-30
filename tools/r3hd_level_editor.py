@@ -22,28 +22,34 @@ G6-P35 (D-291): advisory ground readout and snap-to-ground preview from the stat
 and advisory warnings after the compiler's verdict. None of it changes what the compiler accepts.
 """
 import argparse
+import copy
 import math
 import os
 import sys
+import tempfile
+import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import r3hd_level_editor_core as core  # noqa: E402
 import r3hd_mods as rm  # noqa: E402
+import r3hd_tool_words as words  # noqa: E402
 
 VIEWS = {"top": ("Top (X-Y)", 0, 1), "xz": ("Side (X-Z)", 0, 2), "yz": ("Side (Y-Z)", 1, 2)}
 COL = {"bg": "#14171c", "grid": "#262b33", "grid_label": "#6c7480", "tri": "#3a414c", "tri_region": "#6f8aa8",
        "tri_edit": "#f0a040", "vtx": "#59616d", "editable": "#3fc380", "edited": "#f0a040", "sel": "#ffffff",
        "route": "#e05fd0", "route_orig": "#7a3f73", "graph_a": "#3fb6d8", "graph_b": "#9b8cf0",
        "fairy": "#ffe066", "probe": "#ff6b6b", "text": "#d8dde5"}
+# The other levels need r3hd_editor_levels.json and r3hd_view_levels.json; a package without them (D-317) has none.
+OTHERS = len(core.remix_level_names()) - len(core.REMIX_LEVELS)
 SCOPE_TEXT = (
-    "Level Remix Editor: it changes three EXISTING levels of your own game data - intro_10, intro_15 and intro_20 - "
-    "and saves the result as a mod. It does not create new levels or maps, and it is not a free-form level editor.\n\n"
+    "Level Remix Editor: it changes EXISTING levels of your own game data - intro_10, intro_15 and intro_20"
+    + (f", and less in {OTHERS} others" if OTHERS else "") + " - and saves the result as a mod. It does not create new levels or maps, and it is not a free-form level editor.\n\n"
     "Two modes (choose at the top right):\n"
     "  - intro_20 terrain + FairyLight level patch\n"
-    "  - actor and waypoint remix of intro_10, intro_15 or intro_20\n\n"
+    "  - actor and waypoint remix of the level you choose\n\n"
     "While a mod made here is enabled the game awards no new achievements (achievements you already have are "
     "kept). Saves are never changed by the editor, but progress saved with a remix may depend on it: back up your "
     "saves first.\n\n"
@@ -61,9 +67,18 @@ SCOPE_TEXT = (
     "  - VERIFIED items have runtime evidence; EXPERIMENTAL items are checked byte for byte but their behaviour "
     "at the new position has not been measured; LOCKED items cannot move (for example actors whose scripts place "
     "them)\n"
-    "  - no new actors, no rotation, no new waypoints or arcs; one level per project and per mod\n"
+    + ("  - every other level in the list: up to 5 units for actors that were seen to take a new place in the game, up to "
+    "2 units for the points of routes that an actor was seen walking after they were moved; try the level yourself\n" if OTHERS else "") +
+    "  - Edit > Copy selected objects (Ctrl+D) puts one more object like the selected one into the level, at most 32 in a project and only of "
+    "kinds whose copies were seen in the game; a copy has a plus before its number; other scripts name only the original; a saved game keeps no list of single objects, so a loaded level has its copies again\n"
+    "  - an object of a kind that keeps another direction in the game can be turned about the vertical where it stands: "
+    "Turned by, in degrees to the left seen from above\n"
+    "  - no other new actors, no tilting, no new waypoints or arcs; one level per project and per mod\n"
     "  - an intro_20 remix mod beside an intro_20 terrain + FairyLight mod: the mod manager accepts them when their "
     "bytes do not overlap; one production run of that combination is SUPPORTED, not verified (E-523)\n"
+    "  - Shift+click or Shift+drag selects several things; they move together and stop where one of them reaches its limit\n"
+    "  - blue arrows show which objects' scripts name each other, such as a switch and its door; move them together to keep their distances\n"
+    "  - the dashed circle shows how far the selected thing may go; arrow keys and Page Up / Down move it by one step\n"
     "  - the ground readout and Snap to ground use the static collision only: a geometric prediction, never a "
     "behaviour guarantee; presets carry exactly the evidence of their tested items\n"
     "Remix mods are production-compatible and marked as changing game logic.")
@@ -72,15 +87,14 @@ CHOICES = [("patch", "intro_20", "intro_20 - terrain + FairyLight level patch"),
            ("remix", "intro_10", "intro_10 - actor and waypoint remix"),
            ("remix", "intro_15", "intro_15 - actor and waypoint remix"),
            ("remix", "intro_20", "intro_20 - actor and waypoint remix")]
-# G6-P66 (D-315): development-only levels appear only while R3HD_DEV_EDITOR_LEVELS names them at start
-CHOICES += [("remix", lv, f"{lv} - DEVELOPMENT ONLY: Powerz / Chameleon positions")
-            for lv in core.dev_levels_enabled() if lv not in core.REMIX_LEVELS]
+# G6-P256 (D-477, D-480): the measured levels, only what was seen to work there
+CHOICES += [("remix", lv, f"{lv} - actor remix") for lv in core.remix_level_names() if lv not in core.REMIX_LEVELS]
 STATUS_TEXT = {"verified": "VERIFIED", "placement": "PLACEMENT VERIFIED", "supported": "ROUTE SUPPORTED",
                "experimental": "EXPERIMENTAL", "script_overridden": "SCRIPT-OVERRIDDEN", "locked": "LOCKED"}
 COL.update({"actor_verified": "#3fc380", "actor_placement": "#9bd36a", "actor_experimental": "#e8c547",
             "actor_script_overridden": "#c0392b", "actor_locked": "#5c636e",
             "graph_verified": "#3fb6d8", "graph_supported": "#7fa8e8", "graph_experimental": "#e05fd0",
-            "graph_locked": "#4a505a"})
+            "graph_locked": "#4a505a", "relation": "#6fb7ff"})
 REFUSED = ("locked", "script_overridden")   # G6-P34: statuses that cannot be edited
 
 
@@ -94,6 +108,11 @@ PROJECT_TYPES = [("Level editor project", "*.r3hdmap.json"), ("JSON", "*.json"),
 OPEN_TYPES = [("Project or exported mod", "*.r3hdmap.json mod.json")] + PROJECT_TYPES
 
 
+def typing(e):
+    """Whether a key belongs to a text field and not to the map."""
+    return isinstance(getattr(e, "widget", None), (tk.Entry, tk.Text)) and getattr(e, "keysym", "").lower() in ("delete", "f")
+
+
 def height_colour(z, lo, hi):
     t = 0.0 if hi <= lo else max(0.0, min(1.0, (z - lo) / (hi - lo)))
     r, g, b = int(40 + 150 * t), int(48 + 110 * t), int(70 + 30 * t)   # low: slate, high: sand
@@ -101,11 +120,13 @@ def height_colour(z, lo, hi):
 
 
 class EditorApp:
-    def __init__(self, root, game_dir=None, project_path=None):
+    def __init__(self, root, game_dir=None, project_path=None, draft=None):
         self.root = root
         self.game_dir = Path(game_dir) if game_dir else core.default_game_dir()
         self.model, self.load_error = None, None
         self.project, self.path, self.dirty = core.new_project(), None, False
+        self.group = []                      # G6-P259: things that move together; counts while self.sel is one of them
+        self.draft, self.drafted, self.used = Path(draft) if draft else None, None, set()
         self.sel = None                      # ("vtx", index) | ("wp", node) | ("info", label)
         self.view = "top"
         self.scale, self.ox, self.oy, self.exag = 8.0, 0.0, 0.0, 1
@@ -114,13 +135,58 @@ class EditorApp:
         self.last_check = None               # (project bytes, result)
         self.canvas_w, self.canvas_h = 900, 720
         self.mode, self.remix, self.rmodels, self.rmodel, self.rload_error = "patch", None, {}, None, None
-        self.undo, self.rz = [], (0.0, 1.0)
+        self.undo, self.redo, self.rz = [], [], (0.0, 1.0)
+        self.undo_group, self.drag_saved = None, False
         self._build()
         self.load_level(self.game_dir)
         if project_path:
             self.open_project(project_path)
         self.fit("supported")
         self.refresh()
+        if self.draft:
+            self.root.after(300, self.offer_draft)
+
+    # ------------------------------------------------------------------------------------------ G6-P259 unsaved work
+    def offer_draft(self):
+        """Work that an earlier session did not save (a crash, a power cut) can be opened again; then keep a draft."""
+        if self.draft.is_file():
+            if messagebox.askyesno("Unsaved work", "The level editor ended without saving last time. Open that work again?\n\n"
+                                   "No removes it.", parent=self.root):
+                self.take_draft()
+            else:
+                self.drop_draft()
+        self.draft_tick()
+
+    def take_draft(self):
+        ok = self.open_project(self.draft)
+        if ok:
+            self.path, self.dirty = None, True   # Save asks for a place; the draft is not a project of the person
+            self.refresh()
+            self.flash("Opened the unsaved work of the last session. Save it to keep it.")
+        return ok
+
+    def draft_tick(self):
+        self.keep_draft()
+        self.root.after(15000, self.draft_tick)
+
+    def keep_draft(self):
+        now = json_bytes(self.cur())
+        if not self.dirty:
+            return self.drop_draft()
+        if now != self.drafted:
+            try:
+                (core.save_remix if self.mode == "remix" else core.save_project)(self.cur(), self.draft)
+                self.drafted = now
+            except OSError:
+                pass   # a full or read-only drive: editing goes on without a draft
+
+    def drop_draft(self):
+        self.drafted = None
+        if self.draft:
+            try:
+                self.draft.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def cmd_scope(self):
         messagebox.showinfo("Level editor scope", SCOPE_TEXT, parent=self.root)
@@ -142,14 +208,30 @@ class EditorApp:
         fm.add_command(label="Export level-patch declaration...", command=self.cmd_export_decl)
         fm.add_command(label="Export mod folder...", command=self.cmd_export_mod)
         fm.add_command(label="Import + enable exported mod...", command=self.cmd_import_mod)
+        fm.add_command(label="Use in the game", command=self.cmd_use)
         fm.add_separator()
         fm.add_command(label="Quit", command=self.cmd_quit)
         mb.add_cascade(label="File", menu=fm)
         em = tk.Menu(mb, tearoff=0)
-        em.add_command(label="Undo (remix)", command=self.cmd_undo, accelerator="Ctrl+Z")
+        em.add_command(label="Undo", command=self.cmd_undo, accelerator="Ctrl+Z")
+        em.add_command(label="Redo", command=self.cmd_redo, accelerator="Ctrl+Y")
+        em.add_command(label="Copy selected objects", command=self.copy_selected, accelerator="Ctrl+D")
         em.add_command(label="Revert selected", command=self.revert_selected, accelerator="Del")
         em.add_command(label="Restore defaults (remove all edits)", command=self.cmd_restore)
         mb.add_cascade(label="Edit", menu=em)
+        tm = tk.Menu(mb, tearoff=0)   # G6-P278 (D-507): what several selected things do together
+        for label, fn in (("Select all of this kind, or the whole route", self.select_kind), (None, None),
+                          ("Turn 15 degrees to the left", lambda: self.shape("turn", 15.0)), ("Turn 15 degrees to the right", lambda: self.shape("turn", -15.0)),
+                          ("Turn by...", self.ask_turn), ("Further apart (10 %)", lambda: self.shape("spread", 1.1)),
+                          ("Closer together (10 %)", lambda: self.shape("spread", 1 / 1.1)), (None, None),
+                          ("All as high as the last one", lambda: self.shape("height")), ("All onto the ground", lambda: self.shape("ground"))):
+            if label:
+                tm.add_command(label=label, command=fn)
+            else:
+                tm.add_separator()
+        mb.add_cascade(label="Selection", menu=tm)
+        self.group_menu = tk.Menu(mb, tearoff=0, postcommand=self.fill_groups)
+        mb.add_cascade(label="Groups", menu=self.group_menu)
         pm = tk.Menu(mb, tearoff=0)   # G6-P35 (D-291): edit sets from accepted runtime evidence
         for ps in core.PRESETS:
             pm.add_command(label=ps["title"], command=lambda i=ps["id"]: self.cmd_preset(i))
@@ -172,9 +254,10 @@ class EditorApp:
         mb.add_cascade(label="Help", menu=hm)
         r.config(menu=mb)
         for seq, fn in (("<Control-n>", self.cmd_new), ("<Control-o>", self.cmd_open), ("<Control-s>", self.cmd_save),
-                        ("<Control-z>", self.cmd_undo),
+                        ("<Control-z>", self.cmd_undo), ("<Control-y>", self.cmd_redo), ("<Control-d>", self.copy_selected),
                         ("<Delete>", self.revert_selected), ("<f>", self.zoom_selection)):
-            r.bind(seq, lambda e, fn=fn: fn())
+            r.bind(seq, lambda e, fn=fn: None if typing(e) else fn())
+        r.bind("<Escape>", lambda e: self.clear_selection())
         r.protocol("WM_DELETE_WINDOW", self.cmd_quit)
 
         main = ttk.PanedWindow(r, orient="horizontal")
@@ -193,11 +276,15 @@ class EditorApp:
         cb = ttk.Combobox(bar, values=("1", "5", "20", "50"), textvariable=self.exag_var, width=4, state="readonly")
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self.set_exag(int(self.exag_var.get())))
-        ttk.Label(bar, text="wheel: zoom  |  drag empty space: pan  |  click: select  |  drag a graph C waypoint: move"
-                  ).pack(side="left", padx=8)
+        hint = ttk.Label(left, text="wheel: zoom  |  drag: move or pan  |  Shift+click or Shift+drag: select several  |  "
+                                    "arrows, Page Up / Down: move by one step")   # a row of its own: beside the buttons it was cut off
+        hint.pack(fill="x", padx=4)
+        hint.bind("<Configure>", lambda e: hint.config(wraplength=max(200, e.width - 8)))
         self.canvas = tk.Canvas(left, bg=COL["bg"], width=self.canvas_w, height=self.canvas_h, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self._on_resize)
+        for key, way in (("Left", (0, -1)), ("Right", (0, 1)), ("Down", (1, -1)), ("Up", (1, 1)), ("Next", (2, -1)), ("Prior", (2, 1))):
+            self.canvas.bind(f"<{key}>", lambda e, w=way: self.on_arrow(*w))
         self.canvas.bind("<ButtonPress-1>", self.on_press)
         self.canvas.bind("<B1-Motion>", self.on_motion)
         self.canvas.bind("<ButtonRelease-1>", self.on_release)
@@ -210,14 +297,25 @@ class EditorApp:
         self.canvas.bind("<Button-5>", lambda e: self.zoom(1 / 1.2, e.x, e.y))
         main.add(left, weight=3)
 
-        side = ttk.Frame(main, padding=6)
-        main.add(side, weight=1)
+        # G6-P266: the right side scrolls when it is taller than the window; checking and exporting stay in view below it
+        right = ttk.Frame(main, padding=6)
+        main.add(right, weight=1)
+        vf = ttk.LabelFrame(right, text="Validation (authoritative compiler)", padding=4)
+        vf.pack(side="bottom", fill="x", pady=(4, 0))
+        self.side_view = tk.Canvas(right, highlightthickness=0, height=200, bg=ttk.Style(r).lookup("TFrame", "background") or r.cget("bg"))
+        self.side_bar = ttk.Scrollbar(right, command=self.side_view.yview)
+        self.side_view.config(yscrollcommand=self.side_bar.set)
+        self.side_view.pack(side="left", fill="both", expand=True)
+        side = ttk.Frame(self.side_view)
         self.side = side
+        self.side_item = self.side_view.create_window(0, 0, anchor="nw", window=side)
+        side.bind("<Configure>", lambda e: self._fit_side())
+        self.side_view.bind("<Configure>", lambda e: self._fit_side())
         cf = ttk.Frame(side)
         cf.pack(fill="x", pady=(0, 4))
         ttk.Label(cf, text="Level / editing mode:").pack(side="left")
-        self.choice_var = tk.StringVar(value=CHOICES[0][2])
-        self.choice_cb = ttk.Combobox(cf, values=[c[2] for c in CHOICES], textvariable=self.choice_var,
+        self.choice_var = tk.StringVar(value=words.show(CHOICES[0][2]))
+        self.choice_cb = ttk.Combobox(cf, values=[words.show(c[2]) for c in CHOICES], textvariable=self.choice_var,
                                       state="readonly", width=46)
         self.choice_cb.pack(side="left", padx=4)
         self.choice_cb.bind("<<ComboboxSelected>>", lambda e: self.cmd_choice(self.choice_var.get()))
@@ -259,6 +357,8 @@ class EditorApp:
         ttk.Button(self.route_box, text="Apply offset", command=self.apply_offset_entries).grid(row=1, column=0,
                                                                                                columnspan=3, pady=2)
         self.revert_btn = ttk.Button(sf, text="Revert this edit", command=self.revert_selected)
+        self.copy_btn = ttk.Button(sf, text="Copy this object", command=self.copy_selected)
+        self.uncopy_btn = ttk.Button(sf, text="Remove this copy", command=self.revert_selected)
 
         self._build_remix(sf)
         ff = ttk.LabelFrame(side, text="Inserted FairyLight", padding=4)
@@ -294,8 +394,6 @@ class EditorApp:
             self.meta_vars[k] = v
             self.meta_entries[k] = e
 
-        vf = ttk.LabelFrame(side, text="Validation (authoritative compiler)", padding=4)
-        vf.pack(fill="both", expand=True, pady=4)
         row = ttk.Frame(vf)
         row.pack(fill="x")
         self.validate_btn = ttk.Button(row, text="Validate", command=self.validate_now)
@@ -304,17 +402,44 @@ class EditorApp:
         self.export_btn.pack(side="left", padx=4)
         self.import_btn = ttk.Button(row, text="Import + enable mod...", command=self.cmd_import_mod)
         self.import_btn.pack(side="left")
+        self.use_btn = ttk.Button(row, text="Use in the game", command=self.cmd_use)
+        self.use_btn.pack(side="left", padx=4)
         self.prod_var = tk.StringVar(value="")
-        self.prod_lbl = tk.Label(vf, textvariable=self.prod_var, anchor="w", justify="left", wraplength=430,
+        self.prod_lbl = tk.Label(vf, anchor="w", justify="left", wraplength=430,
                                  font=("Segoe UI", 9, "bold"))
         self.prod_lbl.pack(fill="x", pady=2)
+        self.prod_var.trace_add("write", lambda *_: self.prod_lbl.config(text=self.prod_var.get()))   # the variables stay English
         self.status_var = tk.StringVar(value="")
-        self.status_lbl = tk.Label(vf, textvariable=self.status_var, anchor="w", justify="left", wraplength=430)
+        self.status_lbl = tk.Label(vf, anchor="w", justify="left", wraplength=430)
         self.status_lbl.pack(fill="x", pady=2)
-        self.report = tk.Text(vf, height=16, wrap="word", font=("Consolas", 9))
+        self.status_var.trace_add("write", lambda *_: self.status_lbl.config(text=self.status_var.get()))
+        self.report = tk.Text(vf, height=9, wrap="word", font=("Consolas", 9))
         self.report.pack(fill="both", expand=True)
         self.bottom = ttk.Label(r, text="", anchor="w", relief="sunken")
-        self.bottom.pack(fill="x", side="bottom")
+        self.bottom.pack(fill="x", side="bottom", before=main)
+        self._wheel_over(side)
+
+    def _fit_side(self):
+        need, room = self.side.winfo_reqheight(), self.side_view.winfo_height()
+        self.side_view.itemconfig(self.side_item, width=self.side_view.winfo_width())
+        self.side_view.config(width=self.side.winfo_reqwidth(), scrollregion=(0, 0, 1, max(need, room)))
+        if need > room > 1:
+            self.side_bar.pack(side="right", fill="y", before=self.side_view)
+        else:
+            self.side_bar.pack_forget()
+
+    def _wheel_over(self, w):
+        """The wheel scrolls the right side, except over lists that scroll themselves."""
+        def turn(e):
+            if self.side.winfo_reqheight() > self.side_view.winfo_height():
+                self.side_view.yview_scroll(-1 if e.num == 4 or e.delta > 0 else 1, "units")
+        self.side_view.config(yscrollincrement=30)
+        for x in [self.side_view, w] + [c for c in self._below(w) if c.winfo_class() not in ("Listbox", "Text", "TCombobox")]:
+            for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                x.bind(seq, turn, add="+")
+
+    def _below(self, w):
+        return [x for c in w.winfo_children() for x in [c] + self._below(c)]
 
     # ------------------------------------------------------------------------------------------ G6-P33 remix mode
     def _build_remix(self, sf):
@@ -338,6 +463,28 @@ class EditorApp:
         self.step_var = tk.StringVar(value="0.5")
         ttk.Combobox(nb, values=("0.1", "0.5", "1", "2", "5"), textvariable=self.step_var, width=4,
                      state="readonly").pack(side="left")
+        # G6-P302 (D-529): which way an object looks
+        self.turn_row = ttk.Frame(self.remix_box)
+        ttk.Label(self.turn_row, text="Turned by").pack(side="left")
+        self.turn_var = tk.StringVar(value="0")
+        e = ttk.Entry(self.turn_row, textvariable=self.turn_var, width=7)
+        e.pack(side="left", padx=2)
+        e.bind("<Return>", lambda ev: self.apply_turn_entry())
+        ttk.Label(self.turn_row, text="degrees").pack(side="left")
+        ttk.Button(self.turn_row, text="Left 15", command=lambda: self.turn_targets(15)).pack(side="left", padx=(6, 0))
+        ttk.Button(self.turn_row, text="Right 15", command=lambda: self.turn_targets(-15)).pack(side="left", padx=2)
+        # G6-P293 (D-523): which objects' scripts name each other
+        self.rel_box = ttk.Frame(self.sel_lbl.master)
+        self.rel_lbl = tk.Label(self.rel_box, text="", anchor="w", justify="left", wraplength=420, fg="#1f5fa8")
+        self.rel_lbl.pack(fill="x")
+        row = ttk.Frame(self.rel_box)
+        row.pack(fill="x", pady=2)
+        self.rel_var, self.rel_items = tk.StringVar(), []
+        self.rel_cb = ttk.Combobox(row, textvariable=self.rel_var, state="readonly", width=30)
+        self.rel_cb.pack(side="left")
+        self.rel_cb.bind("<<ComboboxSelected>>", lambda e: self.go_related())
+        self.rel_all = ttk.Button(row, text="Select them too", command=self.select_related)
+        self.rel_all.pack(side="left", padx=4)
         # G6-P35 (D-291): ground observation and snap-to-ground (static collision only; advisory)
         pl = ttk.Frame(self.remix_box)
         pl.grid(row=3, column=0, columnspan=6, sticky="we", pady=(4, 0))
@@ -381,12 +528,14 @@ class EditorApp:
         row.pack(fill="x", pady=2)
         ttk.Label(row, text="Find:").pack(side="left")
         self.find_var = tk.StringVar()
-        fe = ttk.Entry(row, textvariable=self.find_var, width=22)
+        fe = ttk.Entry(row, textvariable=self.find_var, width=14)
         fe.pack(side="left", padx=4)
         fe.bind("<KeyRelease>", lambda e: self.fill_finder())
         self.editable_only = tk.BooleanVar(value=True)
         ttk.Checkbutton(row, text="editable only", variable=self.editable_only, command=self.fill_finder).pack(
             side="left")
+        self.changed_only = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row, text="changed only", variable=self.changed_only, command=self.fill_finder).pack(side="left")
         self.finder = tk.Listbox(lay, height=8, font=("Consolas", 9), exportselection=False)
         self.finder.pack(fill="x")
         self.finder.bind("<<ListboxSelect>>", lambda e: self.finder_select())
@@ -409,19 +558,19 @@ class EditorApp:
         return next(c for c in CHOICES if c[0] == "remix" and c[1] == self.remix["level"])
 
     def cmd_choice(self, label):
-        c = next(c for c in CHOICES if c[2] == label)
+        c = next(c for c in CHOICES if label in (c[2], words.show(c[2])))
         cur = self.current_choice()
         if c[:2] == cur[:2]:
             return
         if not self._confirm_discard():
-            self.choice_var.set(cur[2])
+            self.choice_var.set(words.show(cur[2]))
             return
         self.set_mode(c[0], c[1])
 
     def set_mode(self, mode, level=None, project=None, path=None):
         """Switch between the intro_20 level patch (v1 project) and a remix project of one level (v2 project). One
         level per remix project; different levels are separate projects and separate mods."""
-        self.sel, self.last_check, self.undo, self.drag = None, None, [], None
+        self.sel, self.last_check, self.undo, self.redo, self.drag, self.group = None, None, [], [], None, []
         if mode == "patch":
             self.mode = "patch"
             self.project = core.check_project(project or core.new_project())
@@ -431,7 +580,7 @@ class EditorApp:
             self.load_remix_level(self.remix["level"])
         self.path, self.dirty = (Path(path) if path else None), False
         self._apply_mode_layout()
-        self.choice_var.set(self.current_choice()[2])
+        self.choice_var.set(words.show(self.current_choice()[2]))
         self.fit("supported")
         self.fill_finder()
         self.refresh()
@@ -444,6 +593,7 @@ class EditorApp:
                 self.rmodels[level] = (None, x)
         self.rmodel, self.rload_error = self.rmodels[level]
         if self.rmodel:
+            self.rmodel.sync_copies(self.remix)
             zs = sorted(p[2] for t in self.rmodel.tris[::7] for p in t) or [0.0, 1.0]
             self.rz = (zs[len(zs) // 20], zs[-1 - len(zs) // 20])
 
@@ -458,39 +608,240 @@ class EditorApp:
             self.fairy_frame.pack(fill="x", pady=4, before=self.meta_frame)
 
     def remix_edits(self):
-        r = self.remix
-        out = {("actor", (a["model"], a["instance"])): tuple(a["position"]) for a in r["actors"]}
-        out.update({("rwp", (w["model"], w["instance"], w["variable"], w["node"])): tuple(w["position"])
-                    for w in r["waypoints"]})
-        return out
+        return core.remix_positions(self.remix)
 
     def remix_item(self, sel):
         """(original position, status, why, maximum move) of an actor / waypoint selection, or None."""
-        m = self.rmodel
-        if not m or not sel:
-            return None
-        kind, ident = sel
-        if kind == "actor":
-            a = m.actors.get(ident)
-            return a and (a["position"], a["status"], a["why"], getattr(m, "max_actor_move", core.MAX_ACTOR_MOVE))
-        if kind == "rwp":
-            g = m.graphs.get(ident[:3])
-            nd = g["nodes"][ident[3]] if g and ident[3] < len(g["nodes"]) else None
-            if not nd:
-                return None
-            st = "locked" if g["status"] == "locked" or nd["why"] else g["status"]
-            return nd["position"], st, (nd["why"] or g["why"]), core.MAX_WAYPOINT_MOVE
-        return None
+        return core.remix_item(self.rmodel, sel)
 
-    def push_undo(self):
-        self.undo = (self.undo + [core.check_remix(self.remix)])[-200:]
+    # ------------------------------------------------------------------------------------------ G6-P259 several at once
+    def targets(self):
+        """What a move, a revert or an arrow key acts on: the group around the selection, or the selection alone."""
+        if self.mode != "remix" or not self.sel or self.sel[0] not in ("actor", "rwp"):
+            return []
+        return list(self.group) if self.sel in self.group else [self.sel]
 
-    def cmd_undo(self):
-        if self.mode != "remix" or not self.undo:
+    def toggle_group(self, s):
+        """Shift+click: into the group or out of it. Only things that can be moved."""
+        it = self.remix_item(s)
+        if not it or it[1] in REFUSED:
+            self.flash("This one cannot be moved, so it cannot join the selection.", error=True)
+            return False
+        g = [t for t in self.targets() if self.remix_item(t)[1] not in REFUSED]
+        self.group = [t for t in g if t != s] if s in g else g + [s]
+        self.sel = s if s in self.group else self.group[-1] if self.group else None
+        self.refresh()
+        return True
+
+    def select_box(self, x0, y0, x1, y1):
+        """Shift+drag: everything visible in the box that can be moved joins the group."""
+        x0, x1, y0, y1 = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+        g = [t for t in self.targets() if self.remix_item(t)[1] not in REFUSED]
+        g += [(kind, ident) for sx, sy, kind, ident, ok in self.picks
+              if ok and x0 <= sx <= x1 and y0 <= sy <= y1 and (kind, ident) not in g]
+        self.group = g
+        self.sel = g[-1] if g else None
+        self.refresh()
+        return len(g)
+
+    def clear_selection(self):
+        self.sel, self.group, self.drag = None, [], None
+        self.refresh()
+
+    def move_targets(self, delta, base=None, record=True, full=True, group=None):
+        """Move the whole selection by delta, from base (a project; the current one without it)."""
+        items = self.targets()
+        try:
+            q, part = core.move_together(base or self.remix, self.rmodel, items, delta)
+        except core.EditorError as x:
+            self.flash(f"Not moved: {x.detail}", error=True)
+            return False
+        if part < 1:
+            self.flash(f"Stopped at the largest move with runtime evidence{' of one of them' if len(items) > 1 else ''}.")
+        if q == self.remix:
+            return False
+        if record:
+            self.push_undo(group)
+        self.remix, self.dirty = q, True
+        self.refresh(redraw=False)
+        self.redraw_remix(static=full)
+        return True
+
+    # ------------------------------------------------------------------------------------------ G6-P278 (D-507)
+    def go_related(self):
+        """The chosen related object becomes the selected one."""
+        i = self.rel_cb.current()
+        if 0 <= i < len(self.rel_items):
+            self.group = []
+            self.select(("actor", self.rel_items[i]))
+
+    def select_related(self):
+        """The related objects that can be moved join the selection, so that they keep their distances."""
+        if not (self.sel and self.sel[0] == "actor"):
             return
-        self.remix = self.undo.pop()
+        m, sel = self.rmodel, self.sel
+        more = [("actor", k) for k in m.related(sel[1]) if m.actors[k]["status"] not in REFUSED]
+        mine = [t for t in dict.fromkeys([*self.targets(), sel]) if self.remix_item(t)[1] not in REFUSED]
+        self.group = list(dict.fromkeys([*[t for t in mine if t != sel], *more, *[t for t in mine if t == sel]]))[-core.MAX_REMIX_EDITS:]
+        self.sel = sel if sel in self.group else self.group[-1] if self.group else sel
+        self.refresh()
+        self.flash(f"{len(self.group)} things are selected.")
+
+    def select_kind(self):
+        if not self.targets():
+            return self.flash("Select something that can be moved first.", error=True)
+        self.group = core.same_kind(self.rmodel, self.sel)[-core.MAX_REMIX_EDITS:]
+        self.sel = self.sel if self.sel in self.group else self.group[-1] if self.group else None
+        self.refresh()
+        self.flash(f"{len(self.group)} things are selected.")
+
+    def shape(self, what, value=None):
+        """Turn or spread the selection, put it on one height or on the ground: one step for Undo."""
+        items = self.targets()
+        if len(items) < (1 if what == "ground" else 2):
+            self.flash("Select several things first (Shift+click or Shift+drag).", error=True)
+            return False
+        text = ""
+        try:
+            if what in ("turn", "spread"):
+                q, part = (core.turn_together if what == "turn" else core.spread_together)(self.remix, self.rmodel, items, value)
+                if part < 1:
+                    text = "Stopped at the largest move with runtime evidence of one of them."
+            elif what == "height":
+                q, n, stay = core.same_height(self.remix, self.rmodel, items, self.remix_position(self.sel)[2])
+                text = f"{n} things moved to one height." + (f" {len(stay)} cannot reach it and stay." if stay else "")
+            else:
+                q, n, stay = core.ground_together(self.remix, self.rmodel, items)
+                text = f"{n} things moved onto the ground." + (f" {len(stay)} stay: no single surface near them." if stay else "")
+        except core.EditorError as x:
+            self.flash(f"Not moved: {x.detail}", error=True)
+            return False
+        if q != self.remix:
+            self.push_undo()
+            self.remix, self.dirty = q, True
+            self.refresh()
+        if text:
+            self.flash(text)
+        return True
+
+    def ask_turn(self):
+        v = simpledialog.askfloat(words.show("Turn by..."), words.show("Degrees, to the left (minus: to the right)"), parent=self.root, minvalue=-360, maxvalue=360)
+        if v:
+            self.shape("turn", v)
+
+    def fill_groups(self):
+        """The menu as it opens: keep the selection, the groups of the project, forget one."""
+        m = self.group_menu
+        m.delete(0, "end")
+        on = self.mode == "remix" and self.rmodel
+        m.add_command(label="Keep the selection as a group...", command=self.ask_group, state="normal" if on and self.targets() else "disabled")
+        names = [g["name"] for g in self.remix.get("groups", [])] if on else []
+        if names:
+            m.add_separator()
+            forget = tk.Menu(m, tearoff=0)
+            for n in names:
+                m.add_command(label=n, command=lambda n=n: self.use_group(n))
+                forget.add_command(label=n, command=lambda n=n: self.keep_group(n, []))
+            m.add_separator()
+            m.add_cascade(label="Forget", menu=forget)
+
+    def ask_group(self):
+        name = simpledialog.askstring(words.show("Keep the selection as a group..."), words.show("Name of the group"), parent=self.root)
+        if name and name.strip():
+            self.keep_group(name.strip(), self.targets())
+
+    def keep_group(self, name, items):
+        """The group is a part of the project; it changes nothing in the game."""
+        try:
+            q = core.with_group(self.remix, name, items)
+        except core.EditorError as x:
+            self.flash(f"Not kept: {x.detail}", error=True)
+            return False
+        if q != self.remix:
+            self.push_undo()
+            self.remix, self.dirty = q, True
+            self.refresh()
+        return True
+
+    def use_group(self, name):
+        self.group = core.group_items(self.remix, self.rmodel, name)
+        self.sel = self.group[-1] if self.group else None
+        if self.sel:
+            self.fit("selection")
+        self.refresh()
+        return len(self.group)
+
+    # ------------------------------------------------------------------------------------------ G6-P301 (D-528)
+    def copy_selected(self):
+        """One more of every selected object, beside it; the copies are selected then. One step for Undo."""
+        if self.mode != "remix" or not self.rmodel or not self.sel or self.sel[0] not in ("actor", "rwp"):
+            self.flash("Select an object first.", error=True)
+            return False
+        try:
+            q, new = core.add_copies(self.remix, self.rmodel, self.targets())
+        except core.EditorError as x:
+            self.flash(f"Not copied: {x.detail}", error=True)
+            return False
+        self.push_undo()
+        self.remix, self.dirty = q, True
+        self.rmodel.sync_copies(q)
+        self.group, self.sel = new if len(new) > 1 else [], new[-1]
+        self.refresh()
+        self.fill_finder()
+        self.flash("Copied. EXPERIMENTAL: try the level yourself.")
+        return True
+
+    def _sync_copies(self):
+        """The loaded level shows the copies of the project; what is gone (Undo, another project) is no longer selected."""
+        if not self.rmodel:
+            return
+        before = len(self.rmodel.actors)
+        self.rmodel.sync_copies(self.remix)
+        gone = lambda s: s and s[0] == "actor" and s[1] not in self.rmodel.actors   # noqa: E731
+        self.group = [s for s in self.group if not gone(s)]
+        if gone(self.sel):
+            self.sel = self.group[-1] if self.group else None
+        if len(self.rmodel.actors) != before:
+            self.fill_finder()
+
+    def on_arrow(self, axis, sign):
+        if not self.targets():
+            return None
+        delta = [0.0, 0.0, 0.0]
+        delta[2 if axis == 2 else VIEWS[self.view][1 + axis]] = sign * float(self.step_var.get())
+        self.move_targets(delta, full=False, group="arrows")
+        return "break"
+
+    def push_undo(self, group=None):
+        """Keep the current project before an edit. Edits of one group within a second of each other (a slider) are one
+        step."""
+        now = time.monotonic()
+        last, self.undo_group = self.undo_group, (group, now)
+        if group is not None and last and last[0] == group and now - last[1] < 1.0 and self.undo:
+            return
+        self.undo = (self.undo + [copy.deepcopy(self.cur())])[-200:]
+        self.redo = []   # a new edit ends what could be done again
+
+    def _step(self, source, target):
+        if not source:
+            return
+        target.append(copy.deepcopy(self.cur()))
+        self.undo_group, self.drag = None, None
+        if self.mode == "remix":
+            self.remix = source.pop()
+        else:
+            self.project = source.pop()
+            if self.sel and self.sel[0] == "vtx" and self.model and self.sel[1] not in self.model.regions[
+                    self.project["region"]]["vertices"]:
+                self.sel = None
         self.dirty = True
         self.refresh()
+
+    def cmd_undo(self):
+        self._step(self.undo, self.redo)
+
+    def cmd_redo(self):
+        self._step(self.redo, self.undo)
 
     def set_remix_position(self, sel, pos, record=True, full=True, clamp=True):
         """Move an editable actor / waypoint to pos (float32, limited to its evidence bound around the original); a
@@ -523,27 +874,10 @@ class EditorApp:
             self.flash(f"Limited to {mx:g} units from the original position (the largest move with runtime "
                        "evidence).")
         pos = [core.f32(v) for v in pos]
-        dist = math.dist(pos, orig)
-        if dist > mx:   # float32 rounding past the bound: pull back by a hair
-            pos = [core.f32(o + (p - o) * (mx / dist) * (1 - 1e-6)) for p, o in zip(pos, orig)]
+        pos = core.within(orig, pos, mx)
         if record:
             self.push_undo()
-        r = dict(self.remix)
-        kind, ident = sel
-        if kind == "actor":
-            key, inst = ident
-            r["actors"] = [a for a in r["actors"] if (a["model"], a["instance"]) != ident]
-            if math.dist(pos, orig) > 0:
-                r["actors"].append({"model": key, "instance": inst,
-                                    "matrix_sha256": self.rmodel.actors[ident]["matrix_sha256"], "position": pos})
-        else:
-            key, inst, var, node = ident
-            r["waypoints"] = [w for w in r["waypoints"] if (w["model"], w["instance"], w["variable"], w["node"]) != ident]
-            if math.dist(pos, orig) > 0:
-                nd = self.rmodel.graphs[ident[:3]]["nodes"][node]
-                r["waypoints"].append({"model": key, "instance": inst, "variable": var, "node": node,
-                                       "waypoint_sha256": nd["waypoint_sha256"], "position": pos})
-        self.remix = core.check_remix(r)
+        self.remix = core.with_positions(self.remix, self.rmodel, {sel: pos})
         self.dirty = True
         self.refresh(redraw=False)
         self.redraw_remix(static=full)
@@ -567,22 +901,56 @@ class EditorApp:
     def nudge_position(self, axis, sign):
         if self.mode != "remix" or not self.sel or self.sel[0] not in ("actor", "rwp"):
             return
-        pos = list(self.remix_position(self.sel))
-        pos[axis] += sign * float(self.step_var.get())
-        self.set_remix_position(self.sel, pos)
+        delta = [0.0, 0.0, 0.0]
+        delta[axis] = sign * float(self.step_var.get())
+        self.move_targets(delta)
+
+    # ------------------------------------------------------------------------------------------ G6-P302 (D-529)
+    def can_turn(self):
+        """The selected objects that can look another way."""
+        return [t for t in self.targets() if t[0] == "actor" and not self.rmodel.turn_problem(t[1])]
+
+    def turn_targets(self, by=0, to=None):
+        """Every selected object turns where it stands, by some degrees or to a direction. One step for Undo."""
+        items = self.can_turn()
+        if not items:
+            self.flash("Nothing here can be turned.", error=True)
+            return False
+        now = core.remix_turns(self.remix)
+        q = core.with_turns(self.remix, self.rmodel, {t: now.get(t, 0) + by if to is None else to for t in items})
+        if q != self.remix:
+            self.push_undo()
+            self.remix, self.dirty = q, True
+            self.refresh()
+        left = len(self.targets()) - len(items)
+        if left:
+            self.flash(f"{len(items)} things turned. {left} cannot be turned and stay.")
+        return True
+
+    def apply_turn_entry(self):
+        try:
+            to = float(self.turn_var.get())
+            if not math.isfinite(to):
+                raise ValueError
+        except ValueError:
+            self.flash("The direction must be a number of degrees.", error=True)
+            return
+        self.turn_targets(to=to)
 
     def fill_finder(self):
         if self.mode != "remix" or not self.rmodel:
             self.finder.delete(0, "end")
             self.finder_items = []
             return
-        q, only = self.find_var.get().strip().lower(), self.editable_only.get()
+        q, only = words.fold(self.find_var.get().strip()), self.editable_only.get()
         edits = self.remix_edits()
+        turned = core.remix_turns(self.remix)
         items = []
-        for ident, a in sorted(self.rmodel.actors.items(), key=lambda x: (x[1]["name"], x[0][1])):
+        for ident, a in sorted(self.rmodel.actors.items(),
+                               key=lambda x: (x[1]["name"] not in core.KIND_NAMES, core.kind_label(x[1]["name"]), x[0][1])):
             if only and a["status"] == "locked":
                 continue
-            label = (f"{'*' if ('actor', ident) in edits else ' '}A {a['name']} #{ident[1]} "
+            label = (f"{'*' if ('actor', ident) in edits or ('actor', ident) in turned else ' '}A {core.kind_label(a['name'])} {core.item_tag(ident)} "
                      f"[{STATUS_TEXT[a['status']]}]")
             items.append((label, ("actor", ident)))
         for ident, g in sorted(self.rmodel.graphs.items(), key=lambda x: (x[1]["name"], x[0][1:])):
@@ -592,7 +960,7 @@ class EditorApp:
             label = (f"{'*' if n else ' '}G {g['name']} #{ident[1]} var {ident[2]} ({len(g['nodes'])} nodes) "
                      f"[{STATUS_TEXT[g['status']]}]")
             items.append((label, ("rgraph", ident)))
-        self.finder_items = [it for it in items if q in it[0].lower()]
+        self.finder_items = [it for it in items if (q in words.fold(it[0]) or q in words.fold(words.show(it[0]))) and (it[0][0] == "*" or not self.changed_only.get())]
         self.finder.delete(0, "end")
         for label, _ in self.finder_items:
             self.finder.insert("end", label)
@@ -600,7 +968,7 @@ class EditorApp:
                              f"[{STATUS_TEXT[g['status']]}]", ident)
                             for ident, g in sorted(self.rmodel.graphs.items(),
                                                    key=lambda x: (x[1]["status"] == "locked", x[1]["name"], x[0][1:]))]
-        self.graph_cb.config(values=[x[0] for x in self.graph_items])
+        self.graph_cb.config(values=[words.show(x[0]) for x in self.graph_items])
 
     # ------------------------------------------------------------------------------------------ G6-P35 routes
     def selected_graph(self):
@@ -613,7 +981,7 @@ class EditorApp:
         return None
 
     def select_graph_label(self, label):
-        ident = next((i for t, i in self.graph_items if t == label), None)
+        ident = next((i for t, i in self.graph_items if label in (t, words.show(t))), None)
         if ident is None:
             return
         self.sel = ("rgraph", ident)
@@ -717,6 +1085,7 @@ class EditorApp:
         self.refresh()
 
     def remix_refresh(self, redraw=True):
+        self._sync_copies()
         r, m = self.remix, self.rmodel
         name = self.path.name if self.path else "unsaved project"
         self.root.title(f"Level Remix Editor - {r['level']} remix - {name}{' *' if self.dirty else ''}")
@@ -760,6 +1129,8 @@ class EditorApp:
         self.prod_lbl.config(fg="#1d8a4a" if not exp else "#b9770e")
         self.bottom.config(text=(f"{'*' if self.dirty else ''}{name} | {r['level']} remix | actor edits "
                                  f"{len(r['actors'])}, waypoint edits {len(r['waypoints'])}"
+                                 + (f", copies {len(r['copies'])}" if r.get("copies") else "")
+                                 + (f", turned objects {len(core.remix_turns(r))}" if core.remix_turns(r) else "")
                                  + (f" | {len(probs)} problem(s)" if probs else "")), foreground="")
         if redraw:
             self.redraw()
@@ -802,7 +1173,7 @@ class EditorApp:
         self.route_panel.pack(fill="x", pady=(4, 0))
 
     def _remix_selection(self):
-        for w in (self.terrain_box, self.route_box, self.remix_box, self.revert_btn, self.route_panel):
+        for w in (self.terrain_box, self.route_box, self.remix_box, self.revert_btn, self.copy_btn, self.uncopy_btn, self.route_panel, self.rel_box):
             w.pack_forget()
         s, m = self.sel, self.rmodel
         if not s or not m:
@@ -826,17 +1197,32 @@ class EditorApp:
         new = self.remix_position(s)
         if kind == "actor":
             a = m.actors[ident]
-            head = f"Actor {a['name']} #{ident[1]} [{STATUS_TEXT[st]}]\nmodel {a['key']}"
+            head = f"Actor {core.kind_label(a['name'])} {core.item_tag(ident)} [{STATUS_TEXT[st]}]\nmodel {a['key']}"
+            if "copy_of" in a:
+                head += f"\na copy of #{a['copy_of'][1]}"
         else:
             g = m.graphs[ident[:3]]
             outs = [j for i, j in g["edges"] if i == ident[3]]
             head = (f"Waypoint node {ident[3]} of graph {g['name']} #{ident[1]} var {ident[2]} [{STATUS_TEXT[st]}]\n"
                     f"arcs to nodes: {', '.join(map(str, outs)) or 'none decoded'}")
         moved = math.dist(new, orig)
+        n = len(self.targets())
+        if n > 1:
+            head = f"{n} THINGS SELECTED: they move together (Esc ends this). The last one:\n" + head
         self.sel_lbl.config(text=(
             f"{head}\noriginal ({orig[0]:.3f}, {orig[1]:.3f}, {orig[2]:.3f})\n"
             f"proposed ({new[0]:.3f}, {new[1]:.3f}, {new[2]:.3f})  moved {moved:.3f} of at most {mx:g}\n"
             + (f"{STATUS_TEXT[st]}: {why}" if st in REFUSED else why)))
+        self.rel_items = m.related(ident) if kind == "actor" else []
+        if self.rel_items:
+            names, by = m.relations()[ident]
+            say = lambda head, ks: [head + " " + ", ".join(m.label(k) for k in ks[:6]) + (f" and {len(ks) - 6} more" if len(ks) > 6 else "")] if ks else []   # noqa: E731
+            self.rel_lbl.config(text="\n".join(say("Its script names:", names) + say("Named by the script of:", by)))
+            self.rel_cb.config(values=[m.label(k) for k in self.rel_items])
+            self.rel_var.set("Go to...")
+            free = any(m.actors[k]["status"] not in REFUSED for k in self.rel_items)
+            self.rel_all.config(state="normal" if free else "disabled")
+            self.rel_box.pack(fill="x")
         if st in REFUSED:
             if kind == "rwp":
                 self._route_panel(ident[:3])
@@ -853,8 +1239,17 @@ class EditorApp:
         self.snap_lbl.config(text=sp["text"] if sp else "", fg="#1d6a3a" if sp and sp["ok"] else "#b9770e")
         self.snap_apply_btn.config(state="normal" if sp and sp["ok"] else "disabled")
         self.remix_box.pack(fill="x")
-        if moved > 0:
+        turned = core.remix_turns(self.remix)
+        self.turn_row.grid_forget()
+        if self.can_turn():
+            self.turn_var.set(f"{turned.get(s, 0):g}")
+            self.turn_row.grid(row=4, column=0, columnspan=6, sticky="w", pady=(4, 0))
+        if kind == "actor" and "copy_of" in m.actors[ident]:
+            self.uncopy_btn.pack(anchor="w")
+        elif moved > 0 or s in turned or n > 1 and any(t in self.remix_edits() or t in turned for t in self.targets()):
             self.revert_btn.pack(anchor="w")
+        if kind == "actor" and not m.copy_problem(ident):
+            self.copy_btn.pack(anchor="w")
         if kind == "rwp":
             self._route_panel(ident[:3])
 
@@ -911,8 +1306,14 @@ class EditorApp:
                     fill = height_colour(sum(p[2] for p in t) / 3, zlo, zhi) if self.view == "top" else ""
                     c.create_polygon(*[q for xy in pts for q in xy], outline=COL["tri"], fill=fill, tags="static")
         edits = self.remix_edits()
+        turned = core.remix_turns(self.remix)
         sel = self.sel
+        group = set(self.targets()) if len(self.targets()) > 1 else set()
         sg = self.selected_graph()
+        it = self.remix_item(sel)
+        if it and it[1] not in REFUSED:   # how far the selected one may go
+            (ox_, oy_), rx, ry = self.proj(it[0]), it[3] * self.scale, it[3] * self.vscale()
+            c.create_oval(ox_ - rx, oy_ - ry, ox_ + rx, oy_ + ry, outline=COL["sel"], dash=(2, 5), tags=("dyn", "reach"))
         if self.show["waypoints"].get():
             for ident, g in m.graphs.items():
                 col = COL["graph_" + g["status"]]
@@ -944,7 +1345,7 @@ class EditorApp:
                         ox_, oy_ = self.proj(nd["position"])
                         c.create_rectangle(ox_ - 3, oy_ - 3, ox_ + 3, oy_ + 3, outline=COL["route_orig"], tags="dyn")
                     c.create_rectangle(sx - r, sy - r, sx + r, sy + r, fill=COL["edited"] if key in edits else col,
-                                       outline=COL["sel"] if sel == key else "", width=2, tags="dyn")
+                                       outline=COL["sel"] if sel == key or key in group else "", width=2, tags="dyn")
                     if sel == key or key in edits or sg == ident:
                         c.create_text(sx + 7, sy + 8, anchor="w", fill=COL["text"], font=("Segoe UI", 8), tags="dyn",
                                       text=f"n{i}" if sg == ident and sel != key else f"{g['name']}#{ident[1]} n{i}")
@@ -954,6 +1355,7 @@ class EditorApp:
                 if a["status"] == "locked" and not self.show["locked"].get():
                     continue
                 key = ("actor", ident)
+                changed = key in edits or key in turned
                 p = edits.get(key, a["position"])
                 sx, sy = self.proj(p)
                 if not (-10 < sx < W + 10 and -10 < sy < H + 10):
@@ -963,13 +1365,24 @@ class EditorApp:
                     c.create_line(ox_, oy_, sx, sy, fill=COL["edited"], dash=(3, 2), tags="dyn")
                     c.create_oval(ox_ - 5, oy_ - 5, ox_ + 5, oy_ + 5, outline=COL["edited"], tags="dyn")
                 r = 6
-                c.create_oval(sx - r, sy - r, sx + r, sy + r, fill=COL["edited"] if key in edits else
-                              COL["actor_" + a["status"]], outline=COL["sel"] if sel == key else "#000000",
-                              width=3 if sel == key else 1, tags="dyn")
-                if sel == key or key in edits:
+                c.create_oval(sx - r, sy - r, sx + r, sy + r, fill=COL["edited"] if changed else
+                              COL["actor_" + a["status"]], outline=COL["sel"] if sel == key or key in group else "#000000",
+                              width=3 if sel == key or key in group else 1, tags="dyn")
+                if sel == key or changed:
                     c.create_text(sx + 9, sy - 9, anchor="w", fill=COL["text"], font=("Segoe UI", 9, "bold"),
-                                  text=f"{a['name']} #{ident[1]}", tags="dyn")
+                                  text=f"{core.KIND_NAMES.get(a['name'], a['name'])} {core.item_tag(ident)}"
+                                       + (f"  {turned[key]:+g}°" if key in turned else ""), tags="dyn")
                 self.picks.append((sx, sy, "actor", ident, a["status"] not in REFUSED))
+        if sel and sel[0] == "actor" and sel[1] in m.actors:   # G6-P293: from the script that names to what it names
+            names, by = m.relations()[sel[1]]
+            at = lambda k: self.proj(edits.get(("actor", k), m.actors[k]["position"]))   # noqa: E731
+            for k in m.related(sel[1]):
+                (ax, ay), (bx, by_) = (at(sel[1]), at(k)) if k in names else (at(k), at(sel[1]))
+                c.create_line(ax, ay, bx, by_, fill=COL["relation"], width=2, dash=(6, 3), arrow="both" if k in names and k in by else "last",
+                              arrowshape=(10, 12, 4), tags=("dyn", "relation"))
+                kx, ky = at(k)
+                c.create_oval(kx - 9, ky - 9, kx + 9, ky + 9, outline=COL["relation"], width=2, tags=("dyn", "relation"))
+                c.create_text(kx + 11, ky + 9, anchor="w", fill=COL["relation"], font=("Segoe UI", 8), text=m.label(k), tags=("dyn", "relation"))
         if self.snap and self.snap[0] == sel and self.snap[2]["ok"]:   # G6-P35 snap preview: not applied yet
             fx, fy = self.proj(self.remix_position(sel))
             tx, ty = self.proj(self.snap[2]["position"])
@@ -1007,7 +1420,8 @@ class EditorApp:
         self.last_check = (json_bytes(self.remix), res)
         self.report.delete("1.0", "end")
         if res["ok"]:
-            msg = (f"VALID - {res['ranges']} same-size range(s); production-compatible in-place edits (gameplay mod).")
+            msg = (f"VALID - {res['ranges']} range(s), with copied objects (gameplay mod)." if self.remix.get("copies") else
+                   f"VALID - {res['ranges']} same-size range(s); production-compatible in-place edits (gameplay mod).")
             if out_dir:
                 msg = (f"EXPORTED mod folder {out_dir} (mod.json, mod id {res['manifest']['id']}). It is NOT imported "
                        "or enabled yet: use 'Import + enable mod...' (the game applies enabled mods at its next start).")
@@ -1036,7 +1450,7 @@ class EditorApp:
 
     def set_project(self, p, path=None, dirty=False):
         self.project, self.path, self.dirty = core.check_project(p), path, dirty
-        self.sel, self.last_check = None, None
+        self.sel, self.last_check, self.undo, self.redo, self.drag = None, None, [], [], None
         self.refresh()
 
     def edited(self):
@@ -1053,7 +1467,9 @@ class EditorApp:
         p["terrain"] = {v: dz for v, dz in self.project["terrain"].items() if int(v) in allowed
                         and vr.get(int(v), (lo, hi))[0] <= dz <= vr.get(int(v), (lo, hi))[1]}
         dropped = sorted(set(self.project["terrain"]) - set(p["terrain"]), key=int)
-        self.project = core.check_project(p)
+        p = core.check_project(p)
+        self.push_undo()
+        self.project = p
         if self.sel and self.sel[0] == "vtx" and self.sel[1] not in allowed:
             self.sel = None
         self.edited()
@@ -1062,7 +1478,9 @@ class EditorApp:
 
     def set_graph(self, g):
         if g != self.project["fairylight"]["follow_graph_of"]:
-            self.project = core.check_project(dict(self.project, fairylight={"follow_graph_of": g}))
+            p = core.check_project(dict(self.project, fairylight={"follow_graph_of": g}))
+            self.push_undo()
+            self.project = p
             self.edited()
 
     def set_meta(self, key, value):
@@ -1071,10 +1489,12 @@ class EditorApp:
             return
         p = dict(cur, meta=dict(cur["meta"], **{key: value}))
         try:
+            p = core.check_remix(p) if self.mode == "remix" else core.check_project(p)
+            self.push_undo(("meta", key))
             if self.mode == "remix":
-                self.remix = core.check_remix(p)
+                self.remix = p
             else:
-                self.project = core.check_project(p)
+                self.project = p
         except core.EditorError as x:
             self.meta_vars[key].set(cur["meta"][key])
             self.flash(f"Not changed: {x.detail}", error=True)
@@ -1094,11 +1514,14 @@ class EditorApp:
         lo, hi = self.editable_range(v)
         dz = round(max(lo, min(hi, dz)), 2)
         t = dict(self.project["terrain"], **{str(v): dz})
+        if t == self.project["terrain"]:
+            return True
+        self.push_undo(("vtx", v))
         self.project = core.check_project(dict(self.project, terrain=t))
         self.edited()
         return True
 
-    def set_waypoint_offset(self, n, off):
+    def set_waypoint_offset(self, n, off, record=True):
         """Move graph C node n by off (scaled down to the 6-unit limit); a zero offset reverts the waypoint."""
         off = [float(v) for v in off]
         if not all(math.isfinite(v) for v in off):
@@ -1115,6 +1538,10 @@ class EditorApp:
             r.pop(str(n), None)
         else:
             r[str(n)] = off
+        if r == self.project["route"]:
+            return True
+        if record:
+            self.push_undo()
         self.project = core.check_project(dict(self.project, route=r))
         self.edited()
         return True
@@ -1123,22 +1550,29 @@ class EditorApp:
         if not self.sel:
             return
         if self.mode == "remix":
-            it = self.remix_item(self.sel)
-            if it and self.sel in self.remix_edits():
-                self.set_remix_position(self.sel, it[0])
+            back = {t: self.remix_item(t)[0] for t in self.targets() if t in self.remix_edits() and self.remix_item(t)}
+            copies = [t for t in back if t[0] == "actor" and "copy_of" in self.rmodel.actors[t[1]]]   # G6-P301: these go away
+            turned = {t: 0 for t in self.targets() if t in core.remix_turns(self.remix) and t not in copies}
+            if back or turned:
+                self.push_undo()
+                q = core.with_positions(self.remix, self.rmodel, {k: v for k, v in back.items() if k not in copies})
+                q = core.with_turns(q, self.rmodel, turned)
+                self.remix, self.dirty = core.without_copies(q, copies), True
+                self.refresh()
             return
         k, i = self.sel
         if k == "vtx" and str(i) in self.project["terrain"]:
             t = {v: d for v, d in self.project["terrain"].items() if v != str(i)}
+            self.push_undo()
             self.project = core.check_project(dict(self.project, terrain=t))
             self.edited()
         elif k == "wp" and str(i) in self.project["route"]:
             self.set_waypoint_offset(i, (0, 0, 0))
 
     def restore_defaults(self):
+        self.push_undo()
         if self.mode == "remix":
-            self.push_undo()
-            self.remix = core.check_remix(dict(self.remix, actors=[], waypoints=[]))
+            self.remix = core.check_remix(dict(self.remix, actors=[], waypoints=[], copies=[], turns=[]))
             return self.edited()
         self.project = core.check_project(dict(self.project, terrain={}, route={}, fairylight={"follow_graph_of": 0}))
         self.edited()
@@ -1169,6 +1603,7 @@ class EditorApp:
         else:
             core.save_project(self.project, path)
         self.path, self.dirty = Path(path), False
+        self.drop_draft()
         self.refresh()
 
     # ------------------------------------------------------------------------------------------ menu commands
@@ -1268,6 +1703,24 @@ class EditorApp:
                f'<rect width="100%" height="100%" fill="{COL["bg"]}"/>' + "".join(out) + "</svg>\n")
         core.atomic_write(path, svg.encode("utf-8"))
 
+    def cmd_use(self):
+        self.use_in_game()
+
+    def use_in_game(self, paths=None):
+        """G6-P259: export, import and enable in one go. A mod that this window put there is replaced without a question."""
+        with tempfile.TemporaryDirectory(prefix="r3hd-editor-") as td:
+            folder = Path(td) / self.cur()["meta"]["id"]
+            res = self.export_mod(folder)
+            if not res or not res["ok"]:
+                return res
+            mod_id = self.cur()["meta"]["id"]
+            res = self.import_mod(folder, paths, replace=True) if mod_id in self.used else self.import_mod_asking(folder, self.root, paths)
+        if res["ok"]:
+            self.used.add(mod_id)
+            self.status_var.set(f"IN THE GAME: {mod_id} is enabled and starts with the game's next start. Change something and "
+                                "press the button again to replace it; Settings > Mods turns it off.")
+        return res
+
     def cmd_import_mod(self):
         d = filedialog.askdirectory(title="Exported mod folder (contains mod.json)")
         if d:
@@ -1310,6 +1763,7 @@ class EditorApp:
 
     def cmd_quit(self):
         if self._confirm_discard():
+            self.drop_draft()
             self.root.destroy()
 
     # ------------------------------------------------------------------------------------------ validation / export
@@ -1450,23 +1904,34 @@ class EditorApp:
         self.refresh()
 
     def on_press(self, e):
+        self.canvas.focus_set()   # the arrow keys then move the selection
         s = self.pick(e.x, e.y)
+        if self.mode == "remix" and getattr(e, "state", 0) & 1:   # Shift
+            self.drag = None
+            if s:
+                self.toggle_group(s)
+            else:
+                self.drag = ("box", e.x, e.y)
+            return
         if s is None:
             self._pan_start(e)
             return
         if self.mode == "remix":
+            if s not in self.group:
+                self.group = []
             self.sel = s
             it = self.remix_item(s)
             self.drag = None
             if it and it[1] not in REFUSED:
-                self.push_undo()
-                self.drag = ("remix", s, e.x, e.y, list(self.remix_position(s)))
+                self.drag_saved = False   # a click alone is no edit
+                self.drag = ("remix", s, e.x, e.y, list(self.remix_position(s)), self.remix)
             self.refresh(redraw=False)
             self.redraw_remix(static=False)
             return
         self.select(s)
         if s[0] == "wp":
             n = s[1]
+            self.drag_saved = False
             self.drag = ("wp", n, e.x, e.y, list(self.project["route"].get(str(n), [0.0, 0.0, 0.0])))
         else:
             self.drag = None
@@ -1476,9 +1941,21 @@ class EditorApp:
             return
         if self.drag[0] == "pan":
             return self._pan_move(e)
+        if self.drag[0] == "box":
+            self.canvas.delete("box")
+            self.canvas.create_rectangle(self.drag[1], self.drag[2], e.x, e.y, outline=COL["sel"], dash=(3, 3), tags=("dyn", "box"))
+            return
+        if not self.drag_saved:
+            self.push_undo()
+            self.drag_saved = True
         if self.drag[0] == "remix":
-            _, s, x0, y0, p0 = self.drag
+            _, s, x0, y0, p0, base = self.drag
             _, a, b = VIEWS[self.view]
+            if len(self.targets()) > 1:
+                delta = [0.0, 0.0, 0.0]
+                delta[a], delta[b] = (e.x - x0) / self.scale, -(e.y - y0) / self.vscale()
+                self.move_targets(delta, base, record=False, full=False)
+                return
             p = list(p0)
             p[a] += (e.x - x0) / self.scale
             p[b] -= (e.y - y0) / self.vscale()
@@ -1493,10 +1970,12 @@ class EditorApp:
         ln = math.sqrt(sum(v * v for v in off))
         if ln > mx:
             off = [v * mx / ln for v in off]
-        self.set_waypoint_offset(n, off)
+        self.set_waypoint_offset(n, off, record=False)
 
     def on_release(self, e):
-        self.drag = None
+        box, self.drag = self.drag if self.drag and self.drag[0] == "box" else None, None
+        if box:
+            self.select_box(box[1], box[2], e.x, e.y)
 
     def _on_dz(self, v):
         if self.sel and self.sel[0] == "vtx" and not self._updating:
@@ -1571,7 +2050,7 @@ class EditorApp:
             self.redraw()
 
     def _update_selection(self):
-        for w in (self.terrain_box, self.route_box, self.remix_box, self.revert_btn):
+        for w in (self.terrain_box, self.route_box, self.remix_box, self.revert_btn, self.copy_btn, self.uncopy_btn):
             w.pack_forget()
         s, m, p = self.sel, self.model, self.project
         if not s or not m:
@@ -1781,8 +2260,10 @@ def main(argv=None):
         os.environ["R3HD_HOME"] = os.path.abspath(a.home)
         lock = hold_home_lock(a.home)
     try:
+        words.use("level_editor", words.ui_language(a.home) if a.home else "en")
         root = tk.Tk()
-        EditorApp(root, a.game_dir, a.project)
+        # one draft per installation: the editor that holds its lock keeps it
+        EditorApp(root, a.game_dir, a.project, Path(a.home) / DRAFT_NAME if a.home and (lock or os.name != "nt") else None)
         root.mainloop()
     finally:
         release_home_lock(lock)
@@ -1793,6 +2274,7 @@ def main(argv=None):
 # installer engine (r3hd_installer.check_not_running) refuses uninstall / repair / update instead of meeting locked
 # files. The lock ends with the process, also after a crash; nothing is ever killed. Windows only (msvcrt).
 EDITOR_LOCK_NAME = "level_editor.lock"
+DRAFT_NAME = "level_editor_draft.r3hdmap.json"   # unsaved work, kept every 15 seconds until it is saved (r3hd_installer.USER_ITEMS)
 
 
 def hold_home_lock(home):

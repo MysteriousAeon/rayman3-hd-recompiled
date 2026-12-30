@@ -313,6 +313,51 @@ class Prompts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.home.prepare(plan)
 
+    def test_drawn_once(self):
+        """D-500: the same things give the kept plan; anything changed, damaged or missing is drawn again."""
+        source = self.root / "glyphs.json"
+        for f in (source, *(self.root / f"{n}.png" for n in prompts.NATIVE_GLYPHS)):
+            f.write_bytes(b"1")
+        (self.home.game / "GAMEDATAbin/fix.bhf").write_bytes(b"1")
+        home, drawn, page = self.home, [], self.home.page("font", TRANSLATED)
+
+        def prepare(game, cache, plan, _source):   # writes a real plan without the slow drawing, which the other tests look at
+            drawn.append(prompts.read_mod_ranges(plan))
+            return {"result": "ok", "plan": m.write_plan_files({"cache": cache}, cache, page, [("x", "1")]),
+                    "reason": "on a mod" if plan else ""}
+
+        def start(plan=None):
+            with patch.object(prompts, "prepare", prepare):
+                del drawn[:]
+                return prompts.prepare_once(home.game, home.prompt_cache, plan, source), len(drawn)
+
+        first, n = start()
+        self.assertEqual((n, "kept" in first), (1, False))
+        text = Path(first["plan"]).read_bytes()
+        again, n = start()
+        self.assertEqual((n, again, Path(first["plan"]).read_bytes()), (0, first | {"kept": True}, text))
+        blobs = sorted((home.prompt_cache / "ranges").glob("*.bin"))
+        for what, change in (("a picture missing", blobs[0].unlink), ("a picture cut", lambda: blobs[1].write_bytes(b"")),
+                             ("the plan changed", lambda: Path(first["plan"]).write_bytes(text + b"#")), ("the plan missing", Path(first["plan"]).unlink),
+                             ("another symbol", lambda: (self.root / "cross.png").write_bytes(b"2")),
+                             ("the game changed", lambda: os.utime(home.game / "GAMEDATAbin/fix.lvl", (1, 1))),
+                             ("the record damaged", lambda: (home.prompt_cache / prompts.KEPT).write_text("[1]"))):
+            with self.subTest(what):
+                change()
+                r, n = start()
+                self.assertEqual((n, stable_text(r["plan"])), (1, stable_text(first["plan"])))
+                self.assertEqual(start()[1], 0)
+        plan = home.plan(home.page("font", TRANSLATED))
+        modded, n = start(plan)
+        self.assertEqual((n, modded["reason"]), (1, "on a mod"))
+        plan = home.plan(home.page("font", TRANSLATED))   # the launcher writes the same mods plan at every start, with another time
+        self.assertEqual(start(plan)[1], 0)
+        blob = next(Path(plan).parent.glob("ranges/*.bin"))
+        blob.write_bytes(blob.read_bytes()[:-1] + b"\xAA")
+        os.utime(blob, (5, 5))
+        with self.assertRaises(ValueError):
+            start(plan)
+
     def cycle(self, home):
         """Install, repeat, remove and reinstall: every state gives one plan, whatever came before."""
         self.home = home

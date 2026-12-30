@@ -1,0 +1,25 @@
+# Compile check for Apple processors without a Mac (G6-P259): the open-source Zig compiler (Clang with the public macOS headers; no
+# SDK of Apple). It has no frameworks (Cocoa, Metal, CoreAudio), so only parts without a window, a graphics chip or sound can be built.
+#   -DZIG=/path/to/zig -DZIG_WRAPPERS=folder for two small scripts
+set(CMAKE_SYSTEM_NAME Darwin)
+set(CMAKE_SYSTEM_PROCESSOR arm64)
+set(CMAKE_OSX_ARCHITECTURES "" CACHE STRING "" FORCE)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "" CACHE STRING "" FORCE)
+set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ZIG ZIG_WRAPPERS)
+foreach(tool cc c++ ar ranlib)
+    if(NOT EXISTS "${ZIG_WRAPPERS}/${tool}")
+        set(target "")
+        if(tool MATCHES "^c")
+            set(target "-target aarch64-macos.13.0")
+        endif()
+        file(WRITE "${ZIG_WRAPPERS}/${tool}" "#!/bin/sh\nexec \"${ZIG}\" ${tool} ${target} \"$@\"\n")
+        file(CHMOD "${ZIG_WRAPPERS}/${tool}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    endif()
+endforeach()
+set(CMAKE_C_COMPILER "${ZIG_WRAPPERS}/cc")
+set(CMAKE_CXX_COMPILER "${ZIG_WRAPPERS}/c++")
+set(CMAKE_ASM_COMPILER "${ZIG_WRAPPERS}/cc")
+set(CMAKE_AR "${ZIG_WRAPPERS}/ar" CACHE FILEPATH "")
+set(CMAKE_RANLIB "${ZIG_WRAPPERS}/ranlib" CACHE FILEPATH "")
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(CMAKE_INSTALL_NAME_TOOL llvm-install-name-tool-19 CACHE STRING "")   # only asked for, never used here

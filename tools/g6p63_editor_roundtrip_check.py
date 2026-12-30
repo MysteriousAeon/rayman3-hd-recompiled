@@ -397,4 +397,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import r3hd_gui_test  # D-519: windows only on a private desktop
+    r3hd_gui_test.private(__file__, timeout=3600)
     sys.exit(main())

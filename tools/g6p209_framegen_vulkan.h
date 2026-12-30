@@ -423,6 +423,7 @@ class VulkanEngine {
     ReleasePipelines();
     pipelines_ready_ = false;
     failed_ = false;
+    room_.Made();
     vulkan_device_ = nullptr;
     guard_.ResetVsyncGuard();
     watch_.Reset();
@@ -479,13 +480,19 @@ class VulkanEngine {
     has_last_present_ = true;
 
     if (gw != w_ || gh != h_) {
-      await_gpu_idle();
-      ReleaseWorkspace();
-      if (!InitWorkspace(gw, gh)) {
-        failed_ = true;
+      if (!room_.Try(gw, gh, now)) {
+        r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kFailed);
         return VK_NULL_HANDLE;
       }
+      await_gpu_idle();
+      ReleaseWorkspace();
       InvalidateHistory();
+      if (r3hd_rate::Room::Refused() || !InitWorkspace(gw, gh)) {
+        ReleaseWorkspace();
+        room_.Failed(gw, gh, now);
+        return VK_NULL_HANDLE;
+      }
+      room_.Made();
       last_guest_seq_ = 0;
       query_valid_.fill(false);
       guard_.ResetForResolutionChange();
@@ -1482,6 +1489,7 @@ class VulkanEngine {
   bool workspace_layouts_init_ = false;
   bool pipelines_ready_ = false;
   bool failed_ = false;
+  r3hd_rate::Room room_;  // G6-P296
 
   uint32_t prev_idx_ = 0;
   uint32_t curr_idx_ = 1;

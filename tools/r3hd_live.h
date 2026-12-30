@@ -43,6 +43,11 @@ struct Table {
   std::map<std::string, Record> records;
   void (*log)(const char* line) = nullptr;  // set by the host program; called outside the lock
   std::atomic<uint32_t> frame_gen{0};       // FrameGen: what the presenter's generator really does
+  std::atomic<uint32_t> away{0};            // 1 while another window has the keyboard (G6-P269, Sound in the Background)
+  std::atomic<uint32_t> draw_scale_x2{0};   // the renderer's scale in halves (3 = 1.5x), columns << 16 | rows; 0: not started
+  // G6-P286: the last ten seconds, from the renderer (0: not known): the time of a picture, the card's part of it, memory.
+  std::atomic<uint32_t> picture_us{0}, gpu_us{0}, video_used_mb{0}, video_budget_mb{0};
+  std::atomic<uint32_t> chosen_scale_x2{0}; // what was chosen, while the renderer runs a lower scale because it was slow (G6-P273); 0: that one runs
 };
 
 }  // namespace r3hd_live
@@ -68,6 +73,7 @@ extern "C" __attribute__((weak, visibility("default"))) r3hd_live::Table* R3HDLi
 
 namespace r3hd_live {
 
+#define R3HD_LIVE_DRAW_SCALE 1  // the member above exists
 // The table never moves, so each module asks for it once.
 inline Table& Shared() {
   static Table* const table = R3HDLiveTable();

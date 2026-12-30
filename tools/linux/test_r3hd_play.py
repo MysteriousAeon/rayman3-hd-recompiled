@@ -92,10 +92,16 @@ class Plans(unittest.TestCase):
         self.assertEqual((e["R3HD_POWER_SWIRL"], e["R3HD_BEAM_COLOR"], e["R3HD_LOCKON_COLOR"], e["R3HD_CROWN_CUTOUT"]),
                          ("restored", "restored", "restored", "cutout"))
         self.assertEqual(e["R3HD_SEAMLESS_LOOPS"], "seamless")  # D-447
+        picture = ("R3HD_TEXTURE_FILTER", "R3HD_EDGE_SMOOTHING", "R3HD_SAVING_BOX")  # G6-P235
+        self.assertEqual([e[n] for n in picture], ["aniso16", "corrected", "light"])
         v = plan(("preset", "vanilla"))["env"]
         self.assertEqual((v["R3HD_POWER_SWIRL"], v["R3HD_BEAM_COLOR"], v["R3HD_LOCKON_COLOR"], v["R3HD_CROWN_CUTOUT"]),
                          ("original", "original", "original", "original"))
         self.assertEqual(v["R3HD_SEAMLESS_LOOPS"], "seamless")  # D-457
+        self.assertEqual([v[n] for n in picture], ["original"] * 3)
+        self.assertEqual((e["R3HD_ULTRAWIDE"], v["R3HD_ULTRAWIDE"]), ("off", "off"))  # G6-P232
+        self.assertEqual((e["R3HD_FIELD_OF_VIEW"], v["R3HD_FIELD_OF_VIEW"]), ("original", "original"))  # G6-P280
+        self.assertEqual((e["R3HD_MSAA"], v["R3HD_MSAA"]), ("off", "off"))  # G6-P242
 
     def test_hud_toggle_and_prompts_reach_the_launch(self):
         e = plan(("set", ["hud_toggle=f5", "controller_prompts=playstation"]))["env"]
@@ -129,6 +135,11 @@ class Plans(unittest.TestCase):
             self.assertIn(f"REXCVAR_DEFINE_BOOL({arg[2:].split('=')[0]}, true,", text)
         self.assertIn("swapchain_create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;", text)
         self.assertIn("is_vsync_implicit_out = paint_context_.swapchain_is_fifo", text)
+
+    def test_small_arm_chips_need_no_geometry_shaders(self):
+        for machine, there in (("x86_64", False), ("AMD64", False), ("aarch64", True)):
+            with mock.patch.object(P.platform, "machine", lambda: machine):
+                self.assertEqual("--vulkan_require_geometry_shader=false" in plan()["arguments"], there, machine)
 
     def test_explicit_preferences(self):
         p = plan(("set", ["dualsense_light=on", "gameplay_subtitles=all", "window_size=1920x1080", "render_scale=auto",
@@ -380,9 +391,9 @@ class ModernFeaturesG6P206(unittest.TestCase):
                 self.assertEqual(p["render_scale_option"], opt)
                 self.assertIn(f"--resolution_scale={expected_scale}", p["arguments"])
                 captured_env = {}
-                def fake_call(argv, env=None, cwd=None):
+                def fake_start(argv, env=None, cwd=None):
                     captured_env.update(env or {})
-                    return 0
+                    return mock.Mock(wait=lambda timeout=None: 0)
                 with mock.patch.dict(P.os.environ, {
                     "R3HD_RENDER_SCALE_3_2": "1",
                     "R3HD_TEST_G6P89_SCALE_3_2": "1",
@@ -390,12 +401,36 @@ class ModernFeaturesG6P206(unittest.TestCase):
                     "R3HD_NONINTRUSIVE": "1",
                 }, clear=False):
                     with mock.patch.object(P, "prepare_button_prompt_plan"), \
-                         mock.patch.object(P.subprocess, "call", side_effect=fake_call):
+                         mock.patch.object(P.subprocess, "Popen", side_effect=fake_start):
                         P.launch(p, home / "bin")
                 self.assertNotIn("R3HD_RENDER_SCALE_3_2", captured_env)
                 self.assertNotIn("R3HD_TEST_G6P89_SCALE_3_2", captured_env)
                 self.assertNotIn("R3HD_TEST_VK_NO_D24S8", captured_env)
                 self.assertNotIn("R3HD_NONINTRUSIVE", captured_env)
+
+    @unittest.skipIf(P.os.name == "nt", "starts a shell script as the game")
+    def test_g6p270_saves_are_kept_while_the_game_runs(self):
+        """D-497: a copy before the game, one after a change, none without one; the game's exit code is unchanged."""
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            user = home / "profiles" / "default" / "user"
+            (user / "a").mkdir(parents=True)
+            (user / "a" / "one").write_text("1")
+            game = home / "game"
+            game.write_text(f"#!/bin/sh\nsleep 1; echo 2 > '{user}/a/one'; sleep 6; echo 3 > '{user}/a/one'; exit 7\n")
+            game.chmod(0o755)
+
+            def plan(name, exe):
+                return {"session": str(home / "sessions" / name), "executable": str(exe), "arguments": [f"--user_data_root={user}"], "env": {}}
+            with mock.patch.object(P, "prepare_button_prompt_plan"):
+                p = plan("20270101-100000", game)
+                self.assertEqual(P.launch(p, home), 7)
+                kept = home / "save_history" / "20270101-100000"
+                self.assertEqual([(d / "user" / "a" / "one").read_text().strip() for d in sorted(kept.iterdir())], ["1", "2", "3"])
+                self.assertEqual((p["save_snapshots"], p["save_history"]), (3, str(kept)))
+                with self.assertRaises(OSError):
+                    P.launch(plan("20270101-100001", home / "missing"), home)
+                self.assertEqual([d.name for d in (home / "save_history").iterdir()], ["20270101-100000"])
 
     def test_vulkan_log_census_extracts_gpu_swapchain_and_errors(self):
         with tempfile.TemporaryDirectory() as td:

@@ -19,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import zlib
 from pathlib import Path
 
@@ -258,6 +259,31 @@ def python_side(exe):
         check("with sides of 128 and its multiples that is the whole blob",
               all(len(M.read_part(bytes(M.layout(w, h, f)[0]), w, h, f)) == M.layout(w, h, f)[0]
                   for f in ("DXT1", "DXT5") for w, h in ((128, 128), (256, 512), (1024, 128))))
+        # the kept hashes (PR 27): a damaged file is made anew, a kept hash is used, nothing else stays behind
+        kept = Path(paths["cache"]) / "xxh64_cache.json"
+        one_small = {"hi.top": ({"_tex_targets": {st}, "_hires": [entry]}, [])}
+        good = kept.read_bytes()
+        for bad in (good[:-9], b"[1]", b'{"x": "y"}', b"\xff\xfe"):
+            kept.write_bytes(bad)
+            again, _ = M.compile_hires(paths, ["hi.top"], one_small, [])
+            check(f"a damaged list of kept hashes ({bad[:12]!r}) is made anew",
+                  again == rs and rs[0][3] in kept.read_text(encoding="utf-8"), str(again))
+        real_hash = M.xxh64
+        M.xxh64 = lambda *_: (_ for _ in ()).throw(AssertionError("hashed again"))
+        try:
+            check("a kept hash is not computed again", M.compile_hires(paths, ["hi.top"], one_small, [])[0] == rs)
+        finally:
+            M.xxh64 = real_hash
+        check("no temporary file stays", not list(kept.parent.glob("*.tmp*")))
+        held = tmp / "held.txt"
+        held.write_text("old")
+        (tmp / "held.tmp").write_text("new")
+        reader = open(held)  # Windows refuses to replace a file that is open; the tool waits for it
+        timer = threading.Timer(0.3, reader.close)
+        timer.start()
+        M.replace_file(tmp / "held.tmp", held)
+        timer.join()
+        check("a plan that is being read is replaced once it is free", held.read_text() == "new")
         sk = hires("menu\\a.dds")
         sk["skipped"] = ["transit_6"]
         r8, p8 = M.compile_hires(paths, ["hi.top"], {"hi.top": ({"_tex_targets": {tgt}, "_hires": [sk]}, [])}, [])

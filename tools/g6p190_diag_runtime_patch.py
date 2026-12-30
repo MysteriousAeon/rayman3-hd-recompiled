@@ -5,6 +5,9 @@ a GPU for this application in Windows Graphics settings, and logs every adapter 
 Host-only, one-shot at D3D12Provider::Initialize (zero steady-state overhead, no WMI, no serial IDs; the registry is
 only read, for this executable's own Windows Graphics preference). Installs tools/g6p199_gpu_preference.h to
 external/rexglue-sdk/include/rex/.
+
+G6-P288 (D-517): on a computer with fewer than six logical processors the runtime wrote the same warning at every refresh of the
+screen, 60 lines a second. It says it once now.
 """
 from pathlib import Path
 import shutil
@@ -177,3 +180,8 @@ if __name__ == '__main__':
         '\n'
         '  // Create the Direct3D 12 device.\n',
     ), (INCLUDE_OLD, INCLUDE_NEW), (CVAR_OLD, CVAR_NEW), (CHOOSE_OLD, CHOOSE_NEW)])
+    patch_once('src/system/xthread.cpp', [(
+        '    REXSYS_WARN("Too few processor cores - scheduling will be wonky");\n',
+        '    static std::atomic_flag said;  // G6-P288 (D-517): once, not at every refresh of the screen\n'
+        '    if (!said.test_and_set()) REXSYS_WARN("Too few processor cores - scheduling will be wonky");\n',
+    )])

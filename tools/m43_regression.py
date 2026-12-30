@@ -485,8 +485,14 @@ def mods_checks(launcher: Path, t: Path, keep, real_mod):
             shown = flat(dd["mod_detail"])
             b = box(dd)
             check(f"mods: {m['id']} {state}: name, version, state and the whole description are in the box",
-                  flat(m["name"]) in shown and m["version"] in shown and word in shown and shown.endswith(flat(m["description"])),
+                  flat(m["name"]) in shown and m["version"] in shown and word in shown and flat(m["description"]) in shown,
                   shown[:200])
+            # G6-P254: a covered mod also names its covered parts, after the description; otherwise nothing follows it.
+            tail = shown.rpartition(flat(m["description"]))[2].strip()
+            covered = "partly covered by a mod above it" in shown
+            check(f"mods: {m['id']} {state}: after the description come only the covered parts, when there are any",
+                  re.fullmatch(r"Covered by a mod above it: 1 text@64 \(.+\)", tail) is not None if covered else tail == "",
+                  (covered, tail[:200]))
             check(f"mods: {m['id']} {state}: every line is reachable (fits, or scrolls to its last line)",
                   b.get("lines", 0) <= b.get("fit", 0) or b.get("scroll_max", -1) + 1 >= b.get("lines", 0), b)
             check(f"mods: {m['id']} {state}: nothing overlaps or leaves the window", m30.layout_ok(dd), dd.get("controls"))

@@ -19,6 +19,9 @@
 //   * any operation outside the supported set calls Refuse(): one bounded `G6P89 REFUSE` line, the log is flushed and the
 //     process ends with exit code 137. There is no silent fallback to another scale. The integer accessors of the caches
 //     refuse too, so a scale-dependent site that was not converted cannot run with a wrong scale.
+// G6-P304 (D-531): the same path also carries 1:2 (640x360, Scale{1, 1, 2}), Vulkan only, for a graphics chip that cannot do 1280x720:
+// R3HD_RENDER_SCALE_HALF is exactly "1", or "0.5" chosen while the game runs (rex/r3hd_rescale.h). It needs the same even edges and
+// resolve sizes as 3:2; the group is 2 x 2 units -> 1. The numerator is therefore a value (Num()), no constant.
 // Output lines (bounded): G6P89 active / rt_create / resolve_map / swap_source / stats / REFUSE.
 #pragma once
 
@@ -36,7 +39,7 @@ namespace g6p89 {
 constexpr uint32_t kNum = 3;
 constexpr uint32_t kDen = 2;
 constexpr uint32_t kGroupGuestBytes = 64;   // 2 x 2 SDK units of 16 bytes (4 bytes per block)
-constexpr uint32_t kGroupHostBytes = 144;   // 3 x 3 host sub-units of 16 bytes
+constexpr uint32_t kGroupHostBytes = 144;   // 3:2: 3 x 3 host sub-units of 16 bytes; 1:2: one (GroupHostBytes())
 constexpr int kExitCode = 137;
 constexpr uint64_t kStatsSwaps = 600;
 constexpr unsigned kRtLines = 64;
@@ -88,12 +91,24 @@ inline bool Requested() {
   return requested;
 }
 
-inline std::atomic<bool>& ActiveFlag() {
-  static std::atomic<bool> active{false};
+// The numerator asked for at the start: 3 (3:2), 1 (1:2), 0 (an integer scale).
+inline uint32_t RequestedNum() {
+  static const bool half = [] {
+    const char* text = std::getenv("R3HD_RENDER_SCALE_HALF");
+    return text && std::strcmp(text, "1") == 0;
+  }();
+  return Requested() ? kNum : half ? 1 : 0;
+}
+
+// The numerator of the running scale over kDen; 0: an integer scale.
+inline std::atomic<uint32_t>& ActiveFlag() {
+  static std::atomic<uint32_t> active{0};
   return active;
 }
 
-inline bool Active() { return ActiveFlag().load(std::memory_order_relaxed); }
+inline bool Active() { return ActiveFlag().load(std::memory_order_relaxed) != 0; }
+inline uint32_t Num() { return ActiveFlag().load(std::memory_order_relaxed) == 1 ? 1 : kNum; }
+inline uint32_t GroupHostBytes() { return 16 * Num() * Num(); }
 
 struct Stats {
   std::mutex lock;
@@ -145,10 +160,10 @@ struct IntegerLogScope {
 inline bool InIntegerLogScope() { return IntegerLogScopeDepth() > 0; }
 
 // Called once by the D3D12 or Vulkan command processor when Requested() and the device can host the path.
-inline void Activate(const char* backend = "d3d12") {
-  ActiveFlag().store(true, std::memory_order_relaxed);
-  REXGPU_INFO("G6P89 active=1 scale={}/{} path=host_render_targets backend={} group_bytes={}->{} exit_code={}", kNum,
-              kDen, backend ? backend : "unknown", kGroupGuestBytes, kGroupHostBytes, kExitCode);
+inline void Activate(const char* backend = "d3d12", uint32_t num = kNum) {
+  ActiveFlag().store(num, std::memory_order_relaxed);
+  REXGPU_INFO("G6P89 active=1 scale={}/{} path=host_render_targets backend={} group_bytes={}->{} exit_code={}", num,
+              kDen, backend ? backend : "unknown", kGroupGuestBytes, GroupHostBytes(), kExitCode);
 }
 
 inline void LogInactive(const char* reason) {
@@ -161,10 +176,10 @@ struct Scale {
   uint32_t y = 1;
   uint32_t den = 1;
 
-  bool Scaled() const { return x > den || y > den; }
+  bool Scaled() const { return x != den || y != den; }
   bool Rational() const { return den != 1; }
-  bool ScaledX() const { return x > den; }
-  bool ScaledY() const { return y > den; }
+  bool ScaledX() const { return x != den; }
+  bool ScaledY() const { return y != den; }
 
   static uint32_t Axis(uint32_t v, uint32_t num, uint32_t d) {
     if (d == 1) {
@@ -211,14 +226,14 @@ struct Scale {
   uint64_t AddressExact(uint32_t guest) const {
     if (den == 1) return uint64_t(guest) * (uint64_t(x) * y);
     if (guest % kGroupGuestBytes) Refuse(kAddressAlign, guest, kGroupGuestBytes);
-    return uint64_t(guest / kGroupGuestBytes) * kGroupHostBytes;
+    return uint64_t(guest / kGroupGuestBytes) * GroupHostBytes();
   }
   // Rational only: host [first, end) holding every host byte of guest [start, start + length).
   static void RationalRange(uint32_t start, uint32_t length, uint64_t& first, uint64_t& end) {
     uint64_t g0 = uint64_t(start) / kGroupGuestBytes;
     uint64_t g1 = (uint64_t(start) + length + (kGroupGuestBytes - 1)) / kGroupGuestBytes;
-    first = g0 * kGroupHostBytes;
-    end = g1 * kGroupHostBytes;
+    first = g0 * GroupHostBytes();
+    end = g1 * GroupHostBytes();
   }
 };
 
@@ -232,13 +247,13 @@ struct Scale {
 constexpr uint32_t kResolveThreadWidthPixels = 8;
 constexpr uint32_t kResolveGroupHeightLog2 = 2;
 inline bool ResolveExtentExact(uint32_t width_div_8, uint32_t height_div_8) {
-  uint64_t host_width = uint64_t(width_div_8) * 8u * kNum / kDen;    // 8 guest px x 3/2 = 12 host px, exact
-  uint64_t host_height = uint64_t(height_div_8) * 8u * kNum / kDen;
+  uint64_t host_width = uint64_t(width_div_8) * 8u * Num() / kDen;    // 8 guest px x 3/2 = 12 host px (1:2: 4), exact
+  uint64_t host_height = uint64_t(height_div_8) * 8u * Num() / kDen;
   return host_width % kResolveThreadWidthPixels == 0 && host_height % (1u << kResolveGroupHeightLog2) == 0;
 }
 
 inline Scale ActiveScale(uint32_t integer_x, uint32_t integer_y) {
-  return Active() ? Scale{kNum, kNum, kDen} : Scale{integer_x, integer_y, 1};
+  return Active() ? Scale{Num(), Num(), kDen} : Scale{integer_x, integer_y, 1};
 }
 
 // --- Model R (reference for tests; the shader variants implement the same function) ------------------------------

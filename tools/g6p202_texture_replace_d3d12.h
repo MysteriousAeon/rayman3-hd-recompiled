@@ -23,6 +23,7 @@
 #pragma once
 
 #include <d3d12.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 #include <atomic>
@@ -80,8 +81,11 @@ class Manager {
       if (LoadManifest(std::filesystem::path(path), err)) {
         active_ = true;
         states_.assign(manifest_.entries.size(), State::kIdle);
-        Log("G6P202 texture_replace=on entries=%zu shapes=%zu budget_mb=%llu", manifest_.entries.size(),
-            manifest_.shapes.size(), (unsigned long long)(manifest_.budget_bytes >> 20));
+        const uint64_t card = CardMemory();
+        manifest_.budget_bytes = LimitBudget(manifest_.budget_bytes, card);
+        room_bytes_ = manifest_.budget_bytes;
+        Log("G6P202 texture_replace=on entries=%zu shapes=%zu budget_mb=%llu card_mb=%llu", manifest_.entries.size(),
+            manifest_.shapes.size(), (unsigned long long)(manifest_.budget_bytes >> 20), (unsigned long long)(card >> 20));
         worker_ = std::thread([this] { WorkerMain(); });
       } else {
         Log("G6P202 texture_replace=refused reason=%s", err.c_str());
@@ -253,8 +257,9 @@ class Manager {
       detach_tick_ = 0;
       detach_request_.store(true, std::memory_order_release);
     }
+    AskRoom();
     bool pressure = budget_pressure_.exchange(false, std::memory_order_acq_rel);
-    if (!pressure && committed_bytes_.load() <= manifest_.budget_bytes) {
+    if (!pressure && committed_bytes_.load() <= room_bytes_.load()) {
       // G6-P203 (D-429): refused pictures may fit again once uploads in flight are released.
       // Only real room counts: the committed bytes fell below their value at the (lowest) refusal.
       if (budget_waiting_.load(std::memory_order_acquire) && committed_bytes_.load() < refused_mark_.load())
@@ -284,13 +289,32 @@ class Manager {
       evicted_any = true;
       // G6-P203 (D-429): only as much as needed, also under pressure: evicting every unheld replacement at once
       // dropped a 64 MB budget to 5 MB resident and made pictures be prepared again moments later.
-      if (committed_bytes_.load() <= manifest_.budget_bytes * 9 / 10) break;
+      if (committed_bytes_.load() <= room_bytes_.load() * 9 / 10) break;
     }
     if (evicted_any) {  // entries refused for room may be asked again (their textures retry in the new epoch)
       ReleaseBudgetWaits();
     } else if (pressure) {  // G6-P203 (D-429): everything resident is held by a texture: ask for stale detaches
       detach_request_.store(true, std::memory_order_release);
     }
+  }
+
+  // D-482: about once a second, what the system leaves the pictures now.
+  void AskRoom() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next_room_) return;
+    next_room_ = now + std::chrono::seconds(1);
+    uint64_t budget = 0, usage = 0;
+    CardMemory(&budget, &usage);
+    const uint64_t before = room_bytes_.load(), ours = committed_bytes_.load();
+    const uint64_t room = room_guard_.Update(manifest_.budget_bytes, budget, usage, ours);
+    // Asked again every second while they hold too much: what is on the screen now may be unused in a moment.
+    if (ours > room) budget_pressure_.store(true, std::memory_order_release);
+    if (room == before) return;
+    room_bytes_ = room;
+    Log("G6P202 room_mb=%llu was_mb=%llu card_mb=%llu card_used_mb=%llu pictures_mb=%llu", (unsigned long long)(room >> 20),
+        (unsigned long long)(before >> 20), (unsigned long long)(budget >> 20), (unsigned long long)(usage >> 20),
+        (unsigned long long)(ours >> 20));
+    if (room > before && budget_waiting_.load(std::memory_order_acquire)) ReleaseBudgetWaits();
   }
 
   void ReleaseBudgetWaits() {
@@ -354,6 +378,27 @@ class Manager {
   }
 
  private:
+  // What the system lets this process use on its card, in bytes; 0 if it does not say. `usage`: what it uses.
+  uint64_t CardMemory(uint64_t* budget = nullptr, uint64_t* usage = nullptr) {
+    DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
+    const double age = std::chrono::duration<double>(std::chrono::steady_clock::now() - born_).count();
+    if (const uint64_t test = TestCardBytes(age)) {
+      info.Budget = test;
+    } else if (!adapter_asked_) {
+      adapter_asked_ = true;
+      using Create = HRESULT(WINAPI*)(REFIID, void**);
+      const HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+      const Create create = dxgi ? reinterpret_cast<Create>(GetProcAddress(dxgi, "CreateDXGIFactory1")) : nullptr;
+      Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
+      if (create && device_ && SUCCEEDED(create(IID_PPV_ARGS(&factory))))
+        factory->EnumAdapterByLuid(device_->GetAdapterLuid(), IID_PPV_ARGS(&adapter_));
+    }
+    if (adapter_ && !info.Budget && FAILED(adapter_->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) info = {};
+    if (budget) *budget = info.Budget;
+    if (usage) *usage = info.CurrentUsage;
+    return info.Budget;
+  }
+
   enum class State : uint8_t { kIdle, kQueued, kPrepared, kReady, kFailed, kBudget };
   static constexpr size_t kMaxSeen = 8192;
   // At most this many prepared uploads wait for the render thread (bounds upload memory in flight).
@@ -423,7 +468,7 @@ class Manager {
     }
     if (budget_logged_.insert(e).second)
       Log("G6P202 budget entry=%u needs_mb=%.1f resident_mb=%.1f budget_mb=%llu (the game's own texture stays)", e,
-          double(need) / 1048576.0, double(resident) / 1048576.0, (unsigned long long)(manifest_.budget_bytes >> 20));
+          double(need) / 1048576.0, double(resident) / 1048576.0, (unsigned long long)(room_bytes_.load() >> 20));
   }
 
   void WorkerMain() {
@@ -454,7 +499,7 @@ class Manager {
       // Before decoding: a picture that cannot fit the budget is not read at all.
       uint64_t estimate = EstimateHostBytes(manifest_.entries[e]);
       uint64_t now_committed = committed_bytes_.load();
-      if (now_committed + estimate > manifest_.budget_bytes) {
+      if (now_committed + estimate > room_bytes_.load()) {
         RefuseBudget(e, estimate, now_committed);
         return true;
       }
@@ -487,7 +532,7 @@ class Manager {
       // The texture and its upload buffer (until the GPU has copied it) both count against the budget.
       uint64_t need = p.bytes + p.upload_bytes;
       uint64_t prior = committed_bytes_.fetch_add(need);
-      if (prior + need > manifest_.budget_bytes) {
+      if (prior + need > room_bytes_.load()) {
         committed_bytes_ -= need;
         RefuseBudget(e, need, prior);
         return true;
@@ -565,6 +610,11 @@ class Manager {
   std::unordered_set<uint32_t> budget_logged_;
   std::atomic<bool> prepared_flag_{false};
   std::atomic<bool> budget_pressure_{false};
+  std::atomic<uint64_t> room_bytes_{kDefaultBudgetBytes};  // D-482: the limit right now, never above the manifest's
+  RoomGuard room_guard_;                                   // render thread
+  std::chrono::steady_clock::time_point next_room_{}, born_ = std::chrono::steady_clock::now();
+  Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter_;
+  bool adapter_asked_ = false;
   std::atomic<uint64_t> committed_bytes_{0};
 
   // Render thread only.

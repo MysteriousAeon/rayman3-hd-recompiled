@@ -142,7 +142,7 @@ def main() -> int:
     refresh = trace_txt.split("REX_HOOK_RAW(sub_8211DAA8)", 1)[-1].split("\n}", 1)[0]
     check("a changed picture shape sets the views up again once, before the title's camera update (E-740)",
           "REX_HOOK_RAW(sub_8211DAA8)" in trace_txt and "R3HDAspectProjectionYScale()" in refresh
-          and 0 < refresh.find("if (g_view_shape.NeedsSetUp(scale))") < refresh.find("sub_82110468(ctx, base)")
+          and 0 < refresh.find("taller = g_view_shape.NeedsSetUp(scale)") < refresh.find("sub_82110468(ctx, base)")
           < refresh.find("ctx = saved") < refresh.find("__imp__sub_8211DAA8(ctx, base)"))
     for half_deg in (20.0, 29.0, 40.0):
         t = math.tan(math.radians(half_deg))  # y / z of the frustum edge at 16:9

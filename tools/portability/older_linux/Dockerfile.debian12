@@ -1,0 +1,4 @@
+# Debian 12 as it is, with a screen in memory and a graphics driver that draws with the processor: does the Linux version start on this older system?
+FROM debian:12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers libvulkan1 libstdc++6 libx11-6 libx11-xcb1 libxcb1 libxext6 libxcursor1 libxi6 \
+ libxrandr2 libxss1 libxtst6 libxfixes3 libxkbcommon0 libwayland-client0 libasound2 python3 && rm -rf /var/lib/apt/lists/*

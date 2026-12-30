@@ -12,6 +12,7 @@ TaskSettings=Create a desktop shortcut for &Settings (display, graphics, keyboar
 PlayComment=Play with your saved settings
 SettingsComment=Display, graphics, keyboard and game profile
 LevelEditorComment=Edit the start floor of level intro_20 and export it as a mod
+ModWorkshopComment=Make a mod with your own voices, music, pictures and texts
 RunPlay=Launch Rayman 3 HD Recompiled
 RunSettings=Open Settings
 

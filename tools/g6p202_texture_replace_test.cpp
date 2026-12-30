@@ -223,6 +223,27 @@ int main(int argc, char** argv) {
                      line("DXT5", "512", "512", "0123456789abcdef", "4", "c") +
                      line("DXT1", "256", "64", "fedcba9876543210", "2", "u") + "end 2\n";
     CHECK(ParseManifest(ok, m, err) && m.entries.size() == 2 && m.budget_bytes == (256ull << 20), "manifest ok");
+    constexpr uint64_t kMB = 1ull << 20;
+    CHECK(LimitBudget(1024 * kMB, 0) == 1024 * kMB && LimitBudget(1024 * kMB, 11000 * kMB) == 1024 * kMB &&
+              LimitBudget(1024 * kMB, 4096 * kMB) == 1024 * kMB && LimitBudget(1024 * kMB, 1600 * kMB) == 400 * kMB &&
+              LimitBudget(1024 * kMB, 100 * kMB) == 25 * kMB && LimitBudget(256 * kMB, 2000 * kMB) == 256 * kMB,
+          "a small card gives larger pictures a quarter of its memory");
+    {
+      RoomGuard g;  // limit 1024 MB; the process may use 4000 MB, of which other things take 1000 MB
+      CHECK(g.Update(1024 * kMB, 4000 * kMB, 1500 * kMB, 500 * kMB) == 1024 * kMB, "room: enough, the limit stays");
+      CHECK(g.Update(1024 * kMB, 1400 * kMB, 1500 * kMB, 500 * kMB) == 350 * kMB, "room: less counts at once, an eighth stays free");
+      bool held = true;
+      for (int i = 0; i < 9; ++i) held &= g.Update(1024 * kMB, 4000 * kMB, 1350 * kMB, 350 * kMB) == 350 * kMB;
+      CHECK(held && g.Update(1024 * kMB, 1800 * kMB, 1350 * kMB, 350 * kMB) == 700 * kMB,
+            "room: more only after ten answers, and then the least of them");
+      for (int i = 0; i < 9; ++i) g.Update(1024 * kMB, 4000 * kMB, 1000 * kMB, 0);
+      CHECK(g.Update(1024 * kMB, 1400 * kMB, 1000 * kMB, 0) == 350 * kMB && g.Update(1024 * kMB, 4000 * kMB, 1000 * kMB, 0) == 350 * kMB,
+            "room: a bad answer starts the count again");
+      CHECK(g.Update(1024 * kMB, 500 * kMB, 900 * kMB, 0) == 0, "room: none when the rest already takes too much");
+      RoomGuard u;
+      CHECK(u.Update(256 * kMB, 0, 0, 0) == 256 * kMB, "room: a system that does not answer changes nothing");
+      CHECK(TestCardBytes(0) == 0, "the test value is not set in a normal run");
+    }
     CHECK(m.entries.size() == 2 && m.entries[0].scale_log2 == 2 && m.entries[0].compress &&
               m.entries[1].scale_log2 == 1 && !m.entries[1].compress,
           "manifest fields");

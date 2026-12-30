@@ -38,8 +38,8 @@
 ;   - The bundled Turkish translation is applied after the install by tools\r3hd_bundled_mods.py (M49 policy below:
 ;     a fresh installation follows the setup language; an existing one keeps its on / off choice, its order and any
 ;     newer version, and never gets a missing or removed copy back). /TURKISH=0|1|2|3 overrides it (tests).
-;   - Gameplay subtitles (D-090): no wizard page; a preference set in Settings > Corrections. The engine turns them on
-;     for a fresh HD+ installation (off for Vanilla and Custom on Vanilla); an existing one keeps its value.
+;   - Gameplay subtitles (D-090): no wizard page; a preference set in Settings > Corrections, on with HD+
+;     and off with Vanilla unless the person chose otherwise (D-549).
 ;     /GAMEPLAYSUBS=all|original sets them explicitly (tests).
 ;   - Test builds only: /DDpiProxyFont=<pt> (dialog font size: the wizard scales by font base units as at a higher
 ;     DPI) and /DFastCompression.
@@ -59,7 +59,7 @@
 ; its .zip is left in {app}\extras for Settings > Mods). An EXISTING installation keeps what it has: an installed copy
 ; is updated in place (on / off and order kept, a newer one kept), a missing or removed one is not added (--want 3).
 ; Silent: /TURKISH=0|1|2|3 overrides that choice (tests).
-#define AppVersion "1.8.0"
+#define AppVersion "2.0.0"
 #define AppTitle "Rayman 3 HD Recompiled"
 #ifdef BundledMod
   #define Playtest
@@ -154,6 +154,8 @@ Name: "{code:MenuDir}\Rayman 3 HD Recompiled"; Filename: "{app}\app\r3hd_launche
 Name: "{code:MenuDir}\Rayman 3 HD Recompiled - Settings"; Filename: "{app}\app\r3hd_launcher.exe"; WorkingDir: "{app}"; Comment: "{cm:SettingsComment}"; IconFilename: "{app}\app\r3hd_launcher.exe"; IconIndex: 1; Check: MenuShortcuts; AppUserModelID: "Rayman3HDRecompiled.Settings"
 ; G6-P31 (D-287): the constrained intro_20 level editor, started by the launcher (the same entry as the Mods page).
 Name: "{code:MenuDir}\Rayman 3 HD Recompiled - Level Editor"; Filename: "{app}\app\r3hd_launcher.exe"; Parameters: "--level-editor"; WorkingDir: "{app}"; Comment: "{cm:LevelEditorComment}"; IconFilename: "{app}\app\r3hd_launcher.exe"; Check: MenuShortcuts; AppUserModelID: "Rayman3HDRecompiled.LevelEditor"
+; G6-P262 (D-489): the Mod Workshop, the window for the mod kit.
+Name: "{code:MenuDir}\Rayman 3 HD Recompiled - Mod Workshop"; Filename: "{app}\app\r3hd_launcher.exe"; Parameters: "--mod-workshop"; WorkingDir: "{app}"; Comment: "{cm:ModWorkshopComment}"; IconFilename: "{app}\app\r3hd_launcher.exe"; Check: MenuShortcuts; AppUserModelID: "Rayman3HDRecompiled.ModWorkshop"
 Name: "{code:MenuDir}\Rayman 3 HD Recompiled - Uninstall"; Filename: "{uninstallexe}"; Check: MenuShortcuts
 Name: "{code:DesktopDir}\Rayman 3 HD Recompiled"; Filename: "{app}\app\r3hd_launcher.exe"; Parameters: "--play"; WorkingDir: "{app}"; Comment: "{cm:PlayComment}"; Check: DesktopShortcut and not HasPlayIcon; AppUserModelID: "Rayman3HDRecompiled.Game"
 Name: "{code:DesktopDir}\Rayman 3 HD Recompiled"; Filename: "{app}\app\r3hd_launcher.exe"; Parameters: "--play"; WorkingDir: "{app}"; Comment: "{cm:PlayComment}"; IconFilename: "{app}\data\play_icon.ico"; Check: DesktopShortcut and HasPlayIcon; AppUserModelID: "Rayman3HDRecompiled.Game"

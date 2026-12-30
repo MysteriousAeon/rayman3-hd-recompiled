@@ -399,11 +399,63 @@ def export_mod(p, game_dir, out_dir):
 # that overlaps a transaction's ranges (STRUCTURAL_CONFLICT) and accepts disjoint ones; the production overlay checks
 # the transaction's declared image first and then serves other mods' disjoint ranges over it (m33_mod_overlay.h,
 # G5-P3). No editable remix item overlaps the intro_20 production transaction (E-522); the combination is not
-# runtime-tested.
+# runtime-tested. A project with copied objects (G6-P301, D-528) makes the level grow; r3hd_object_copies.py builds and checks that.
 REMIX_FORMAT = "r3hd-level-editor-project-v2"
 REMIX_KEYS = {"format", "level", "target", "actors", "waypoints", "meta"}
+MAX_GROUPS = 64   # G6-P278 (D-507): "groups", only in a project that has some, so that a project without them opens in older versions
 ACTOR_KEYS = {"model", "instance", "matrix_sha256", "position"}
 WAYPOINT_KEYS = {"model", "instance", "variable", "node", "waypoint_sha256", "position"}
+# G6-P301 (D-528): "copies", only in a project that has some. Each is one more object like the original (model, instance), at a
+# place of its own; "copy" is its number in the project. In a loaded level a copy is an actor (model, COPY_BASE + copy).
+COPY_KEYS = ACTOR_KEYS | {"copy"}
+COPY_BASE = 4000
+MAX_COPIES = rm.object_copies.MAX_COPIES
+# Kinds of which a copy was seen in the running game (E-823): at its place, alive, in the same script state as its original. Only lums and
+# pickups were also seen being used: they were collected and counted. LAU_mGenColRefluxCorps is left out: its copies went to where the originals are.
+COPY_KINDS = {"LAU_mLumGrappin", "LAU_mLums", "MAT_mSteamWall", "MIC_mGlobAccessoire", "Mic_mCrateToBreak", "Mic_mDancingTeen",
+              "Mic_mFallingPlank", "Mic_mHiddenPlank", "Mic_mMouse", "Mic_mTurningPlank", "NIK_mChameleon", "NIK_mGen_AOJ",
+              "NIK_mPickup", "NIK_mPickupGrape", "NIK_mTeensy_Cine_Menu00", "NIN_m_ArtiBof", "NIN_m_Lums_Int10", "NIN_m_SnipeBof",
+              "NIN_m_ToadIntro", "ODA_ENV_Bat", "ODA_mBaffeSimple", "ODA_m_CagouMenuE3", "YAM_mPowerz"}
+# G6-P302 (D-529): "turns", only in a project that has some: how far an object is turned to the left about the vertical, seen from above.
+# A copy keeps that number ("degrees") in its own row.
+TURN_KEYS = {"model", "instance", "matrix_sha256", "degrees"}
+TURN_KINDS = {"EbK_Knaaren_Cine", "EbK_Knaaren_Light", "FRG_mMoveRay", "IDA_NIK_mGenSoundFightDetect", "LAU_mCagArtiDonkeyKong", "LAU_mCagArtiMirador",
+              "LAU_mCagArtilleur", "LAU_mGenEcrasement", "LAU_mGenLockMastercag", "LAU_mGenPerturbationEau", "LAU_mGestionGrappins",
+              "LAU_mGestionMultiPersos", "LAU_mGestionPortail", "LAU_mGestionSnipers_Wood50", "LAU_mLumGrappin", "LAU_mLums",
+              "LAU_mMastercagSnipe", "LAU_mRefluxCine", "LevelSk8_20", "MAT_mBouclius", "MAT_mFlabarBase", "MAT_mSteamWall", "Mic_mBarrel",
+              "Mic_mBitmapAnimator", "Mic_mBoing2", "Mic_mCheckPointSk8", "Mic_mColumn", "Mic_mCrateToBreak", "Mic_mDJ", "Mic_mDancingTeen",
+              "Mic_mDancingTurtle", "Mic_mDoor19", "Mic_mEndOfSk8", "Mic_mFabShuttle", "Mic_mFallingPlank", "Mic_mGenBonus",
+              "Mic_mHiddenPlank", "Mic_mRazorFlyEnd", "Mic_mShadowGenerator", "Mic_mShuttleStarter", "Mic_mShuttleTower30",
+              "Mic_mTurningPlank", "NIK_mBrouillardCycling", "NIK_mChameleon", "NIK_mGenManager", "NIK_mGenSound",
+              "NIK_mGenSoundFightMulti", "NIK_mGenSoundFightSimple", "NIK_mGenSoundJingle", "NIK_mGen_AOJ", "NIK_mGlob_Menu_00",
+              "NIK_mLuisaneGenerator", "NIK_mPlum", "NIK_mPlumMagnet", "NIK_mPlumTarget", "NIK_mSpoAnimate", "NIK_mSpoAutoDeploy",
+              "NIK_mSpoAutomaticDoor", "NIK_mSpoBreakable", "NIK_mSpoCagPump", "NIK_mSpoColumn", "NIK_mSpoConveyor",
+              "NIK_mSpoDiaphragmDoor", "NIK_mSpoDisplayManager", "NIK_mSpoRotateMulti", "NIK_mSpoShakeMulti", "NIK_mSpoTimerColumn",
+              "NIK_mSpoWobbler", "NIK_mSwitchDelay", "NIK_mTeensy_Cine_Menu00", "NIN_GenTroncMove", "NIN_m_ArtiBof",
+              "NIN_m_CagouCine_Intro17", "NIN_m_CagouIntro", "NIN_m_CagousnipeCine", "NIN_m_ChangeMap", "NIN_m_DarkLumChief_Intro",
+              "NIN_m_DarkLumsChief_Cine", "NIN_m_DiriBof", "NIN_m_Dirigeable", "NIN_m_FairyIntro", "NIN_m_FrancescoGoUp",
+              "NIN_m_FrancesoFab", "NIN_m_GenObst", "NIN_m_GenPorte", "NIN_m_GestionChute", "NIN_m_GestionKnaaren", "NIN_m_GestionSPOFall",
+              "NIN_m_GlobCine_Intro20", "NIN_m_HrolkBof", "NIN_m_Ludivine_Cine", "NIN_m_Lums_Int10", "NIN_m_Mano_Intro_10", "NIN_m_NewStic",
+              "NIN_m_RayCine_Intro17", "NIN_m_SnipeFact_50", "NIN_m_SticBof", "NIN_m_SwapSpoDoor", "NIN_m_ToadIntro",
+              "ODA_AntiCycloneAcores", "ODA_CamOnCharacter2", "ODA_DeathChecker", "ODA_DemonStratorFreezerTxt", "ODA_DemonStratorTgtOnly",
+              "ODA_Dummy", "ODA_ENV_Mouse_4x4", "ODA_GenArrival", "ODA_KnaarHit", "ODA_MultiCineTextLcher", "ODA_MultiGenCamOnOff",
+              "ODA_SenorMeteo", "ODA_ShaolinMaster", "ODA_Sinus", "ODA_SwitchGenCameraOff", "ODA_SwitchMultiKill",
+              "ODA_SwitchMultiPersosOnOff", "ODA_SwitchPureGround", "ODA_Teleporteur", "ODA_TesteEtat", "ODA_m2Gong1Knaaren",
+              "ODA_mBaffeSimple", "ODA_mGong", "ODA_mGongDelay", "ODA_mKnaarFire", "ODA_mKnaarPaf", "ODA_mKnaarenDoor",
+              "ODA_mMultiCharacterSpeech", "ODA_mMultiSpeechAll", "ODA_mMultiTalkText", "ODA_mNewBramble", "ODA_mNewTurtle",
+              "ODA_mTeenMOutCage", "ODA_mTeenWoodCage", "ODA_mUglyLocker", "ODA_mUglyThing", "ODA_mVerduleBase", "ODA_m_CagouMenuE3",
+              "OLP_DetectRaymanGlobox", "OLP_GenEarthQuake", "OLP_GenMachineFact_34", "OLP_GenPreviensKnaarens",
+              "OLP_GenSpecific_SniperAmbianceFin", "OLP_GenVirePierresIntro20", "PSY_SequenceMount50", "PSY_m_SPOLoop", "REN_ShipCheck",
+              "REN_ShipDistance", "REN_ShipSound", "SET_Hrolk_CineMoor60", "SET_mCagouSnipeDrunk", "SET_mCagouSnipeQuarrel",
+              "SET_mFakeGlobFlash", "SET_mFixePosPerso", "SET_mGenPaf", "SET_mGenPafEject", "SET_mGenPiranhaSolo", "SET_mGenSnowBall",
+              "SET_mGenStorm", "SET_mLumGlobSpeech", "SET_mMultiSwitchDelay", "SET_mPiranhaBanc", "SET_mSPOWobblerTw40", "SET_mTeensy",
+              "SET_mTeensyGhost", "SET_mTwinBF", "XAP_mDalleWaypointOn", "YAM_GenCagVise", "YAM_GenCrypteMoor30", "YAM_GenDebutMoor30",
+              "YAM_GenDetecteRay", "YAM_GenEntreDeux", "YAM_GenEnvoieMessage", "YAM_GenEt", "YAM_GenGratPonctuel", "YAM_GenInterrupteurBox",
+              "YAM_GenInterrupteurWpt", "YAM_GenLockTow40", "YAM_GenOu", "YAM_GenPasDeVis", "YAM_GenSpec_TireSurRayman",
+              "YAM_GenSwitchRayNoFist", "YAM_mArtilleurMoor30", "YAM_mDirigible2", "YAM_mPowerz", "YAM_mRefBlob", "YAM_mRflyCine",
+              "YAM_mVoyageAuBoutDeLaNuit", "ZHT_BonusInterface"}
+COPY_WHY = ("a copy: one more object like the original. Copies of this kind were seen in the game, in the same state as their originals "
+            "(E-823); this one was not")
 # exact level identities: lvl / ptr equal the repository's existing pins (STRUCT_ALLOW intro_10 / intro_20,
 # COLLISION_ALLOW intro_15); transit is the file the in-place readers also check for references
 REMIX_LEVELS = {
@@ -421,46 +473,104 @@ REMIX_LEVELS = {
                  "note": "walking level (graph C consumer measured, E-480; terrain / FairyLight in v1 level-patch "
                          "projects)"},
 }
-# G6-P66 (D-315): development-only level entries. Not part of the editor's supported levels: such a level is offered,
-# opened, validated, exported or reopened only while R3HD_DEV_EDITOR_LEVELS names it (comma-separated) in the
-# environment that started the editor; otherwise it is refused like any other level. Pinned by exact lvl / ptr /
-# transit SHA-256 like REMIX_LEVELS. Edits are narrowed to the listed actor models (instances the compiler accepts),
-# moves of at most `max_actor_move`, and no waypoints: every other actor and every graph is shown read-only (LOCKED).
-DEV_LEVELS_ENV = "R3HD_DEV_EDITOR_LEVELS"
-DEV_LEVELS = {
-    "wood_10": {"lvl": "d2402e23f771143d5906569b9562abce5ba4c2af3b1f342106b394c1b5b0bedc",
-                "ptr": "ead99e4313d3aceb54304a7bb5f221585bce97451545a7572c7997868eba6a1b",
-                "transit": "f570b6ed498f2966f70efd94a3d82e8fb5d00038d578f7244d6e0cd37163a701",
-                "note": "DEVELOPMENT ONLY (G6-P66): first post-intro level; Powerz / Chameleon positions only, "
-                        "no waypoints",
-                "actor_models": ("YAM_mPowerz", "NIK_mChameleon"), "waypoints": False, "max_actor_move": 5.0},
+# G6-P256 (D-477): the other levels. r3hd_editor_levels.json beside this module records, for each level, what every
+# actor the compiler accepts did in a hidden run of the game with all of them moved 5 units: one letter an instance.
+# It names a model only by a short hash (model_ref), so it holds no text of the game.
+# Such a level moves only actors that took the new place, at most as far as it was measured. Its routes were moved 2 units
+# in further runs; "routes" lists those whose owner was seen walking the moved route, and only their points can be edited.
+# The files are pinned by the catalog of r3hd_view_levels.json.
+MEASURED_FILE = rm.PLACEMENT_EVIDENCE
+MEASURED_FORMAT = rm.PLACEMENT_EVIDENCE_FORMAT
+MEASURED_MOVE = 5.0
+MEASURED_ROUTE_MOVE = 2.0
+MEASURED = {
+    "k": ("placement", "G6-P256: appeared at a place 5 units away and kept it for 20 s; its behaviour there was not "
+                       "observed"),
+    "m": ("placement", "G6-P256: appeared at a place 5 units away, then moved by itself; its behaviour there was not "
+                       "observed"),
+    "o": ("script_overridden", "G6-P256: the game puts this actor at a place of its own; a new position has no effect"),
+    "s": ("locked", "G6-P259: this actor had not started when the run looked, and too few others of its kind showed what it does then"),
+    "u": ("locked", "G6-P256: the run could not show whether this actor takes a new position"),
 }
 
 
-def dev_levels_enabled(env=None):
-    """The DEV_LEVELS the environment enables (R3HD_DEV_EDITOR_LEVELS, comma-separated; unknown names ignored)."""
-    v = (os.environ if env is None else env).get(DEV_LEVELS_ENV, "")
-    return sorted({x.strip() for x in v.split(",")} & set(DEV_LEVELS))
+model_ref = rm.model_ref
+
+
+def load_measured(path=None):
+    """{level: {model ref: letters}} of the measured levels; {} if the file is absent or malformed. Never raises."""
+    try:
+        d = json.loads(Path(path or MEASURED_FILE).read_text(encoding="utf-8"))
+        if d["format"] != MEASURED_FORMAT:
+            return {}
+        return {lv: dict(e) for lv, e in d["levels"].items() if _level_name_ok(lv) and isinstance(e, dict) and e
+                and all(isinstance(v, str) and set(v) <= set(MEASURED) | {"-"} for v in e.values())}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def load_measured_routes(path=None):
+    """{level: {(model ref, instance, variable)}} of the routes an actor followed after they were moved; {} if absent or
+    malformed. Never raises."""
+    try:
+        d = json.loads(Path(path or MEASURED_FILE).read_text(encoding="utf-8"))
+        if d["format"] != MEASURED_FORMAT:
+            return {}
+        return {lv: {(k, n, v) for k, n, v in rows} for lv, rows in d.get("routes", {}).items() if _level_name_ok(lv)
+                and all(isinstance(k, str) and type(n) is int and type(v) is int for k, n, v in rows)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+_MEASURED = None
+_MEASURED_ROUTES = None
+
+
+def measured_routes(level):
+    """The routes of a measured level whose points can be edited, as (model ref, instance, variable); none for the
+    intros, which have rules of their own."""
+    global _MEASURED_ROUTES
+    if _MEASURED_ROUTES is None:
+        _MEASURED_ROUTES = load_measured_routes()
+    return _MEASURED_ROUTES.get(level, set()) if is_measured_level(level) else set()
+
+
+def route_walked(level, ident):
+    key, instance, variable = ident
+    return (model_ref(key), instance, variable) in measured_routes(level)
+
+
+def measured():
+    global _MEASURED
+    if _MEASURED is None:
+        _MEASURED = load_measured()
+    return _MEASURED
+
+
+def measured_actor(level, key, instance):
+    """(status, why) of the measurement for one actor, or None."""
+    letters = measured().get(level, {}).get(model_ref(key), "")
+    return MEASURED.get(letters[instance]) if instance < len(letters) else None
 
 
 def level_entry(level):
-    """The pinned entry of an editable level: REMIX_LEVELS, or an enabled DEV_LEVELS entry; else EditorError."""
+    """The pinned entry of an editable level: REMIX_LEVELS, or a measured level of the catalog; else EditorError."""
     if level in REMIX_LEVELS:
         return REMIX_LEVELS[level]
-    if level in DEV_LEVELS and level in dev_levels_enabled():
-        return DEV_LEVELS[level]
-    if level in DEV_LEVELS:
-        raise EditorError("UNSUPPORTED", f"level {level!r} is a development-only editor level; it needs "
-                                         f"{DEV_LEVELS_ENV}={level} in the environment that started the editor")
-    raise EditorError("UNSUPPORTED", f"level {level!r} (supported: {', '.join(REMIX_LEVELS)})")
+    if level in remix_level_names():
+        return {**{k: view_catalog()[level][k] for k in ("lvl", "ptr", "transit")}, "max_actor_move": MEASURED_MOVE,
+                "note": "measured in one hidden run; try the level yourself after a change"}
+    raise EditorError("UNSUPPORTED", f"level {level!r} (supported: {', '.join(remix_level_names())})")
 
 
-def is_dev_level(level):
-    return level in DEV_LEVELS and level not in REMIX_LEVELS
+def is_measured_level(level):
+    return level not in REMIX_LEVELS and level in remix_level_names()
 
 
 def remix_level_names():
-    return list(REMIX_LEVELS) + [lv for lv in dev_levels_enabled() if lv not in REMIX_LEVELS]
+    """The three intros, then every measured level that the catalog pins."""
+    return list(REMIX_LEVELS) + sorted(lv for lv in measured() if lv not in REMIX_LEVELS
+                                       and view_catalog().get(lv, {}).get("class") == "view")
 
 
 def actor_move_limit(level):
@@ -468,6 +578,198 @@ def actor_move_limit(level):
         return float(level_entry(level).get("max_actor_move", MAX_ACTOR_MOVE))
     except EditorError:
         return MAX_ACTOR_MOVE
+
+
+def move_limit(model, actor):
+    """How far this actor may move: as far as its level allows, or less where only less was measured (D-483). A copy may stand
+    as far away as the level's objects do."""
+    if "copy_of" in actor:
+        return actor["max_move"]
+    return min(getattr(model, "max_actor_move", MAX_ACTOR_MOVE), actor.get("max_move", MAX_ACTOR_MOVE))
+
+
+def waypoint_move_limit(level):
+    return MEASURED_ROUTE_MOVE if is_measured_level(level) else MAX_WAYPOINT_MOVE
+
+
+# G6-P259: moving things, one or several together. An item is ("actor", (model, instance)) or ("rwp", (model, instance,
+# variable, node)), as in the editor's window.
+def remix_item(model, item):
+    """(original position, status, why, maximum move) of an actor or a route point, or None."""
+    if not model or not item:
+        return None
+    kind, ident = item
+    if kind == "actor":
+        a = model.actors.get(ident)
+        return a and (a["position"], a["status"], a["why"], move_limit(model, a))
+    if kind == "rwp":
+        g = model.graphs.get(ident[:3])
+        nd = g["nodes"][ident[3]] if g and ident[3] < len(g["nodes"]) else None
+        if not nd:
+            return None
+        st = "locked" if g["status"] == "locked" or nd["why"] else g["status"]
+        return nd["position"], st, (nd["why"] or g["why"]), waypoint_move_limit(model.level)
+    return None
+
+
+def remix_positions(p):
+    """{item: new position} of every edit in a remix project."""
+    out = {("actor", (a["model"], a["instance"])): tuple(a["position"]) for a in p["actors"]}
+    out.update({("rwp", (w["model"], w["instance"], w["variable"], w["node"])): tuple(w["position"]) for w in p["waypoints"]})
+    out.update({copy_item(c): tuple(c["position"]) for c in p.get("copies", [])})
+    return out
+
+
+def remix_turns(p):
+    """{item: degrees} of every turned object of a project."""
+    out = {("actor", (a["model"], a["instance"])): a["degrees"] for a in p.get("turns", [])}
+    out.update({copy_item(c): c["degrees"] for c in p.get("copies", []) if "degrees" in c})
+    return out
+
+
+def with_turns(p, model, turns):
+    """The project with every item of {item: degrees} looking that way; 0 is the way of the original and leaves no edit."""
+    now, copies = {k: v for k, v in remix_turns(p).items() if k[1][1] < COPY_BASE}, {copy_item(c): dict(c) for c in p.get("copies", [])}
+    for k, v in turns.items():
+        v = half_turn(v)
+        why = model.turn_problem(k[1]) if k[0] == "actor" and k[1] in model.actors else "only objects can be turned"
+        if why and v:
+            raise EditorError("UNSUPPORTED", f"{model.actors[k[1]]['name'] + ' ' + item_tag(k[1]) + ': ' if k[1] in model.actors else ''}{why}")
+        row = copies.get(k, {"degrees": 0}) if k[1][1] >= COPY_BASE else now
+        name = "degrees" if k[1][1] >= COPY_BASE else k
+        row.pop(name, None)
+        if v:
+            row[name] = v
+    old = {("actor", (a["model"], a["instance"])): a for a in p.get("turns", [])}
+    return check_remix(dict(p, copies=list(copies.values()), turns=[old[k] if k in old and old[k]["degrees"] == v else {
+        "model": k[1][0], "instance": k[1][1], "matrix_sha256": model.actors[k[1]]["matrix_sha256"], "degrees": v} for k, v in now.items()]))
+
+
+def half_turn(v):
+    """The same direction between -180 (not itself) and 180 degrees, to a hundredth."""
+    v = round(math.fmod(v, 360), 2)
+    return f32(v - 360 if v > 180 else v + 360 if v <= -180 else v) + 0.0
+
+
+def within(orig, pos, limit):
+    """pos as float32 values, never farther than limit from orig (a farther one is pulled back towards it)."""
+    out, pull = [f32(v) for v in pos], 1.0
+    for hair in (0.0, 1e-6, 1e-5, 1e-4, 1e-3):
+        d = math.dist(out, orig)
+        if d <= limit:
+            break
+        pull = limit / math.dist(pos, orig) * (1 - hair)
+        out = [f32(o + (v - o) * pull) for v, o in zip(pos, orig)]
+    return out
+
+
+def with_positions(p, model, places):
+    """The project with every item of {item: position} at its place; an original place removes the edit."""
+    r, now = dict(p), remix_positions(p)
+    now.update({k: tuple(v) for k, v in places.items()})
+    copies = [dict(c, position=list(now.pop(copy_item(c)))) for c in p.get("copies", [])]   # one stays, wherever it stands
+    now = {k: v for k, v in now.items() if k not in places or math.dist(v, remix_item(model, k)[0]) > 0}
+    keep_a = {("actor", (a["model"], a["instance"])): a for a in p["actors"]}
+    keep_w = {("rwp", (w["model"], w["instance"], w["variable"], w["node"])): w for w in p["waypoints"]}
+    r["actors"], r["waypoints"], r["copies"] = [], [], copies
+    for k, pos in now.items():
+        if k[0] == "actor":
+            sha = keep_a[k]["matrix_sha256"] if k in keep_a else model.actors[k[1]]["matrix_sha256"]
+            r["actors"].append({"model": k[1][0], "instance": k[1][1], "matrix_sha256": sha, "position": list(pos)})
+        else:
+            sha = keep_w[k]["waypoint_sha256"] if k in keep_w else model.graphs[k[1][:3]]["nodes"][k[1][3]]["waypoint_sha256"]
+            r["waypoints"].append({"model": k[1][0], "instance": k[1][1], "variable": k[1][2], "node": k[1][3],
+                                   "waypoint_sha256": sha, "position": list(pos)})
+    return check_remix(r)
+
+
+def move_together(p, model, items, delta):
+    """(project, part): the items moved by the same delta, so they keep their places relative to each other. When one of
+    them would pass its limit all of them stop there: part (0 to 1) is how much of delta was used."""
+    now, part, start = remix_positions(p), 1.0, {}
+    for k in items:
+        orig, status, why, limit = remix_item(model, k)
+        if status in ("locked", "script_overridden"):
+            raise EditorError("LOCKED", f"{k[1]}: {why}")
+        start[k] = (orig, now.get(k, orig), limit)
+        c = [a - b for a, b in zip(start[k][1], orig)]
+        qa, qb, qc = sum(d * d for d in delta), sum(d * v for d, v in zip(delta, c)), sum(v * v for v in c) - limit * limit
+        if qa > 0:   # the part of the way at which this item is exactly at its limit
+            part = min(part, max(0.0, (-qb + math.sqrt(max(0.0, qb * qb - qa * qc))) / qa))
+    return with_positions(p, model, {k: within(o, [v + d * part for v, d in zip(at, delta)], limit)
+                                     for k, (o, at, limit) in start.items()}), part
+
+
+def _starts(p, model, items):
+    """{item: (original, position now, limit)}; a locked one is refused."""
+    now, out = remix_positions(p), {}
+    for k in items:
+        orig, status, why, limit = remix_item(model, k)
+        if status in ("locked", "script_overridden"):
+            raise EditorError("LOCKED", f"{k[1]}: {why}")
+        out[k] = (orig, now.get(k, orig), limit)
+    return out
+
+
+def _reshape(p, model, items, at):
+    """(project, part): at(position, centre, part) for all items, with the largest part (0 to 1) that keeps each inside its limit."""
+    start = _starts(p, model, items)
+    centre = [sum(s[1][i] for s in start.values()) / len(start) for i in range(3)]
+    fits = lambda f: all(math.dist(at(now, centre, f), orig) <= limit for orig, now, limit in start.values())  # noqa: E731
+    part = 1.0
+    if not fits(1.0):
+        lo, hi = 0.0, 1.0
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+        part = lo
+    return with_positions(p, model, {k: within(o, at(now, centre, part), limit) for k, (o, now, limit) in start.items()}), part
+
+
+def turn_together(p, model, items, degrees):
+    """The items go round their common centre, seen from above, and those that can be turned look that much further round too."""
+    def at(q, c, part):
+        a = math.radians(degrees * part)
+        x, y = q[0] - c[0], q[1] - c[1]
+        return [c[0] + x * math.cos(a) - y * math.sin(a), c[1] + x * math.sin(a) + y * math.cos(a), q[2]]
+    q, part = _reshape(p, model, items, at)
+    now = remix_turns(q)
+    return with_turns(q, model, {k: now.get(k, 0) + degrees * part for k in items if k[0] == "actor" and not model.turn_problem(k[1])}), part
+
+
+def spread_together(p, model, items, factor):
+    """The items move away from their common centre (factor above 1) or towards it, on the level; heights stay."""
+    return _reshape(p, model, items, lambda q, c, part: [c[i] + (q[i] - c[i]) * (1 + (factor - 1) * part) for i in (0, 1)] + [q[2]])
+
+
+def same_height(p, model, items, z):
+    """(project, how many moved, those that cannot reach that height and stay)"""
+    start = _starts(p, model, items)
+    to = {k: [now[0], now[1], f32(z)] for k, (_, now, _) in start.items()}
+    far = [k for k, q in to.items() if math.dist(q, start[k][0]) > start[k][2]]
+    go = {k: q for k, q in to.items() if k not in far and q[2] != f32(start[k][1][2])}
+    return with_positions(p, model, go), len(go), far
+
+
+def ground_together(p, model, items):
+    """Snap to ground for each: (project, how many moved, {item that stays: the reason's code})"""
+    start, go, stay = _starts(p, model, items), {}, {}
+    for k, (orig, now, limit) in start.items():
+        r = snap_proposal(model.ground_index(), now, orig, limit)
+        if r["ok"]:
+            go[k] = r["position"]
+        elif r["code"] != "NO_CHANGE":
+            stay[k] = r["code"]
+    return with_positions(p, model, go), len(go), stay
+
+
+def same_kind(model, item):
+    """Everything of the item's model that can be moved; for a route point the whole route."""
+    if item[0] == "actor":
+        return [("actor", k) for k, a in sorted(model.actors.items()) if k[0] == item[1][0] and a["status"] not in ("locked", "script_overridden")]
+    ident = item[1][:3]
+    keys = [("rwp", ident + (i,)) for i in range(len(model.graphs[ident]["nodes"]))]
+    return [k for k in keys if (remix_item(model, k) or (0, "locked"))[1] not in ("locked", "script_overridden")]
 
 
 LUM10 = "lum\\NIN_m_Lums_Int10\\NIN_m_Lums_Int10.rul^CreateIntelligence^CreateComport:NIN_C_RedLums_Init"
@@ -586,6 +888,40 @@ def level_collision(lvl, slots):
     return tris, len(meshes)
 
 
+# G6-P259: what a person calls these kinds: a reading of the game's own script names, only where they are plain. Everything else keeps
+# the script name alone. "(invisible)" marks helpers that nothing on the screen shows.
+KIND_NAMES = {
+    "NIN_m_ChangeMap": "Level exit (invisible)", "ODA_GenArrival": "Arrival point (invisible)", "ODA_DeathChecker": "Death check (invisible)",
+    "LAU_mLums": "Lum", "NIN_m_Lums_Int10": "Lum of the flight", "LAU_mLumGrappin": "Grapple lum", "LAU_mGestionGrappins": "Grapple lum manager (invisible)",
+    "NIK_mPickup": "Pickup", "NIK_mPickupGrape": "Bunch of pickups", "NIK_SpoRamassable": "Item to carry",
+    "Mic_mCrateToBreak": "Crate to break", "NIK_mSpoBreakable": "Breakable object", "Mic_mBarrel": "Barrel", "NIK_mSpoColumn": "Column", "Mic_mColumn": "Column",
+    "NIK_mSpoAutomaticDoor": "Automatic door", "NIK_mSpoBreakDoor": "Door to break", "NIN_m_TrigDoor": "Door with a trigger", "Mic_mMultiDoor": "Door",
+    "Mic_mDoorTower30": "Door", "NIK_mSpoPont": "Bridge", "NIK_mSpoMoveable": "Moving object", "NIK_mSpoRotateMulti": "Turning object",
+    "NIK_mSpoConveyorSimple": "Conveyor belt", "Mic_mHiddenPlank": "Hidden plank", "Mic_mFallingPlank": "Falling plank", "Mic_mTurningPlank": "Turning plank",
+    "Mic_mCheckPointSk8": "Checkpoint", "SET_mTeensy": "Teensy", "SET_mTeensyGhost": "Teensy ghost", "ODA_mTeenWoodCage": "Teensy cage",
+    "Mic_mGlobox": "Globox", "Mic_mMouse": "Mouse", "ODA_ENV_Bat": "Bat", "YAM_M_CagouSnipeBase": "Hoodlum, sniper", "LAU_mCagArtilleur": "Hoodlum, gunner",
+    "MAT_mCagouSorcier": "Hoodlum, sorcerer", "EbK_Knaaren_Simple": "Knaaren", "MAT_mSteamWall": "Wall of steam", "NIN_m_FairyLight": "Fairy light",
+    "Mic_mBitmapAnimator": "Animated picture", "NIK_mGenSound": "Sound (invisible)", "NIK_mGenSoundFightMulti": "Fight music (invisible)",
+    "NIK_mGenSoundFightSimple": "Fight music (invisible)", "NIK_mGenSoundJingle": "Jingle (invisible)", "REN_ShipSound": "Sound of the ship (invisible)",
+}
+
+
+def kind_label(name: str) -> str:
+    """The readable name with the script name beside it, or the script name alone."""
+    return f"{KIND_NAMES[name]} ({name})" if name in KIND_NAMES else name
+
+
+# E-775: with the moved exit right on Rayman the next level opened in one of five levels only, so a moved one could block the game.
+EXIT_NOTE = "LEVEL EXIT: in four of five test levels a moved one did not open the next level, so moving it can block the game"
+
+
+def exit_status(level, status, why):
+    """An exit is locked; in the intro levels older projects may hold one already, so there it only carries the warning."""
+    if level in REMIX_LEVELS:
+        return status, f"{EXIT_NOTE}; {why}"
+    return "locked", EXIT_NOTE
+
+
 def short_name(key):
     parts = key.split("\\")
     return parts[1] if len(parts) > 2 else key.split("^")[0]
@@ -597,6 +933,13 @@ def _matches(spec_key, level, key):
     return lv == level and key.endswith(suffix) and f"\\{model}\\" in key
 
 
+class Relations(dict):
+    """A copy names nobody new and nobody names it."""
+
+    def __missing__(self, key):
+        return (), ()
+
+
 class RemixModel:
     """Read-only actors, graphs and collision of one supported level from the person's files. Eligibility comes only
     from the compiler's own readers (read_script_index -> placement_rows / waypoint_rows, D-229 refusal)."""
@@ -606,7 +949,7 @@ class RemixModel:
     def __init__(self, game_dir, level):
         entry = self._entry(level)
         self.level, self.game = level, Path(game_dir)
-        self.dev = not self.view_only and is_dev_level(level)
+        self.measured = not self.view_only and is_measured_level(level)
         self.max_actor_move = 0.0 if self.view_only else actor_move_limit(level)
         try:
             lvl_p, ptr_p, _ = rm.script_level_files(self.game, level)
@@ -640,8 +983,9 @@ class RemixModel:
                     continue
                 ident = (key, row["instance"])
                 a = {"key": key, "instance": row["instance"], "name": short_name(key), "position": pos,
-                     "matrix_sha256": row.get("matrix_sha256")}
-                rt = RUNTIME_ACTORS.get((level, a["name"], row["instance"]))
+                     "matrix_sha256": row.get("matrix_sha256"), "matrix_type": row.get("matrix_type")}
+                rt = (RUNTIME_ACTORS.get((level, a["name"], row["instance"]))
+                      or measured_actor(level, key, row["instance"]))
                 if "cannot_change" in row:
                     a["status"], a["why"] = "locked", row["cannot_change"]
                 elif rt:
@@ -650,6 +994,14 @@ class RemixModel:
                     a["status"], a["why"] = "experimental", (
                         "the compiler accepts this actor (exact matrix, single snapshot, model does not set positions "
                         "by script), but its gameplay behaviour at a new position has not been measured")
+                if (level in REMIX_LEVELS and a["status"] in ("locked", "script_overridden") and "cannot_change" not in row
+                        and (level, a["name"], row["instance"]) not in RUNTIME_ACTORS):
+                    a["status"], a["why"] = "experimental", a["why"] + " (still editable in the intros, for older projects)"
+                if "cannot_change" not in row and rm.model_sets_position(ix, key):
+                    a["max_move"] = MEASURED_MOVE
+                    a["why"] += "; its scripts can still put it somewhere else later in the level"
+                if a["name"] == rm.LEVEL_EXIT:
+                    a["status"], a["why"] = exit_status(level, a["status"], a["why"])
                 self.actors[ident] = a
         target = _target_fn(self.lvl, ix["slots"])
         for (key, n, var), e in sorted(ix["graphs"].items()):
@@ -683,8 +1035,8 @@ class RemixModel:
                     "the compiler accepts these waypoints (owned by one actor, unshared), but no measurement shows "
                     "that an active actor follows this graph at the new positions")
             self.graphs[(key, n, var)] = g
-        if self.dev:
-            self._narrow_dev(entry)
+        if self.measured:
+            self._narrow()
         if self.view_only:
             self._lock_all()
 
@@ -694,24 +1046,94 @@ class RemixModel:
     def _lock_all(self):
         pass
 
-    def _narrow_dev(self, entry):
-        """G6-P66 (D-315): a development level edits only its listed actor models, never waypoints."""
-        allowed = set(entry.get("actor_models", ()))
+    def _narrow(self):
+        """D-477, D-480: a measured level edits what was measured there: actors that took a new place, followed routes."""
         for a in self.actors.values():
-            if a["status"] in ("locked", "script_overridden"):
-                continue
-            if a["name"] not in allowed:
-                a["status"], a["why"] = "locked", (
-                    f"view only: {self.level} is a development-only editor level whose edits are limited to "
-                    f"{' / '.join(sorted(allowed))} positions (G6-P66)")
-            else:
-                a["why"] = (f"DEVELOPMENT ONLY ({self.level}, G6-P66): " + a["why"]
-                            + f"; moves of at most {self.max_actor_move:g} units")
-        if not entry.get("waypoints"):
-            for g in self.graphs.values():
-                if g["status"] != "locked":
-                    g["status"], g["why"] = "locked", (f"view only: waypoints of the development-only level "
-                                                       f"{self.level} are not editable (G6-P66)")
+            if a["status"] == "experimental":
+                a["status"], a["why"] = "locked", f"not measured in {self.level} (G6-P256)"
+            elif a["status"] == "placement":
+                a["why"] += f"; moves of at most {self.max_actor_move:g} units"
+        for gid, g in self.graphs.items():
+            if g["status"] != "locked" and route_walked(self.level, gid):
+                g["status"], g["why"] = "supported", (f"G6-P256: an actor walked this route after it was moved "
+                                                      f"{MEASURED_ROUTE_MOVE:g} units as a whole; moves of at most that")
+            elif g["status"] != "locked":
+                g["status"], g["why"] = "locked", (f"the hidden run of {self.level} did not show an actor walking this "
+                                                   "route (G6-P256)")
+
+    def relations(self):
+        """G6-P293 (D-523): {actor: (the actors its script variables name, the actors whose script variables name it)}, read once.
+        Perso +0xC -> Brain -> Mind +0xC -> DsgMem {-> -> variables {+4 -> 16 bytes each: offset, type; +0xC u8 count}, +4 -> first
+        values} (G4c). Type 18 holds an actor's SuperObject. What a script finds out while the game runs is not in the file."""
+        if getattr(self, "_relations", None) is None:
+            target, lvl = _target_fn(self.lvl, self.ix["slots"]), self.lvl
+            who = {}
+            for key, insts in self.ix["placements"].items():
+                for row, inst in zip(rm.placement_rows(self.ix, insts, key) if insts else (), insts or ()):
+                    if (key, row["instance"]) in self.actors:
+                        who[inst["so"]] = (key, row["instance"])
+            follow = lambda o, *steps: o if o is None or not steps else follow(target(o + steps[0]), *steps[1:])   # noqa: E731
+            out = {k: ([], []) for k in self.actors}
+            for so, me in who.items():
+                mem = follow(so, 4, 0xC, 0, 0xC)
+                kinds, first = follow(mem, 0, 0), follow(mem, 4)
+                info = follow(kinds, 4)
+                if None in (mem, kinds, first, info) or kinds + 0x10 > len(lvl):
+                    continue
+                for i in range(lvl[kinds + 0xC]):
+                    if info + 16 * i + 8 > len(lvl):
+                        break
+                    offset, kind = struct.unpack_from(">II", lvl, info + 16 * i)
+                    other = who.get(target(first + offset)) if kind == 18 else None
+                    if other and other != me and other not in out[me][0]:
+                        out[me][0].append(other)
+                        out[other][1].append(me)
+            self._relations = Relations({k: (sorted(a), sorted(b)) for k, (a, b) in out.items()})
+        return self._relations
+
+    def related(self, ident):
+        """Both directions, each actor once."""
+        a, b = self.relations().get(ident, ((), ()))
+        return list(dict.fromkeys([*a, *b]))
+
+    def label(self, ident):
+        return f"{kind_label(self.actors[ident]['name'])} {item_tag(ident)}"
+
+    # G6-P301 (D-528)
+    def copy_problem(self, ident):
+        """Why this object cannot be copied, "" when it can."""
+        a = self.actors[ident]
+        if self.view_only:
+            return "this level is only shown"
+        if a["name"] not in COPY_KINDS:
+            return "no copy of this kind was tried in the game yet"
+        return rm.copy_problem(None, self.level, self.ix)[a.get("copy_of", ident)]
+
+    # G6-P302 (D-529)
+    def turn_problem(self, ident):
+        """Why this object cannot be turned, "" when it can."""
+        a = self.actors[ident]
+        if self.view_only:
+            return "this level is only shown"
+        if a["status"] in ("locked", "script_overridden"):
+            return a["why"]
+        if a["name"] not in TURN_KINDS:
+            return "this kind was not seen to keep another direction in the game"
+        return "" if a["matrix_type"] in rm.object_copies.TURNED_TYPES else "this object's direction is stored in an unknown way"
+
+    def sync_copies(self, p):
+        """The loaded level shows exactly the copies of this project."""
+        want = {copy_item(c)[1]: c for c in p.get("copies", [])}
+        for k in [k for k, a in self.actors.items() if "copy_of" in a and k not in want]:
+            del self.actors[k]
+        for k, c in want.items():
+            of = (c["model"], c["instance"])
+            if of in self.actors and self.actors.get(k, {}).get("copy_of") != of:
+                src = self.actors[of]
+                far = max(math.dist(src["position"], a["position"]) for a in self.actors.values())
+                self.actors[k] = {"key": c["model"], "instance": k[1], "name": src["name"], "position": src["position"],
+                                  "matrix_sha256": src["matrix_sha256"], "matrix_type": src["matrix_type"], "status": "experimental", "why": COPY_WHY,
+                                  "copy_of": of, "max_move": float(math.ceil(max(far, MAX_ACTOR_MOVE)))}
 
     def ground_index(self):
         """G6-P35: the ground-like static collision on a grid (built once per loaded level)."""
@@ -732,8 +1154,8 @@ class RemixModel:
 # G6-P68 (D-317): read-only level browsing in the Experimental 3D Level Viewer. A view-only level is never an editor
 # level: no project, no validation, no export, no import. The catalog (r3hd_view_levels.json beside this module) is
 # written by tools/g6p68_view_catalog_check.py from measurements of the person's own files and records, per level, the
-# exact lvl / ptr / transit SHA-256 that was measured and what the viewer showed. Levels the editor can edit (the
-# supported intros, and a development level while its variable enables it) are not offered as view-only.
+# exact lvl / ptr / transit SHA-256 that was measured and what the viewer showed. The three intros
+# are not offered as view-only.
 VIEW_CATALOG_FILE = Path(__file__).resolve().with_name("r3hd_view_levels.json")
 VIEW_CATALOG_FORMAT = "r3hd-view-levels-v1"
 VIEW_ENTRY_KEYS = {"lvl", "ptr", "transit", "class", "reason", "measured", "limits"}
@@ -773,10 +1195,10 @@ def view_catalog():
 
 
 def view_level_names(catalog=None):
-    """Levels the 3D viewer offers as VIEW ONLY: catalogued as viewable and not editable in this process."""
+    """Levels the 3D viewer offers as VIEW ONLY: catalogued as viewable, without the three intros. A measured level
+    (D-477) is offered here too: looking at it does not replace the open project."""
     cat = view_catalog() if catalog is None else catalog
-    editable = set(remix_level_names())
-    return sorted(lv for lv, e in cat.items() if e["class"] == "view" and lv not in editable)
+    return sorted(lv for lv, e in cat.items() if e["class"] == "view" and lv not in REMIX_LEVELS)
 
 
 class ViewModel(RemixModel):
@@ -838,16 +1260,16 @@ def check_remix(p):
         raise EditorError("BAD_PROJECT", "a project must be a JSON object")
     if p.get("format") != REMIX_FORMAT:
         raise EditorError("UNSUPPORTED", f"project format {p.get('format')!r} (expected {REMIX_FORMAT})")
-    if set(p) != REMIX_KEYS:
-        raise EditorError("BAD_PROJECT", f"unknown keys {sorted(set(p) - REMIX_KEYS)}, missing "
+    if set(p) - {"groups", "copies", "turns"} != REMIX_KEYS:
+        raise EditorError("BAD_PROJECT", f"unknown keys {sorted(set(p) - REMIX_KEYS - {'groups', 'copies', 'turns'})}, missing "
                                          f"{sorted(REMIX_KEYS - set(p))}")
     if not isinstance(p["level"], str):
-        raise EditorError("UNSUPPORTED", f"level {p['level']!r} (supported: {', '.join(REMIX_LEVELS)})")
-    entry = level_entry(p["level"])
+        raise EditorError("UNSUPPORTED", f"level {p['level']!r} (supported: {', '.join(remix_level_names())})")
+    level_entry(p["level"])
     if p["target"] != remix_target(p["level"]):
         raise EditorError("UNSUPPORTED", f"the project's target hashes are not the supported {p['level']} originals")
-    if not isinstance(p["actors"], list) or not isinstance(p["waypoints"], list):
-        raise EditorError("BAD_PROJECT", "'actors' and 'waypoints' must be lists")
+    if not isinstance(p["actors"], list) or not isinstance(p["waypoints"], list) or not isinstance(p.get("copies", []), list):
+        raise EditorError("BAD_PROJECT", "'actors', 'waypoints' and 'copies' must be lists")
     if len(p["actors"]) + len(p["waypoints"]) > MAX_REMIX_EDITS:
         raise EditorError("UNSUPPORTED", f"at most {MAX_REMIX_EDITS} edits per project")
     actors, seen = [], set()
@@ -865,6 +1287,7 @@ def check_remix(p):
         seen.add(ident)
         actors.append({"model": a["model"], "instance": a["instance"], "matrix_sha256": a["matrix_sha256"],
                        "position": _pos(a["position"], where)})
+    copies, turns = check_copies(p.get("copies", [])), check_turns(p.get("turns", []))
     wps, seen = [], set()
     for i, w in enumerate(p["waypoints"]):
         where = f"waypoint edit {i}"
@@ -881,14 +1304,11 @@ def check_remix(p):
         seen.add(ident)
         wps.append({"model": w["model"], "instance": w["instance"], "variable": w["variable"], "node": w["node"],
                     "waypoint_sha256": w["waypoint_sha256"], "position": _pos(w["position"], where)})
-    if is_dev_level(p["level"]):   # G6-P66 (D-315): the development level's narrow edit class, before any game data
-        allowed = set(entry.get("actor_models", ()))
-        for a in actors:
-            if short_name(a["model"]) not in allowed:
-                raise EditorError("UNSUPPORTED", f"actor {short_name(a['model'])} #{a['instance']}: {p['level']} "
-                                                 f"(development only) edits only {' / '.join(sorted(allowed))}")
-        if wps and not entry.get("waypoints"):
-            raise EditorError("UNSUPPORTED", f"{p['level']} (development only) has no editable waypoints")
+    if is_measured_level(p["level"]):   # D-477, D-480: before any game data is read
+        for w in wps:
+            if not route_walked(p["level"], (w["model"], w["instance"], w["variable"])):
+                raise EditorError("UNSUPPORTED", f"the route of {short_name(w['model'])} #{w['instance']} cannot be edited "
+                                                 f"in {p['level']}: no actor was seen walking it")
     m = p["meta"]
     if not isinstance(m, dict) or set(m) != META_KEYS:
         raise EditorError("BAD_PROJECT", f"'meta' needs exactly {sorted(META_KEYS)}")
@@ -900,7 +1320,127 @@ def check_remix(p):
     return {"format": REMIX_FORMAT, "level": p["level"], "target": remix_target(p["level"]),
             "actors": sorted(actors, key=lambda a: (a["model"], a["instance"])),
             "waypoints": sorted(wps, key=lambda w: (w["model"], w["instance"], w["variable"], w["node"])),
-            "meta": dict(m)}
+            "meta": dict(m), **({"groups": check_groups(p["groups"])} if p.get("groups") else {}),
+            **({"copies": copies} if copies else {}), **({"turns": turns} if turns else {})}
+
+
+def _degrees(v, where):
+    if not _num(v) or not -180 <= v <= 180 or v == 0:
+        raise EditorError("BAD_PROJECT", f"{where}: 'degrees' must be a number from -180 to 180 and not 0")
+    return f32(float(v))
+
+
+def check_turns(rows):
+    """The turned objects of a project, sorted."""
+    if not isinstance(rows, list) or len(rows) > MAX_REMIX_EDITS:
+        raise EditorError("BAD_PROJECT", f"'turns' must be a list of at most {MAX_REMIX_EDITS}")
+    out = {}
+    for i, a in enumerate(rows):
+        where = f"turn {i}"
+        if not isinstance(a, dict) or set(a) != TURN_KEYS:
+            raise EditorError("BAD_PROJECT", f"{where}: needs exactly {sorted(TURN_KEYS)}")
+        if not isinstance(a["model"], str) or not 3 <= len(a["model"]) < 0x100:
+            raise EditorError("BAD_PROJECT", f"{where}: 'model' must be the model key")
+        if not isinstance(a["matrix_sha256"], str) or len(a["matrix_sha256"]) != 64:
+            raise EditorError("BAD_PROJECT", f"{where}: 'matrix_sha256' must be a SHA-256")
+        k = a["model"], _idx(a["instance"], where, "instance")
+        if k in out:
+            raise EditorError("BAD_PROJECT", f"{where}: the same actor is turned twice")
+        out[k] = {"model": k[0], "instance": k[1], "matrix_sha256": a["matrix_sha256"], "degrees": _degrees(a["degrees"], where)}
+    return [out[k] for k in sorted(out)]
+
+
+def check_copies(rows):
+    """The copies of a project in the order of their numbers."""
+    if len(rows) > MAX_COPIES:
+        raise EditorError("UNSUPPORTED", f"at most {MAX_COPIES} copied objects in a project")
+    out = {}
+    for i, a in enumerate(rows):
+        where = f"copy {i}"
+        if not isinstance(a, dict) or set(a) - {"degrees"} != COPY_KEYS:
+            raise EditorError("BAD_PROJECT", f"{where}: needs exactly {sorted(COPY_KEYS)}")
+        if not isinstance(a["model"], str) or not 3 <= len(a["model"]) < 0x100:
+            raise EditorError("BAD_PROJECT", f"{where}: 'model' must be the model key")
+        if not isinstance(a["matrix_sha256"], str) or len(a["matrix_sha256"]) != 64:
+            raise EditorError("BAD_PROJECT", f"{where}: 'matrix_sha256' must be a SHA-256")
+        n = _idx(a["copy"], where, "copy")
+        if n in out or n >= MAX_COPIES or _idx(a["instance"], where, "instance") >= COPY_BASE:
+            raise EditorError("BAD_PROJECT", f"{where}: a wrong or repeated number")
+        out[n] = {"model": a["model"], "instance": a["instance"], "matrix_sha256": a["matrix_sha256"], "copy": n,
+                  "position": _pos(a["position"], where), **({"degrees": _degrees(a["degrees"], where)} if "degrees" in a else {})}
+    return [out[n] for n in sorted(out)]
+
+
+def copy_item(row):
+    """The item of a project's copy, as the window selects and moves it."""
+    return "actor", (row["model"], COPY_BASE + row["copy"])
+
+
+def item_tag(ident):
+    """What a list shows behind a name: the number of the object, or a plus and that of the copy."""
+    return f"#{ident[1]}" if ident[1] < COPY_BASE else f"#+{ident[1] - COPY_BASE + 1}"
+
+
+def add_copies(p, model, items, offset=(1.5, 0.0, 0.0)):
+    """(project, new items): one copy of every item, beside it. Refused as a whole when one cannot be copied."""
+    now, looks, used = remix_positions(p), remix_turns(p), {c["copy"] for c in p.get("copies", [])}
+    free = [n for n in range(MAX_COPIES) if n not in used]
+    if len(items) > len(free):
+        raise EditorError("UNSUPPORTED", f"at most {MAX_COPIES} copied objects in a project")
+    rows = []
+    for item, n in zip(items, free):
+        a = model.actors.get(item[1]) if item[0] == "actor" else None
+        if a is None:
+            raise EditorError("UNSUPPORTED", "only objects can be copied, not the points of a route")
+        why = model.copy_problem(item[1])
+        if why:
+            raise EditorError("UNSUPPORTED", f"{kind_label(a['name'])} {item_tag(item[1])}: {why}")
+        key, instance = a.get("copy_of", item[1])
+        rows.append({"model": key, "instance": instance, "matrix_sha256": a["matrix_sha256"], "copy": n,
+                     "position": [f32(v + d) for v, d in zip(now.get(item, a["position"]), offset)], **({"degrees": looks[item]} if item in looks else {})})
+    return check_remix(dict(p, copies=p.get("copies", []) + rows)), [copy_item(c) for c in rows]
+
+
+def without_copies(p, items):
+    """The project without these copies."""
+    return check_remix(dict(p, copies=[c for c in p.get("copies", []) if copy_item(c) not in items]))
+
+
+def check_groups(groups):
+    """[{"name", "items": [[model, instance] or [model, instance, variable, node]]}], names once each."""
+    if not isinstance(groups, list) or len(groups) > MAX_GROUPS:
+        raise EditorError("BAD_PROJECT", f"'groups' must be a list of at most {MAX_GROUPS}")
+    out, names = [], set()
+    for i, g in enumerate(groups):
+        where = f"group {i}"
+        if not isinstance(g, dict) or set(g) != {"name", "items"} or not isinstance(g["name"], str) or not 1 <= len(g["name"].strip()) <= 60 \
+                or not g["name"].isprintable() or g["name"] in names:
+            raise EditorError("BAD_PROJECT", f"{where}: needs a name of its own (1-60 characters) and 'items'")
+        names.add(g["name"])
+        if not isinstance(g["items"], list) or not 1 <= len(g["items"]) <= MAX_REMIX_EDITS:
+            raise EditorError("BAD_PROJECT", f"{where}: 'items' must list 1 to {MAX_REMIX_EDITS} things")
+        rows = []
+        for it in g["items"]:
+            if not isinstance(it, list) or len(it) not in (2, 4) or not isinstance(it[0], str) or not 3 <= len(it[0]) < 0x100:
+                raise EditorError("BAD_PROJECT", f"{where}: an item is [model, instance] or [model, instance, variable, node]")
+            rows.append([it[0]] + [_idx(v, where, "item") for v in it[1:]])
+        out.append({"name": g["name"], "items": rows})
+    return out
+
+
+def with_group(p, name, items):
+    """The project with these things kept under a name (a group of that name is replaced); without things it is forgotten."""
+    rest = [g for g in p.get("groups", []) if g["name"] != name]
+    r = {k: v for k, v in p.items() if k != "groups"}
+    r["groups"] = rest + ([{"name": name, "items": [list(ident) for _, ident in items]}] if items else [])
+    return check_remix(r)
+
+
+def group_items(p, model, name):
+    """The things of a group that this level has and that can be moved."""
+    g = next((g for g in p.get("groups", []) if g["name"] == name), {"items": []})
+    items = [("actor" if len(it) == 2 else "rwp", tuple(it)) for it in g["items"]]
+    return [k for k in items if (remix_item(model, k) or (0, "locked"))[1] not in ("locked", "script_overridden")]
 
 
 def check_remix_level(p, model):
@@ -922,9 +1462,34 @@ def check_remix_level(p, model):
                        "of the project")
         elif x["matrix_sha256"] != a["matrix_sha256"]:
             out.append(f"{name}: the project was made for a different actor matrix")
-        elif math.dist(a["position"], x["position"]) > actor_move_limit(p["level"]) + 1e-4:
+        elif math.dist(a["position"], x["position"]) > move_limit(model, x) + 1e-4:
             out.append(f"{name}: moved {math.dist(a['position'], x['position']):.3f} units (at most "
-                       f"{actor_move_limit(p['level']):g})")
+                       f"{move_limit(model, x):g})")
+    if p.get("copies"):
+        model.sync_copies(p)
+    for a in p.get("turns", []):
+        x = model.actors.get((a["model"], a["instance"]))
+        name = f"actor {short_name(a['model'])} #{a['instance']}"
+        if x is None:
+            out.append(f"{name}: not in this level")
+        elif model.turn_problem((a["model"], a["instance"])):
+            out.append(f"{name}: {model.turn_problem((a['model'], a['instance']))}")
+        elif x["matrix_sha256"] != a["matrix_sha256"]:
+            out.append(f"{name}: the project was made for a different actor matrix")
+    for c in p.get("copies", []):
+        of, ident = (c["model"], c["instance"]), copy_item(c)[1]
+        name = f"{short_name(c['model'])} {item_tag(ident)}"
+        x = model.actors.get(ident)
+        if x is None:
+            out.append(f"{name}: its original is not in this level")
+        elif x["matrix_sha256"] != c["matrix_sha256"]:
+            out.append(f"{name}: the project was made for a different original")
+        elif model.copy_problem(of):
+            out.append(f"{name}: {model.copy_problem(of)}")
+        elif "degrees" in c and model.turn_problem(ident):
+            out.append(f"{name}: {model.turn_problem(ident)}")
+        elif math.dist(c["position"], x["position"]) > move_limit(model, x) + 1e-4:
+            out.append(f"{name}: outside the level")
     for w in p["waypoints"]:
         g = model.graphs.get((w["model"], w["instance"], w["variable"]))
         nd = g["nodes"][w["node"]] if g and w["node"] < len(g["nodes"]) else None
@@ -935,9 +1500,9 @@ def check_remix_level(p, model):
             out.append(f"{name}: locked ({g['why'] if g['status'] == 'locked' else nd['why']})")
         elif nd["waypoint_sha256"] != w["waypoint_sha256"]:
             out.append(f"{name}: the project was made for a different waypoint")
-        elif math.dist(w["position"], nd["position"]) > MAX_WAYPOINT_MOVE + 1e-4:
+        elif math.dist(w["position"], nd["position"]) > waypoint_move_limit(p["level"]) + 1e-4:
             out.append(f"{name}: moved {math.dist(w['position'], nd['position']):.3f} units (at most "
-                       f"{MAX_WAYPOINT_MOVE:g})")
+                       f"{waypoint_move_limit(p['level']):g})")
     return out
 
 
@@ -950,9 +1515,14 @@ def remix_manifest(p, paths):
     ov += [{"type": "waypoint-position", "level": p["level"], "model": w["model"], "instance": w["instance"],
             "variable": w["variable"], "node": w["node"], "waypoint_sha256": w["waypoint_sha256"],
             "position": w["position"]} for w in p["waypoints"]]
+    copies = p.get("copies", [])
+    ov += [{"type": "object-copy", "level": p["level"], "model": c["model"], "instance": c["instance"],
+            "matrix_sha256": c["matrix_sha256"], "position": c["position"], **({"degrees": c["degrees"]} if "degrees" in c else {})} for c in copies]
+    turns = p.get("turns", [])
+    ov += [{"type": "actor-turn", "level": p["level"], **a} for a in turns]
     m = {"format": rm.FORMAT, "id": p["meta"]["id"], "name": p["meta"]["name"] or p["meta"]["id"], "version": "1.0.0",
          "description": p["meta"]["description"] or _remix_description(p["level"], len(p["actors"]),
-                                                                       len(p["waypoints"])),
+                                                                       len(p["waypoints"]), len(copies), len(turns)),
          "target": {"title_id": rm.TITLE_ID, "releases": rm.release_ids(paths), "min_port_version": "0.0.1"},
          "overrides": ov}
     return m
@@ -972,7 +1542,8 @@ def validate_remix(p, game_dir, out_dir=None, model=None):
             probs = check_remix_level(p, model)
             if probs:
                 return {"ok": False, "code": "UNSUPPORTED", "detail": "\n".join(probs), "advice": ""}
-        if not p["actors"] and not p["waypoints"]:
+        copies = p.get("copies", [])
+        if not p["actors"] and not p["waypoints"] and not copies and not p.get("turns"):
             return {"ok": False, "code": "EMPTY", "detail": "the project has no edits", "advice": "Move an actor or a "
                     "waypoint first."}
     except EditorError as x:
@@ -998,13 +1569,16 @@ def validate_remix(p, game_dir, out_dir=None, model=None):
         out_dir.mkdir(parents=True, exist_ok=True)
         atomic_write(out_dir / "mod.json", manifest_bytes(m))
     lines = [f"{p['level']} remix '{p['meta']['id']}': {len(p['actors'])} actor and {len(p['waypoints'])} waypoint "
-             f"edit(s) -> {r['ranges']} same-size range(s) in {p['level']}.lvl",
+             + (f"edit(s) and {len(copies)} copied object(s) -> {r['ranges']} range(s)" if copies else
+                f"edit(s) -> {r['ranges']} same-size range(s) in {p['level']}.lvl"),
+             "The level file grows; the game checks it before use. If the game does not end normally, mods with copied objects stay "
+             "off at the next start. The mod is marked as changing game logic (no new achievements while it is enabled, D-224)." if copies else
              "Production: in-place actor-position / waypoint-position ranges (no level transaction, no growth); the "
              "mod is marked as changing game logic (no new achievements while it is enabled, D-224).",
-             "Gameplay: only items marked VERIFIED have runtime evidence; EXPERIMENTAL items are byte-verified only."]
-    if is_dev_level(p["level"]):
-        lines.insert(0, f"DEVELOPMENT ONLY ({DEV_LEVELS_ENV}): {p['level']} is not a supported editor level; this "
-                        "export is for development testing, not for players (G6-P66, D-315).")
+             "Gameplay: VERIFIED items were seen to work at a new place, PLACEMENT VERIFIED items were only seen to "
+             "stand there; EXPERIMENTAL items are byte-verified only."]
+    if p.get("turns"):
+        lines.insert(1, f"{len(p['turns'])} turned object(s)")
     lines += [f"  {Path(f).name} +0x{o:X} {len(d)} bytes  {w}" for f, o, d, w in ranges]
     return {"ok": True, "ranges": r["ranges"], "report": r, "manifest": m, "text": "\n".join(lines) + "\n",
             "range_list": [(Path(f).name, o, d.hex(), w) for f, o, d, w in ranges]}
@@ -1041,13 +1615,13 @@ def load_any(path):
 # release); anything else - a hand-edited, merged or foreign manifest, other override types, extra package files - is
 # refused, because editing it here would silently drop or rewrite content. The reopened project has no file path:
 # Save asks for a project file and never writes over the mod.json. Nothing is written or imported.
-REMIX_OVERRIDES = {"actor-position", "waypoint-position"}
+REMIX_OVERRIDES = {"actor-position", "waypoint-position", "object-copy", "actor-turn"}
 
 
-def _remix_description(level, n_actors, n_waypoints):
+def _remix_description(level, n_actors, n_waypoints, n_copies=0, n_turns=0):
     """The description remix_manifest generates for a project without one."""
-    dev = " - DEVELOPMENT ONLY, not verified in game (G6-P66)" if is_dev_level(level) else ""
-    return f"{level} remix: {n_actors} actor and {n_waypoints} waypoint position(s){dev}"
+    return f"{level} remix: {n_actors} actor and {n_waypoints} waypoint position(s)" + (f", {n_copies} copied object(s)" if n_copies else "") \
+        + (f", {n_turns} turned object(s)" if n_turns else "")
 
 
 def _without_releases(m):
@@ -1107,21 +1681,21 @@ def _remix_from_manifest(m):
     ov = m["overrides"]
     levels = sorted({o.get("level") for o in ov})
     if len(levels) != 1 or levels[0] not in remix_level_names():
-        if len(levels) == 1 and is_dev_level(levels[0]):
-            level_entry(levels[0])   # raises: a development-only level that this environment does not enable
-        raise EditorError("NOT_EDITOR_MOD", f"a remix mod edits exactly one of {', '.join(remix_level_names())} "
+        raise EditorError("NOT_EDITOR_MOD", "a remix mod edits exactly one level of the editor "
                                             f"(this one: {', '.join(map(str, levels))})")
     level = levels[0]
     try:
         actors = [{k: o[k] for k in ACTOR_KEYS} for o in ov if o["type"] == "actor-position"]
         wps = [{k: o[k] for k in WAYPOINT_KEYS} for o in ov if o["type"] == "waypoint-position"]
+        turns = [{k: o[k] for k in TURN_KEYS} for o in ov if o["type"] == "actor-turn"]
+        copies = [{**{k: o[k] for k in o if k in ACTOR_KEYS | {"degrees"}}, "copy": n} for n, o in enumerate(o for o in ov if o["type"] == "object-copy")]
     except KeyError as x:
         raise EditorError("NOT_EDITOR_MOD", f"an override lacks {x.args[0]!r}")
     desc = m.get("description", "")
-    if desc == _remix_description(level, len(actors), len(wps)):
+    if desc == _remix_description(level, len(actors), len(wps), len(copies), len(turns)):
         desc = ""    # the export's generated text, regenerated from the edits on the next export
     return check_remix({"format": REMIX_FORMAT, "level": level, "target": remix_target(level), "actors": actors,
-                        "waypoints": wps, "meta": {"id": m["id"], "name": m["name"], "description": desc}})
+                        "waypoints": wps, "meta": {"id": m["id"], "name": m["name"], "description": desc}, "copies": copies, "turns": turns})
 
 
 def _patch_from_manifest(m):
@@ -1368,7 +1942,8 @@ def graph_owner(model, ident):
     """(storage owner text, follower text or 'UNKNOWN') of a graph identity (model key, instance, variable)."""
     g = model.graphs[ident]
     store = f"{g['name']} #{ident[1]} (designer variable {ident[2]})"
-    return store, GRAPH_FOLLOWERS.get((model.level, g["name"], ident[1], ident[2]), "UNKNOWN")
+    walker = f"{g['name']} #{ident[1]}" if route_walked(model.level, ident) else "UNKNOWN"
+    return store, GRAPH_FOLLOWERS.get((model.level, g["name"], ident[1], ident[2]), walker)
 
 
 def route_sequence(g):
@@ -1434,11 +2009,22 @@ def remix_warnings(p, model):
     p = check_remix(p)
     out = []
     gi = model.ground_index()
-    for a in p["actors"]:
+    if p.get("copies"):
+        model.sync_copies(p)
+    for a in p["actors"] + [dict(c, instance=COPY_BASE + c["copy"]) for c in p.get("copies", [])]:
         x = model.actors.get((a["model"], a["instance"]))
         if x is None or x["status"] in ("locked", "script_overridden"):
             continue
-        name = f"actor {x['name']} #{a['instance']}"
+        name = f"actor {x['name']} {item_tag((a['model'], a['instance']))}"
+        moved_too = {(b["model"], b["instance"]) for b in p["actors"]}
+        by = [k for k in model.relations()[(a["model"], a["instance"])][1] if k not in moved_too]
+        named = model.relations()[x["copy_of"]][1] if "copy_of" in x else []
+        if named:                                             # E-823: a power-up that a bonus generator brings in was there at once
+            out.append(("warn", "COPY_NOT_NAMED", f"{name}: other scripts name its original, not the copy, so it does not wait for them: "
+                                                  + ", ".join(model.label(k) for k in named[:4]) + ("..." if len(named) > 4 else "")))
+        if by:
+            out.append(("info", "NAMED_BY_OTHERS", f"{name}: other scripts name it and stay where they are: "
+                                                   + ", ".join(model.label(k) for k in by[:4]) + ("..." if len(by) > 4 else "")))
         q, oq = ground_query(gi, a["position"]), ground_query(gi, x["position"])
         if q["state"] == "no_surface" and q["horizontal"] is None and oq["state"] != "no_surface":
             out.append(("warn", "FAR_FROM_COLLISION", f"{name}: moved away from any known collision (none within "
@@ -1452,8 +2038,8 @@ def remix_warnings(p, model):
                                            + ", ".join(f"{zz:.2f}" for zz, _ in q["window"]) + "); which floor it "
                                            "lands on is not predictable from geometry"))
         d = math.dist(a["position"], x["position"])
-        lim = getattr(model, "max_actor_move", MAX_ACTOR_MOVE)
-        if d > NEAR_BOUND * lim:
+        lim = move_limit(model, x)
+        if d > NEAR_BOUND * lim and "copy_of" not in x:
             out.append(("info", "NEAR_BOUND", f"{name}: moved {d:.2f} of at most {lim:g} units"))
         if x["status"] != "verified":
             out.append(("info", "BEHAVIOUR_UNVERIFIED", f"{name}: {x['status'].upper()} - its behaviour at the new "
@@ -1474,9 +2060,9 @@ def remix_warnings(p, model):
                     or g["nodes"][w["node"]] is None:
                 continue
             d = math.dist(w["position"], g["nodes"][w["node"]]["position"])
-            if d > NEAR_BOUND * MAX_WAYPOINT_MOVE:
+            if d > NEAR_BOUND * waypoint_move_limit(model.level):
                 out.append(("info", "NEAR_BOUND", f"graph {store} node {w['node']}: moved {d:.2f} of at most "
-                                                  f"{MAX_WAYPOINT_MOVE:g} units"))
+                                                  f"{waypoint_move_limit(model.level):g} units"))
     return sorted(set(out), key=lambda t: (t[0] != "warn", t[1], t[2]))
 
 

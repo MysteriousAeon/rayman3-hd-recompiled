@@ -20,6 +20,7 @@ for reset_rel in (
     'src/graphics/vulkan/texture_cache.cpp',
     'include/rex/graphics/vulkan/render_target_cache.h',
     'src/graphics/vulkan/render_target_cache.cpp',
+    'src/graphics/d3d12/pipeline_cache.cpp',
 ):
     (SDK/reset_rel).write_bytes(
         subprocess.check_output(['git', '-C', str(SDK), 'show', 'HEAD:' + reset_rel]))

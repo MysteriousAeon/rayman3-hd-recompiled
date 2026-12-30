@@ -1136,10 +1136,18 @@ def main() -> int:
         h_st1 == "patched" and h_st2 == "already_applied"
         and cpp_st1 == "patched" and cpp_st2 == "already_applied",
     )
+    # G6-P287 (D-516): tools/r3hd_comfort_patch.py runs later and lets the sound worker wait while the game is paused in the background.
+    import r3hd_comfort_patch
+    expected_cpp = patched_cpp_mem
+    later_once = True
+    for before, after in r3hd_comfort_patch.EDITS["src/audio/audio_system.cpp"]:
+        later_once = later_once and expected_cpp.count(before) == 1
+        expected_cpp = expected_cpp.replace(before, after)
+    check("G6-P287 (D-516): its later edits of audio_system.cpp apply once each", later_once)
     check(
         "Working-tree audio_system.h and audio_system.cpp match patched output exactly (LF preserved)",
         working_h == patched_h_mem
-        and working_cpp == patched_cpp_mem
+        and working_cpp == expected_cpp
         and b"\r\n" not in AUDIO_SYSTEM_H.read_bytes()
         and b"\r\n" not in AUDIO_SYSTEM_CPP.read_bytes(),
     )

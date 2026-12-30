@@ -1,0 +1,27 @@
+# play_arm64.py: title, menu, new game, intro film, first level; then ended at once. The waits are for the emulator.
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+show
+wait 230
+frame title
+press 40 3
+wait 60
+frame menu
+saves before
+press 44 3
+wait 50
+frame name
+press 44 3
+wait 50
+frame confirm
+press 44 3
+log VIDEOS\intro.bik result=00000000
+wait 60
+frame intro
+saves after
+press 40 3
+log intro_10\intro_10.lvl result=00000000
+wait 240
+frame level
+saves level
+kill

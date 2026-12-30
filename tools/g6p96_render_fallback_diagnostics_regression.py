@@ -55,7 +55,7 @@ def run_end_hook(home: Path, stamp: str, scale: int, opt: str, draw_scale_ps: st
         f"$repo = '{home}'\r\n"
         f"$play = '{home}'\r\n"
         f"$stamp = '{stamp}'\r\n"
-        f"$scale = {scale}\r\n"
+        f"$scale = $columns = {scale}\r\n"
         f"$RenderScale = '{opt}'\r\n"
         "$License = 'full'\r\n$licenseMask = 1\r\n$exitCode = 0\r\n"
         f"$session = '{home / 'sessions' / stamp}'\r\n"

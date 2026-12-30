@@ -6,7 +6,7 @@ Contains only names, sizes, and SHA-256 hashes (zero raw shader bytes).
 
 MANIFEST = {
   "fxc_sha256": "31fa10504b1551337de4d06ec2194143885a76a8b5a81177999e2faa34729183",
-  "hlsl_sha256": "61a6f049677bc5709c3eb6b4b28d91ef5659330abd6f1a95b4ce69618f25b57f",
+  "hlsl_sha256": "e8ddd63e26b93361c0dba4e36e263edefad08f0ae9e88a121170b2c31990ac60",
   "profile": "cs_5_0",
   "flags": [
     "/O3",
@@ -17,8 +17,8 @@ MANIFEST = {
   "shaders": {
     "LumaDownsampleInitCS": {
       "symbol": "kLumaDownsampleInitCS",
-      "size": 1048,
-      "sha256": "f6c96a2e5f43f95d01969a356b042c89bdee1fecf6c97c8a3bc6504a14a25791"
+      "size": 1160,
+      "sha256": "58315c2e8c8d2a6d7a955b0d531187e246632a2a2eb6d7cb9bea24898af1abec"
     },
     "LumaDownsample2xCS": {
       "symbol": "kLumaDownsample2xCS",
@@ -37,9 +37,9 @@ MANIFEST = {
     },
     "SynthesizeMidpointCS": {
       "symbol": "kSynthesizeMidpointCS",
-      "size": 6000,
-      "sha256": "a9dbd0b9bfae5672736dd8cc9c7455cf2e1995cdbbe614b405a9e5e71ae29482"
+      "size": 8144,
+      "sha256": "53ce7053ac78d6901c6ae6a3b08b326b86de50f798e2eacdd765e222d801b71c"
     }
   },
-  "total_bytes": 74928
+  "total_bytes": 77184
 }

@@ -47,7 +47,16 @@ check((SDK / "include" / "rex" / "m33_mod_overlay.h").read_bytes() == (TOOLS / "
       if (SDK / "include" / "rex" / "m33_mod_overlay.h").is_file() else False,
       "runtime: the overlay header with the M36 growth is installed as written")
 names = re.search(r"kGrowNames\[\] = \{([^}]*)\}", h)
-check(names and names.group(1).strip() == '"VS.sub"', f"runtime: only VS.sub may grow ({names.group(1) if names else ''})")
+check(names and names.group(1).strip() == '"VS.sub"', f"runtime: VS.sub may grow ({names.group(1) if names else ''})")
+sounds = re.search(r"kSoundNames\[\] = \{([^}]*)\}", h)
+big = re.search(r"kMaxSoundGrowBytes = (\d+)ull << (\d+);", h)
+check(sounds and tuple(re.findall(r'"([^"]+)"', sounds.group(1))) == rm.media.CONTAINERS
+      and big and int(big.group(1)) << int(big.group(2)) == rm.media.MAX_SOUND_GROW
+      and 'SameAscii(p.parent_path().filename(), "SOUND")' in h,
+      "runtime and mod tool: the same three sound containers and the same limit for their growth (G6-P239)")
+films = re.search(r"kMovieNames\[\] = \{([^}]*)\}", h)
+check(films and sorted(re.findall(r'"([^"]+)\.bik"', films.group(1))) == sorted(rm.media.MOVIES),
+      "runtime and mod tool: the same twelve movies (G6-P239)")
 lim = re.search(r"kMaxGrowBytes = (\d+)ull << (\d+);", h)
 check(lim and int(lim.group(1)) << int(lim.group(2)) == rm.SUB_MAX_GROW,
       "runtime and mod tool: the same growth limit (kMaxGrowBytes = SUB_MAX_GROW)")
@@ -108,14 +117,15 @@ check("patch_once" in patch and "generated" not in patch.split('"""')[2], "patch
 
 # tools
 pay = json.loads((ROOT / "config" / "release" / "payload.json").read_text(encoding="utf-8"))
-check(rm.version_key(pay["version"]) >= rm.version_key(rm.SUB_GROW_PORT) and pay["version"].startswith(("0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0", "1.6.0", "1.7.0", "1.7.1", "1.8.0")),
+check(rm.version_key(pay["version"]) >= rm.version_key(rm.SUB_GROW_PORT) and pay["version"].startswith(("0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0", "1.6.0", "1.7.0", "1.7.1", "1.8.0", "1.9.0", "2.0.0")),
       f"payload: version {pay['version']} serves grown subtitles (gate {rm.SUB_GROW_PORT})")
 check('#define AppVersion "' + pay["version"] + '"' in read(TOOLS / "installer" / "r3hd_setup.iss"),
       "setup: the same version as the payload")
 src = read(TOOLS / "r3hd_mods.py")
-check('if path.name.lower() != "vs.sub":' in src and 'lines.append(f"grow {len(files) - 1} {ends[path]}")' in src,
-      "plan writer: a grow record only for VS.sub, right after its file record")
-for tool, marker in (("r3hd_mods.py", "R3HD_MODS_SELFTEST PASS"), ("r3hd_locflow.py", "R3HD_LOCFLOW_SELFTEST PASS"),
+check('if path.name.lower() != "vs.sub" and not sound_container(path):' in src
+      and 'lines.append(f"grow {len(files) - 1} {ends[path]}")' in src,
+      "plan writer: a grow record only for VS.sub and the sound containers, right after its file record")
+for tool, marker in (("r3hd_media.py", "R3HD_MEDIA_SELFTEST PASS"), ("r3hd_mods.py", "R3HD_MODS_SELFTEST PASS"), ("r3hd_locflow.py", "R3HD_LOCFLOW_SELFTEST PASS"),
                      ("r3hd_loc.py", "R3HD_LOC_SELFTEST PASS")):
     r = run(str(TOOLS / tool), "selftest")
     check(r.returncode == 0 and marker in r.stdout, f"{tool} selftest ({(r.stdout.strip().splitlines() or [''])[-1]})")

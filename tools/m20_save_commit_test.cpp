@@ -360,6 +360,32 @@ int wmain(int argc, wchar_t** argv) {
 //
 //   m20_save_commit_test                     -> "m20_save_commit_test checks=N failures=0"
 //   m20_save_commit_test child DIR POINT        (internal: a process that ends itself at a fault point)
+#ifdef R3HD_TEST_SWITCH_FS
+#include <cerrno>
+#include <cstdio>
+#include <sys/stat.h>
+
+static int g_switch_fail_nth_rename = 0;
+static int g_switch_rename_calls = 0;
+
+// Simulates Horizon OS fsFsRenameFile: refuses an existing destination with EEXIST (unless destination is a
+// directory, which returns EISDIR like POSIX so the rename-conflict test still exercises EISDIR).
+static int SwitchTestRename(const char* from, const char* to) {
+  ++g_switch_rename_calls;
+  if (g_switch_fail_nth_rename > 0 && --g_switch_fail_nth_rename == 0) {
+    errno = EIO;
+    return -1;
+  }
+  struct stat st {};
+  if (::lstat(to, &st) == 0) {
+    errno = S_ISDIR(st.st_mode) ? EISDIR : EEXIST;
+    return -1;
+  }
+  return ::rename(from, to);
+}
+#define R3HD_POSIX_RENAME SwitchTestRename
+#endif
+
 #include "m20_save_commit.h"
 
 #include <spawn.h>
@@ -435,14 +461,16 @@ struct Slot {
   bool NoStage() const { return !fs::exists(staging); }
 };
 
-// Runs this binary as "child DIR POINT"; returns its exit status, or -1 (not started, or ended by a signal).
-static int RunChild(const fs::path& dir, const char* point) {
+// Runs this binary as "child DIR POINT [NTH] [same_header|new_header]"; returns its exit status, or -1.
+static int RunChild(const fs::path& dir, const char* point, int nth = 1, bool change_header = false) {
   std::error_code ec;
   const std::string self = fs::read_symlink("/proc/self/exe", ec).string();
   if (ec) return -1;
   const std::string dir_text = dir.string();
+  const std::string nth_text = std::to_string(nth);
+  const char* hdr_mode = change_header ? "new_header" : "same_header";
   char* args[] = {const_cast<char*>(self.c_str()), const_cast<char*>("child"), const_cast<char*>(dir_text.c_str()),
-                  const_cast<char*>(point), nullptr};
+                  const_cast<char*>(point), const_cast<char*>(nth_text.c_str()), const_cast<char*>(hdr_mode), nullptr};
   pid_t pid = 0;
   if (posix_spawn(&pid, self.c_str(), nullptr, nullptr, args, environ) != 0) return -1;
   int status = 0;
@@ -451,17 +479,19 @@ static int RunChild(const fs::path& dir, const char* point) {
 }
 
 int main(int argc, char** argv) {
-  if (argc == 4 && std::string(argv[1]) == "child") {
+  if ((argc == 4 || argc == 6) && std::string(argv[1]) == "child") {
     std::string point(argv[3]);
+    const int nth = argc == 6 ? std::max(1, std::atoi(argv[4])) : 1;
+    const Bytes hdr = (argc == 6 && std::string(argv[5]) == "new_header") ? Pattern(328, 33) : Pattern(328, 9);
     Slot slot(fs::path(argv[2]), true, false);
     Stage stage;
-    if (!slot.Open(&stage, Pattern(328, 9))) return 2;
+    if (!slot.Open(&stage, hdr)) return 2;
     if (point == "mid_write") {
       Put(stage.content / "SLOT", Pattern(200, 77));
       _exit(kExitCode & 0xFF);
     }
     Put(stage.content / "SLOT", Pattern(510, 77));
-    SetFault(ParseFault(point));
+    SetFault(ParseFault(point), nth);
     Commit(stage);
     return 3;
   }
@@ -710,6 +740,82 @@ int main(int argc, char** argv) {
           "other names are not stages");
     Check(ParseFault("replace") == Fault::kReplace && ParseFault("nonsense") == Fault::kNone, "fault names");
   }
+#ifdef R3HD_TEST_SWITCH_FS
+  {  // 16. Switch EEXIST rename rollback: if placing the replacement fails after moving the old file aside,
+     // the old file is restored byte-identical.
+    Slot slot(base / "switch_rollback");
+    slot.Open(&stage, new_header);
+    Put(stage.content / "SLOT", new_data);
+    // Call 1: rename(from, to) -> EEXIST; Call 2: rename(to, backup) -> ok; Call 3: rename(from, to) -> EIO!
+    g_switch_fail_nth_rename = 3;
+    Check(Commit(stage) == Result::kReplaceFailed, "switch rollback: commit fails when replacement rename fails");
+    g_switch_fail_nth_rename = 0;
+    Check(slot.Untouched() && slot.NoStage(), "switch rollback: old save and header restored intact, no stage");
+  }
+  {  // 17. Switch crash-consistency across every stage of two-step EEXIST replacement.
+    {  // 17a. Abrupt crash right after moving live data file to SLOT.r3hd_prev, before placing new SLOT.
+      Slot slot(base / "switch_crash_data_after_backup");
+      const fs::path backup(slot.file.string() + kBackupSuffix);
+      int code = RunChild(slot.root, "exit_after_backup", 1, true);
+      Check(code == (kExitCode & 0xFF), "switch crash data after_backup: child died at fault point");
+      Check(!fs::exists(slot.file) && Is(backup, slot.old_data) && Is(slot.header, slot.old_header),
+            "switch crash data after_backup: live file absent, backup beside live holds old save");
+      Check(fs::exists(slot.staging) && Entries(slot.staging) == 1,
+            "switch crash data after_backup: dead child stage exists");
+      Check(Sweep(slot.staging) == 1 && slot.Untouched() && slot.NoStage() && !fs::exists(backup),
+            "switch crash data after_backup: startup Sweep restores old save and cleans stage");
+      // Follow-up normal save after recovery must succeed cleanly.
+      Check(slot.Open(&stage, new_header) && Put(stage.content / "SLOT", new_data) &&
+                Commit(stage) == Result::kOk && Is(slot.file, new_data) && Is(slot.header, new_header) &&
+                Entries(slot.live) == 1 && slot.NoStage(),
+            "switch crash data after_backup: subsequent save succeeds cleanly");
+    }
+    {  // 17b. Abrupt crash right after placing new SLOT, before unlinking SLOT.r3hd_prev.
+      Slot slot(base / "switch_crash_data_after_place");
+      const fs::path backup(slot.file.string() + kBackupSuffix);
+      int code = RunChild(slot.root, "exit_after_place", 1, true);
+      Check(code == (kExitCode & 0xFF), "switch crash data after_place: child died at fault point");
+      Check(Is(slot.file, new_data) && Is(backup, slot.old_data) && Is(slot.header, slot.old_header),
+            "switch crash data after_place: new save live, stale backup still present");
+      Check(Sweep(slot.staging) == 1 && Is(slot.file, new_data) && Is(slot.header, slot.old_header) &&
+                Entries(slot.live) == 1 && !fs::exists(backup) && slot.NoStage(),
+            "switch crash data after_place: startup Sweep keeps new save and unlinks stale backup");
+    }
+    {  // 17c. Abrupt crash right after moving live header to SLOT.header.r3hd_prev, before placing new header.
+      Slot slot(base / "switch_crash_header_after_backup");
+      const fs::path hbackup(slot.header.string() + kBackupSuffix);
+      int code = RunChild(slot.root, "exit_after_backup", 2, true);
+      Check(code == (kExitCode & 0xFF), "switch crash header after_backup: child died at fault point");
+      Check(Is(slot.file, new_data) && !fs::exists(slot.header) && Is(hbackup, slot.old_header),
+            "switch crash header after_backup: new data live, live header absent, header backup holds old header");
+      Check(Sweep(slot.staging) == 1 && Is(slot.file, new_data) && Is(slot.header, slot.old_header) &&
+                Entries(slot.header.parent_path()) == 1 && !fs::exists(hbackup) && slot.NoStage(),
+            "switch crash header after_backup: startup Sweep restores old header and cleans stage");
+    }
+    {  // 17d. Abrupt crash right after placing new header, before unlinking SLOT.header.r3hd_prev.
+      Slot slot(base / "switch_crash_header_after_place");
+      const fs::path hbackup(slot.header.string() + kBackupSuffix);
+      int code = RunChild(slot.root, "exit_after_place", 2, true);
+      Check(code == (kExitCode & 0xFF), "switch crash header after_place: child died at fault point");
+      Check(Is(slot.file, new_data) && Is(slot.header, new_header) && Is(hbackup, slot.old_header),
+            "switch crash header after_place: new data and header live, stale header backup still present");
+      Check(Sweep(slot.staging) == 1 && Is(slot.file, new_data) && Is(slot.header, new_header) &&
+                Entries(slot.header.parent_path()) == 1 && !fs::exists(hbackup) && slot.NoStage(),
+            "switch crash header after_place: startup Sweep keeps new header and unlinks stale backup");
+    }
+    {  // 17e. Orphaned .r3hd_prev when .staging does not exist at all, plus Sweep idempotency.
+      Slot slot(base / "switch_orphan_backup");
+      const fs::path backup(slot.file.string() + kBackupSuffix);
+      fs::rename(slot.file, backup);
+      Check(!fs::exists(slot.file) && Is(backup, slot.old_data) && slot.NoStage(),
+            "switch orphan backup: live absent, backup present, no .staging");
+      Check(Sweep(slot.staging) == 0 && slot.Untouched() && !fs::exists(backup),
+            "switch orphan backup: Sweep recovers backup even without .staging");
+      Check(Sweep(slot.staging) == 0 && slot.Untouched(),
+            "switch orphan backup: second Sweep is idempotent and keeps save intact");
+    }
+  }
+#endif
 
   fs::remove_all(base, ec);
   std::printf("m20_save_commit_test checks=%d failures=%d\n", checks, failures);

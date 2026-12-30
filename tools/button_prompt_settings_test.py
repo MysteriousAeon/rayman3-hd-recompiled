@@ -146,8 +146,11 @@ class ButtonPromptSettings(unittest.TestCase):
         plan["env"]["R3HD_BUTTON_PROMPTS"] = "xbox"
         run.reset_mock()
         play.prepare_button_prompt_plan(plan, run)
-        run.assert_not_called()
-        self.assertEqual(plan["env"]["R3HD_BUTTON_PROMPTS_PLAN"], "")
+        run.assert_called_once()   # D-500: the page in the game can still change to PlayStation
+        self.assertEqual(plan["env"]["R3HD_BUTTON_PROMPTS_PLAN"], "/synthetic/prompts.plan")
+        run.return_value = SimpleNamespace(returncode=2, stdout='{"result":"refused","reason":"mod overlap"}')
+        play.prepare_button_prompt_plan(plan, run)
+        self.assertEqual((plan["env"]["R3HD_BUTTON_PROMPTS_PLAN"], plan.get("notes", [])), ("", []))   # nobody asked for it
         plan["env"]["R3HD_BUTTON_PROMPTS"] = "playstation"
         run.return_value = SimpleNamespace(returncode=2, stdout='{"result":"refused","reason":"mod overlap"}')
         with mock.patch.object(sys, "stderr"):

@@ -70,21 +70,32 @@ struct Placed {
 inline constexpr Placed kPlaces[] = {
     {"display", Category::kDisplay},
     {"window_size", Category::kDisplay},
+    {"ultrawide", Category::kDisplay},
+    {"field_of_view", Category::kDisplay},
     {"display_vsync", Category::kDisplay},
     {"frame_rate_limit", Category::kDisplay},
+    {"brightness", Category::kDisplay},
     {"render_scale", Category::kGraphics},
+    {"scale_when_slow", Category::kGraphics},
+    {"picture_scaling", Category::kGraphics},
+    {"msaa", Category::kGraphics},
     {"frame_gen", Category::kGraphics},
     {"hud_toggle", Category::kGraphics},
     {"game_language", Category::kAudio},
     {"ui_language", Category::kAudio},
     {"gameplay_subtitles", Category::kAudio},
     {"subtitle_background", Category::kAudio},
+    {"subtitle_size", Category::kAudio},
+    {"mono_sound", Category::kAudio},
+    {"background_sound", Category::kAudio},
     {"dualsense_speaker", Category::kAudio},
     {"dualsense_speaker_volume", Category::kAudio},
     {"controller_prompts", Category::kController},
     {"controller_camera_sensitivity", Category::kController},
+    {"controller_invert_camera", Category::kController},
     {"controller_left_deadzone", Category::kController},
     {"controller_right_deadzone", Category::kController},
+    {"controller_vibration", Category::kController},
     {"dualsense_light", Category::kController},
     {"dualsense_trigger", Category::kController},
     {"dualsense_trigger_strength", Category::kController},
@@ -183,6 +194,7 @@ class Page final : public rex::ui::ImGuiDialog, public Editor {
   std::string PadOf(const std::string& input) const { return pad_.count(input) ? pad_.at(input) : ""; }
   const std::vector<Mod>& Mods() const { return mods_; }
   bool HasChanges() const { return Dirty(); }
+  std::string Load(const std::string& key) const { return LoadText(key); }
   bool Failed() const { return error_; }
   const std::string& Status() const { return status_; }
   bool BusyNow() const { return loading_ || saving_ || saving_mods_ || mods_job_; }
@@ -604,6 +616,7 @@ class Page final : public rex::ui::ImGuiDialog, public Editor {
       case Kind::kAction:
         if (row.id == "act:usesaved") UseSaved();
         else if (row.id == "act:app") OpenSettingsApp();
+        else if (row.id.starts_with("act:list")) UseKept(kept_[row.index]);  // G6-P282
         else if (row.id == "act:keys") ChooseLayout(layout_);
         else if (row.id == "act:pad")
           for (auto& [input, button] : pad_) button = input;
@@ -663,6 +676,13 @@ class Page final : public rex::ui::ImGuiDialog, public Editor {
       if (!mods_loaded_) Add(Kind::kText, "text:mods", mods_failed_ ? T("The mod list cannot be read.") : T("Loading mods..."));
       else if (mods_.empty()) Add(Kind::kText, "text:mods", T("No mods are installed. The Settings app installs them."));
       for (size_t i = 0; i < mods_.size(); ++i) Add(Kind::kMod, "mod:" + mods_[i].id, mods_[i].name, nullptr, i);
+      if (mods_loaded_ && !mods_.empty() && !kept_.empty()) {
+        Add(Kind::kHeader, "head:lists", T("My lists"));
+        for (size_t i = 0; i < kept_.size(); ++i)
+          Add(Kind::kAction, "act:list" + kept_[i].number,
+              Fill(Fill(T("List {number}: {mods}"), "number", kept_[i].number), "mods",
+                   kept_[i].names.empty() ? T("every mod off") : kept_[i].names), nullptr, i);
+      }
       return;
     }
     if (category_ == Category::kGraphics && !model_.presets.empty()) Add(Kind::kPreset, "preset", T("Profile"));
@@ -1087,6 +1107,7 @@ class Page final : public rex::ui::ImGuiDialog, public Editor {
         auto running = session_.find(s.key);
         if (s.key != "ui_language" && !IsLive(s.key) && running != session_.end() && running->second != pending_.at(s.key))
           d.state += "\n" + Fill(T("This session: {value}"), "value", s.slider ? running->second + " %" : ValueLabel(s, running->second));
+        if (const std::string load = LoadText(s.key); !load.empty()) d.state += "\n" + load;
         if (Forced(s)) d.warn = T(s.forced_note);
         else if (!Satisfied(s))
           for (const auto& [other, value] : s.needs)
@@ -1116,6 +1137,8 @@ class Page final : public rex::ui::ImGuiDialog, public Editor {
       case Kind::kAction:
         if (row.id == "act:usesaved") d.text = T("Settings were changed in the launcher. Apply supported changes to the current game session.");
         if (row.id == "act:app") d.text = T("Installs mods and repairs the installation.");
+        if (row.id.starts_with("act:list"))
+          d.text = T("Turns on the mods of this list, in its order, and the others off. Counts after Apply, the next time the game starts. Lists are kept in the Settings app.");
         break;
       default: break;
     }

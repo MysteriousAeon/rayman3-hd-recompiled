@@ -1,6 +1,7 @@
 // M18 (D-047): decision table of the revisit correction. Host-only, no game material.
 #include "m18_revisit.h"
 #include <cstdio>
+#include <initializer_list>
 
 static int checks = 0, failures = 0;
 static void Check(bool ok, const char* what) {
@@ -32,6 +33,19 @@ int main() {
   Check(Decide({"wood_11", 1, 0, "menumap"}) == Action::kOriginal, "backup is the front end");
   Check(Decide({"wood_11", 1, 0, "bad name"}) == Action::kOriginal, "backup with a space");
   Check(Decide({"wood_11", 1, 0, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}) == Action::kOriginal, "backup too long");
+  // G6-P237: a save the original behaviour left in the hub. World 8 ends (or its save is loaded), the campaign lacks only
+  // the Tower and there is nothing to return to.
+  for (const char* none : {"endgame", "EndGame", "", "menumap", "bad name"})
+    Check(Decide({"tower_10", 8, 0, none}) == Action::kEnterTower, "stuck save enters the Tower");
+  Check(Decide({"tower_10", 8, 0, nullptr}) == Action::kEnterTower, "stuck save, no backup at all");
+  Check(Decide({"tower_10", 8, 0, "fact_55"}) == Action::kReturnToCampaign, "an interrupted game goes first");
+  for (uint32_t end : {1u, 2u, 0xFFFFFFFFu})
+    Check(Decide({"tower_10", 8, end, "endgame"}) == Action::kOriginal, "finished campaign never enters it");
+  for (uint32_t w = 1; w <= 7; ++w) {
+    Check(Decide({"tower_10", w, 0, "endgame"}) == Action::kOriginal, "the Tower only after world 8");
+    Check(Decide({kFirstLevels[w], w, 0, "endgame"}) == Action::kOriginal, "other worlds keep the hub");
+  }
+  Check(Decide({"tower_10", 9, 0, "endgame"}) == Action::kPass, "the Tower revisited is not this case");
   // The revisited world's own first level is never the end of that world.
   for (uint32_t w = 2; w <= 9; ++w) {
     Check(Decide({kFirstLevels[w - 1], w, 0, "moor_30"}) == Action::kPass, "own first level passes, unfinished");
@@ -54,7 +68,8 @@ int main() {
   Check(!OriginalSelected(nullptr) && !OriginalSelected("") && !OriginalSelected("fixed") && OriginalSelected("original"),
         "R3HD_REVISIT values");
   Check(!std::strcmp(Name(Action::kPass), "pass") && !std::strcmp(Name(Action::kOriginal), "original") &&
-            !std::strcmp(Name(Action::kReturnToCampaign), "return_to_campaign"),
+            !std::strcmp(Name(Action::kReturnToCampaign), "return_to_campaign") &&
+            !std::strcmp(Name(Action::kEnterTower), "enter_tower"),
         "names");
   std::printf("M18_REVISIT_TEST %s checks=%d\n", failures ? "FAIL" : "PASS", checks);
   return failures ? 1 : 0;

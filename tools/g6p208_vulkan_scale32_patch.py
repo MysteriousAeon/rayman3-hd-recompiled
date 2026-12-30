@@ -57,7 +57,7 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '          spv::OpFMul, type_float_, param_gen_x,\n'
             '          builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_x_)));\n'
             '    }\n',
-            '    if (draw_resolution_scale_x_ > draw_resolution_scale_den_) {\n'
+            '    if (draw_resolution_scale_x_ != draw_resolution_scale_den_) {\n'
             '      param_gen_x = builder_->createNoContractionBinOp(\n'
             '          spv::OpFMul, type_float_, param_gen_x,\n'
             '          builder_->makeFloatConstant(DrawScaleInvXF()));\n'
@@ -69,7 +69,7 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '          spv::OpFMul, type_float_, param_gen_y,\n'
             '          builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_y_)));\n'
             '    }\n',
-            '    if (draw_resolution_scale_y_ > draw_resolution_scale_den_) {\n'
+            '    if (draw_resolution_scale_y_ != draw_resolution_scale_den_) {\n'
             '      param_gen_y = builder_->createNoContractionBinOp(\n'
             '          spv::OpFMul, type_float_, param_gen_y,\n'
             '          builder_->makeFloatConstant(DrawScaleInvYF()));\n'
@@ -137,10 +137,10 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '        "titles correctly");\n'
             '  }\n',
             '  // G6-P208: native 3:2 (1.5x) draw resolution scale on Vulkan requires explicit opt-in.\n'
-            '  if (g6p89::Requested()) {\n'
-            '    g6p89::Activate("vulkan");\n'
-            '    draw_resolution_scale_x = g6p89::kNum;\n'
-            '    draw_resolution_scale_y = g6p89::kNum;\n'
+            '  if (const uint32_t num = g6p89::RequestedNum()) {  // G6-P304: 3 (3:2) or 1 (1:2)\n'
+            '    g6p89::Activate("vulkan", num);\n'
+            '    draw_resolution_scale_x = num;\n'
+            '    draw_resolution_scale_y = num;\n'
             '    draw_resolution_scale_not_clamped = true;\n'
             '  }\n'
             '  REXGPU_INFO("M15 draw_scale x={} y={} as_requested={}", draw_resolution_scale_x,\n'
@@ -303,6 +303,10 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_cs.h"\n'
             '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled_cs.h"\n'
             '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled32_cs.h"  // G6-P208\n'
+            '#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled12_cs.h"  // G6-P304\n'
+            '#include "../shaders/vulkan_spirv/host_depth_store_1xmsaa_scaled12_cs.h"  // G6-P304\n'
+            '#include "../shaders/vulkan_spirv/host_depth_store_2xmsaa_scaled12_cs.h"  // G6-P304\n'
+            '#include "../shaders/vulkan_spirv/host_depth_store_4xmsaa_scaled12_cs.h"  // G6-P304\n'
             '#include "../shaders/vulkan_spirv/host_depth_store_1xmsaa_scaled32_cs.h"  // G6-P215\n'
             '#include "../shaders/vulkan_spirv/host_depth_store_2xmsaa_scaled32_cs.h"  // G6-P215\n'
             '#include "../shaders/vulkan_spirv/host_depth_store_4xmsaa_scaled32_cs.h"  // G6-P215\n',
@@ -336,17 +340,26 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '        {shaders::host_depth_store_4xmsaa_cs, sizeof(shaders::host_depth_store_4xmsaa_cs)},\n'
             '    };\n',
             '    const std::pair<const uint32_t*, size_t> host_depth_store_shaders[] = {\n'
-            '        draw_scale().Rational()\n'
+            '        draw_scale().x == 1 && draw_scale().Rational()\n'
+            '            ? std::make_pair(shaders::host_depth_store_1xmsaa_scaled12_cs,\n'
+            '                             sizeof(shaders::host_depth_store_1xmsaa_scaled12_cs))\n'
+            '        : draw_scale().Rational()\n'
             '            ? std::make_pair(shaders::host_depth_store_1xmsaa_scaled32_cs,\n'
             '                             sizeof(shaders::host_depth_store_1xmsaa_scaled32_cs))\n'
             '            : std::make_pair(shaders::host_depth_store_1xmsaa_cs,\n'
             '                             sizeof(shaders::host_depth_store_1xmsaa_cs)),\n'
-            '        draw_scale().Rational()\n'
+            '        draw_scale().x == 1 && draw_scale().Rational()\n'
+            '            ? std::make_pair(shaders::host_depth_store_2xmsaa_scaled12_cs,\n'
+            '                             sizeof(shaders::host_depth_store_2xmsaa_scaled12_cs))\n'
+            '        : draw_scale().Rational()\n'
             '            ? std::make_pair(shaders::host_depth_store_2xmsaa_scaled32_cs,\n'
             '                             sizeof(shaders::host_depth_store_2xmsaa_scaled32_cs))\n'
             '            : std::make_pair(shaders::host_depth_store_2xmsaa_cs,\n'
             '                             sizeof(shaders::host_depth_store_2xmsaa_cs)),\n'
-            '        draw_scale().Rational()\n'
+            '        draw_scale().x == 1 && draw_scale().Rational()\n'
+            '            ? std::make_pair(shaders::host_depth_store_4xmsaa_scaled12_cs,\n'
+            '                             sizeof(shaders::host_depth_store_4xmsaa_scaled12_cs))\n'
+            '        : draw_scale().Rational()\n'
             '            ? std::make_pair(shaders::host_depth_store_4xmsaa_scaled32_cs,\n'
             '                             sizeof(shaders::host_depth_store_4xmsaa_scaled32_cs))\n'
             '            : std::make_pair(shaders::host_depth_store_4xmsaa_cs,\n'
@@ -438,6 +451,10 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '      }\n'
             '      g6p208_code = shaders::resolve_fast_32bpp_1x2xmsaa_scaled32_cs;\n'
             '      g6p208_code_size = sizeof(shaders::resolve_fast_32bpp_1x2xmsaa_scaled32_cs);\n'
+            '      if (draw_scale().x == 1) {  // G6-P304\n'
+            '        g6p208_code = shaders::resolve_fast_32bpp_1x2xmsaa_scaled12_cs;\n'
+            '        g6p208_code_size = sizeof(shaders::resolve_fast_32bpp_1x2xmsaa_scaled12_cs);\n'
+            '      }\n'
             '    }\n'
             '    VkPipeline resolve_copy_pipeline = ui::vulkan::util::CreateComputePipeline(\n'
             '        vulkan_device, resolve_copy_pipeline_layout_, g6p208_code, g6p208_code_size);\n',
@@ -611,14 +628,16 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '#include "../shaders/vulkan_spirv/texture_load_32bpb_scaled_cs.h"\n',
             '#include "../shaders/vulkan_spirv/texture_load_32bpb_cs.h"\n'
             '#include "../shaders/vulkan_spirv/texture_load_32bpb_scaled_cs.h"\n'
-            '#include "../shaders/vulkan_spirv/texture_load_32bpb_scaled32_cs.h"  // G6-P208\n',
+            '#include "../shaders/vulkan_spirv/texture_load_32bpb_scaled32_cs.h"  // G6-P208\n'
+            '#include "../shaders/vulkan_spirv/texture_load_32bpb_scaled12_cs.h"  // G6-P304\n',
         ),
         (
             '#include "../shaders/vulkan_spirv/texture_load_depth_unorm_cs.h"\n'
             '#include "../shaders/vulkan_spirv/texture_load_depth_unorm_scaled_cs.h"\n',
             '#include "../shaders/vulkan_spirv/texture_load_depth_unorm_cs.h"\n'
             '#include "../shaders/vulkan_spirv/texture_load_depth_unorm_scaled_cs.h"\n'
-            '#include "../shaders/vulkan_spirv/texture_load_depth_unorm_scaled32_cs.h"  // G6-P208\n',
+            '#include "../shaders/vulkan_spirv/texture_load_depth_unorm_scaled32_cs.h"  // G6-P208\n'
+            '#include "../shaders/vulkan_spirv/texture_load_depth_unorm_scaled12_cs.h"  // G6-P304\n',
         ),
         (
             '  width_scaled_out = key.GetWidth() * (key.scaled_resolve ? draw_resolution_scale_x() : 1);\n'
@@ -775,6 +794,12 @@ EDITS: dict[str, list[tuple[str, str]]] = {
             '    load_shader_code_scaled[kLoadShaderIndexDepthUnorm] = std::make_pair(\n'
             '        shaders::texture_load_depth_unorm_scaled32_cs,\n'
             '        sizeof(shaders::texture_load_depth_unorm_scaled32_cs));\n'
+            '    if (draw_scale().x == 1) {  // G6-P304\n'
+            '      load_shader_code_scaled[kLoadShaderIndex32bpb] = std::make_pair(\n'
+            '          shaders::texture_load_32bpb_scaled12_cs, sizeof(shaders::texture_load_32bpb_scaled12_cs));\n'
+            '      load_shader_code_scaled[kLoadShaderIndexDepthUnorm] = std::make_pair(\n'
+            '          shaders::texture_load_depth_unorm_scaled12_cs, sizeof(shaders::texture_load_depth_unorm_scaled12_cs));\n'
+            '    }\n'
             '  }\n',
         ),
     ],

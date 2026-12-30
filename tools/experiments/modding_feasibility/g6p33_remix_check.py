@@ -570,6 +570,11 @@ def runtime(tools, game, work):
 
 
 if __name__ == "__main__":
+    import pathlib
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+    import r3hd_gui_test  # D-519: windows only on a private desktop
+    r3hd_gui_test.private(__file__, timeout=3600)
     _rest, IDENT, IDENT_BIN = bi.parse(sys.argv[1:])
     if _rest == ["check"]:
         sys.exit(check())

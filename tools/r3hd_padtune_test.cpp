@@ -84,6 +84,36 @@ int main() {
           std::strcmp(StateName(State::kInvalid), "invalid") == 0);
   }
 
+  // --- inverted camera (G6-P258) -----------------------------------------------------------------------------------
+  {
+    const Config off = Config::Parse(nullptr, nullptr, nullptr, "off"), both = Config::Parse("", "", "", "both");
+    const Config h = Config::Parse("", "", "", "horizontal"), v = Config::Parse("", "", "", "vertical"), odd = Config::Parse("", "", "", "up");
+    check("invert: off and absent are the default, a choice is custom, anything else is off and invalid",
+          off.Default() && off.state == State::kDefault && !both.Default() && both.state == State::kCustom &&
+              odd.Default() && odd.state == State::kInvalid && Describe(off) == "left_deadzone=30 right_deadzone=30 camera=100" &&
+              Describe(v) == "left_deadzone=30 right_deadzone=30 camera=100 invert=vertical");
+    auto run = [](const Config& c, bool gameplay, bool look) {
+      int16_t a[4] = {11000, 12000, 13000, -32768};
+      c.Invert(a[0], a[1], a[2], a[3], gameplay, look);
+      return std::vector<int>(a, a + 4);
+    };
+    using V = std::vector<int>;
+    check("invert: the right stick in gameplay, one axis or both, full travel stays full",
+          run(h, true, false) == V{11000, 12000, -13000, -32768} && run(v, true, false) == V{11000, 12000, 13000, 32767} &&
+              run(both, true, false) == V{11000, 12000, -13000, 32767});
+    check("invert: the left stick in Look Mode", run(both, true, true) == V{-11000, -12000, 13000, -32768});
+    check("invert: nothing in menus, whatever Look Mode says",
+          run(both, false, false) == V{11000, 12000, 13000, -32768} && run(both, false, true) == V{11000, 12000, 13000, -32768});
+    r3hd_mouse::PublishGameplay(true);
+    int16_t lx = 0, ly = 20000, rx = 20000, ry = 5000;
+    both.ApplyDeadzones(lx, ly, rx, ry, false);
+    check("invert: after the dead zone, with the game's own facts; at 30 % the deflection is the player's",
+          ly == 20000 && rx == -20000 && ry == -5000);
+    r3hd_mouse::PublishGameplay(false);
+    both.ApplyDeadzones(lx, ly, rx, ry, false);
+    check("invert: the same call in a menu changes nothing", ly == 20000 && rx == -20000 && ry == -5000);
+  }
+
   // --- deadzones ------------------------------------------------------------------------------------------------
   check("30 % is the title's own dead zone, 9830 raw units", RawFromPercent(30) == kTitleDeadzone);
   {

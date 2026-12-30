@@ -31,6 +31,7 @@ from types import SimpleNamespace
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import r3hd_controls  # noqa: E402
 import r3hd_installer as engine  # noqa: E402
 
 PRESETS = ("vanilla", "hdplus", "custom")
@@ -39,7 +40,6 @@ PRESETS = ("vanilla", "hdplus", "custom")
 TABS = (("display", "Display"), ("corrections", "Corrections"), ("controller", "Controller"), ("mouse", "Mouse"),
         ("advanced", "Troubleshooting"))
 LINUX_NOTES = {
-    "discord_presence": "Windows only: no effect on Linux yet.",
     "display_vsync": "On Linux it selects Vulkan FIFO presentation. Takes effect the next time the game starts.",
 }
 LINUX_REPLACES = {}
@@ -72,12 +72,15 @@ class Model:
     def load(self, text=None):
         text = engine.launcher_model(self.home) if text is None else text
         self.presets, self.groups, self.settings, self.state = {}, {}, [], {}
+        self.slower = []
         by_key = {}
         for line in text.splitlines():
             r = line.split("\t")
             kind = r[0]
-            if kind in ("INSTALL", "DATA", "RUNNING", "REVISION"):
+            if kind in ("INSTALL", "DATA", "RUNNING", "REVISION", "SAFEGRAPHICS"):
                 self.state[kind] = r[1:]
+            elif kind == "SLOWERPC":
+                self.slower.append((r[1], r[2]))
             elif kind == "SETTINGS":
                 self.state["SETTINGS"] = r[1:]
             elif kind == "PRESET":
@@ -101,6 +104,7 @@ class Model:
         self.settings_state = state
         self.revision = (self.state.get("REVISION") or ["none"])[0]
         self.profile = preset if preset in PRESETS else "vanilla"
+        self.controls = r3hd_controls.Controls(self.home)   # G6-P264: keys and controller buttons
         self.have_custom = self.profile == "custom"
         self.custom_base = base if self.have_custom and base in ("vanilla", "hdplus") else "vanilla"
         self.shown_fixed = self.profile if self.profile != "custom" else self.custom_base
@@ -116,6 +120,12 @@ class Model:
     def tab(self, s):
         return "controller" if s["key"].startswith("dualsense_") else s["group"] or "advanced"
 
+    def for_slower_computer(self):
+        for key, value in self.slower:
+            if key in self.chosen:
+                self.chosen[key] = value
+        self.dirty = True
+
     def choose_profile(self, preset):
         """The Windows launcher's ChooseProfile: Custom starts from what the previous preset showed."""
         if preset == self.profile:
@@ -124,13 +134,17 @@ class Model:
             self.custom_values = {s["key"]: self.chosen[s["key"]] for s in self.settings if s["scope"] == "preset"}
         else:
             self.shown_fixed = self.profile
+        before = self.custom_base if self.profile == "custom" else self.profile
         self.profile = preset
         if preset == "custom" and not self.have_custom:
             self.custom_base = self.shown_fixed
             self.custom_values = {s["key"]: self.column(s, self.custom_base) for s in self.settings
                                   if s["scope"] == "preset"}
             self.have_custom = True
+        after = self.custom_base if preset == "custom" else preset
         for s in self.settings:
+            if s["scope"] == "preference" and self.chosen[s["key"]] == self.column(s, before):
+                self.chosen[s["key"]] = self.column(s, after)   # D-549: a preference with a default of its own per profile
             if s["scope"] == "preset":
                 self.chosen[s["key"]] = self.custom_values[s["key"]] if preset == "custom" else self.column(s, preset)
         self.dirty = True
@@ -185,7 +199,8 @@ class Model:
         """Through the engine with the revision this window read. Returns (ok, message); STALE reloads."""
         preset, base, pairs, allow = self.save_args()
         try:
-            (set_preset or engine.set_preset)(self.home, preset, base, pairs, allow, None, None, self.revision)
+            (set_preset or engine.set_preset)(self.home, preset, base, pairs, allow, self.controls.keyboard_arg(),
+                                                self.controls.controller_arg(), self.revision)
         except engine.Refusal as e:
             if e.code == "STALE":
                 self.load()
@@ -194,6 +209,25 @@ class Model:
             return False, f"Not saved: {e}"
         self.load()
         return True, f"Saved: {self.profile_label()}."
+
+
+def settings_file(model, target, take):
+    """G6-P276 (D-505): the saved settings written to a file (take False) or taken from one. Returns (ok, message)."""
+    try:
+        if not take:
+            engine.export_settings(model.home, Path(target))
+            return True, "Your settings were saved to the file."
+        left = engine.import_settings(model.home, Path(target), model.revision)["left_out"]
+    except engine.Refusal as e:
+        if e.code == "STALE":
+            model.load()
+        return False, {"STALE": "Settings were changed elsewhere (for example with F4 in the game). Reloaded; try again.",
+                       "SETTINGS_NEWER": "This file was written by a newer version of the game's port. Update first.",
+                       "NOT_SETTINGS": "This is not a settings file of Rayman 3 HD Recompiled. Nothing was changed.",
+                       }.get(e.code, f"Settings file: {e}")
+    model.load()
+    return True, "The settings of the file are used from the next start of the game." + (
+        f" Left out, unknown to this version: {left}" if left else "")
 
 
 def launch_play(home):
@@ -293,7 +327,7 @@ def mods_page(book, home, status):  # pragma: no cover - view exercised by the w
         detail.configure(state="disabled")
         order = list(rows)
         for key, button in buttons.items():
-            enabled = not busy and (key in ("zip", "folder", "reload") or row is not None)
+            enabled = not busy and (key in ("zip", "folder", "workshop", "reload", "lists") or row is not None)
             if key in ("up", "down") and row:
                 enabled &= order.index(row["id"]) > 0 if key == "up" else order.index(row["id"]) < len(order) - 1
             button.state(["!disabled"] if enabled else ["disabled"])
@@ -341,6 +375,7 @@ def mods_page(book, home, status):  # pragma: no cover - view exercised by the w
             describe()
             status.set("Not done: " + error if error else "Mods reloaded." if command == "list" else
                        "The mod was installed. Enable it to use it." if command == "import" else
+                       f"These mods are kept as list {args[1]}." if command == "set" and args[0] == "save" else
                        "Mod change saved. Restart the game to apply it.")
             if error:
                 messagebox.showerror("Mods", error, parent=page)
@@ -369,10 +404,46 @@ def mods_page(book, home, status):  # pragma: no cover - view exercised by the w
         else:
             work(command, row["id"])
 
+    def lists():   # G6-P282 (D-511): which mods are on, and their order, kept in four places
+        try:
+            kept = {x["number"]: x for x in service.call("set")["sets"]}
+        except RuntimeError as e:
+            kept = {}
+            status.set("Not done: " + str(e))
+        menu, keep = tk.Menu(page, tearoff=False), tk.Menu(page, tearoff=False)
+        for n in "1234":
+            x = kept.get(n)
+            now = ("all mods off" if not x["on"] else ", ".join(x["on"])[:70]) if x else ""
+            if x:
+                gone = f" ({len(x['missing'])} no longer installed)" if x["missing"] else ""
+                menu.add_command(label=f"Use list {n}: {now}{gone}" + (" (in use)" if x["current"] else ""),
+                                 command=lambda n=n: work("set", "use", n))
+            keep.add_command(label=f"List {n}, instead of: {now}" if x else f"List {n}", command=lambda n=n: work("set", "save", n))
+        if kept:
+            menu.add_separator()
+        menu.add_cascade(label="Keep the present mods and their order as", menu=keep, state="normal" if rows else "disabled")
+        b = buttons["lists"]
+        menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def workshop():   # G6-P262 (D-489): the window for the mod kit, a program of its own; "Reload" shows its mod here
+        subprocess.Popen([sys.executable, "-B", str(TOOLS / "r3hd_workshop.py"), "--home", str(home)], start_new_session=True)
+        status.set("The Mod Workshop is opening in its own window.")
+
+    def tool(script, name):   # G6-P271 (D-498): the level tools, programs of their own too
+        subprocess.Popen([sys.executable, "-B", str(TOOLS / script), "--home", str(home)], start_new_session=True)
+        status.set(f"The {name} is opening in its own window. Install its exported mod here, then play.")
+
+    own = ttk.Frame(page)
+    own.pack(anchor="w", pady=(6, 0))
+    ttk.Label(own, text="Make your own:").pack(side="left", padx=(0, 6))
+    buttons["workshop"] = ttk.Button(own, text="Mod Workshop", command=workshop)
+    buttons["workshop"].pack(side="left", padx=(0, 4))
+    for label, script in (("Experimental 3D Level Viewer", "r3hd_scene_view.py"), ("Classic / Advanced Editor", "r3hd_level_editor.py")):
+        ttk.Button(own, text=label, command=lambda s=script, n=label: tool(s, n)).pack(side="left", padx=(0, 4))
     for key, label, callback in (("zip", "Install .zip", lambda: install()),
                                  ("folder", "Install folder", lambda: install(True)),
                                  ("toggle", "Enable", lambda: action("toggle")),
-                                 ("up", "Up", lambda: action("up")), ("down", "Down", lambda: action("down")),
+                                 ("lists", "My lists...", lists), ("up", "Up", lambda: action("up")), ("down", "Down", lambda: action("down")),
                                  ("remove", "Remove", lambda: action("remove")), ("reload", "Reload", work)):
         buttons[key] = ttk.Button(bar, text=label, command=callback)
         buttons[key].pack(side="left", padx=(0, 4))
@@ -521,7 +592,8 @@ def run_settings(home):  # pragma: no cover - interactive
         root.withdraw()
     root.title("Rayman 3 HD Recompiled - Settings")
     root.minsize(760, 560)
-    status = tk.StringVar(value=f"{m.home}")
+    status = tk.StringVar(value="The game failed twice with your graphics settings. It starts with basic graphics until you "
+                          "change them." if "SAFEGRAPHICS" in m.state else f"{m.home}")  # G6-P281 (D-510)
     profile = tk.StringVar(value=m.profile)
     profile_text = tk.StringVar()
     widgets = {}
@@ -537,14 +609,17 @@ def run_settings(home):  # pragma: no cover - interactive
     ttk.Label(top, textvariable=profile_text).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
     simplify = ttk.Button(top, text="Use the preset", command=lambda: (m.choose_profile(m.matches_fixed()), refresh()))
 
+    # The button row and the status line first: they keep their place when the window is lower than its pages.
+    ttk.Label(root, textvariable=status, padding=(10, 0, 10, 8), foreground="#333").pack(side="bottom", fill="x")
+    bar = ttk.Frame(root, padding=10)
+    bar.pack(side="bottom", fill="x")
     book = ttk.Notebook(root)
     book.pack(fill="both", expand=True, padx=10)
     pages = {}
     for key, title in TABS:
         if not any(m.tab(s) == key for s in m.settings):
             continue
-        outer = ttk.Frame(book, padding=10)
-        book.add(outer, text=m.groups.get(key, title) if key != "controller" else title)
+        outer = r3hd_controls.scrolled(book, m.groups.get(key, title) if key != "controller" else title)
         pages[key] = outer
         outer.columnconfigure(1, weight=1)
     rows = {k: 0 for k in pages}
@@ -605,6 +680,13 @@ def run_settings(home):  # pragma: no cover - interactive
         ttk.Label(page, text=help_text, foreground="#555", wraplength=640).grid(row=r + 1, column=0, columnspan=3,
                                                                                sticky="w")
 
+    for page in pages.values():
+        page.finish()
+
+    def controls_changed():
+        m.dirty = True
+        refresh()
+    controls_view = r3hd_controls.pages(book, m, status, controls_changed)
     mods_view = mods_page(book, m.home, status)
 
     def refresh(keep=None):
@@ -626,6 +708,7 @@ def run_settings(home):  # pragma: no cover - interactive
                 else:
                     var.set(dict(m.by_key[key]["values"]).get(m.chosen[key], m.chosen[key]))
             w.state(["!disabled"] if m.enabled(key) else ["disabled"])
+        controls_view()
 
     def save():
         ok, message = m.save()
@@ -650,6 +733,27 @@ def run_settings(home):  # pragma: no cover - interactive
         else:
             status.set("Removed from the application menu." if r.get("removed") else r.get("kept", "Nothing to remove."))
 
+    def earlier_saves():   # G6-P270 (D-497): a program of its own, like the Mod Workshop
+        subprocess.Popen([sys.executable, "-B", str(TOOLS / "r3hd_saves_window.py"), "--home", str(m.home)], start_new_session=True)
+        status.set("Earlier Saves is opening in its own window.")
+
+    def as_file(take):   # G6-P276 (D-505)
+        kinds = {"parent": root, "filetypes": [("Settings file", "*.json")]}
+        if take:
+            name = filedialog.askopenfilename(title="Use settings from a file", **kinds)
+            if not name or not messagebox.askokcancel("Settings", "Use the settings in this file? Your present settings are kept as "
+                                                      "settings.json.before-import in the installation folder."):
+                return
+        else:
+            if m.dirty and not save():
+                return
+            name = filedialog.asksaveasfilename(title="Save my settings to a file", defaultextension=".json",
+                                                initialfile="Rayman 3 HD settings.json", **kinds)
+            if not name:
+                return
+        status.set(settings_file(m, name, take)[1])
+        refresh()
+
     def close():  # the Windows launcher's ConfirmClose: Yes saves, No discards, Cancel stays
         if mods_view.busy():
             status.set("Wait for the mod operation to finish before closing Settings.")
@@ -660,17 +764,38 @@ def run_settings(home):  # pragma: no cover - interactive
                 return
         root.destroy()
 
-    bar = ttk.Frame(root, padding=10)
-    bar.pack(fill="x")
     ttk.Button(bar, text="Save", command=save).pack(side="left")
     ttk.Button(bar, text="Play", command=play).pack(side="left", padx=6)
+    def slower():   # G6-P284 (D-513): the launcher's ForSlowerComputer
+        rows = [f"- {m.by_key[k]['label']}: {dict(m.by_key[k]['values']).get(v, v)}" for k, v in m.slower if k in m.by_key]
+        if messagebox.askokcancel("Settings", "These options will be chosen:\n\n" + "\n".join(rows)
+                                  + "\n\nNothing else changes, and nothing is kept until you press Save.", parent=root):
+            m.for_slower_computer()
+            refresh()
+    ttk.Button(bar, text="For a slower computer...", command=slower).pack(side="left", padx=(0, 4))
     ttk.Button(bar, text="Reload", command=lambda: (m.load(), refresh(), status.set("Reloaded."))).pack(side="left")
     ttk.Button(bar, text="Close", command=close).pack(side="right")
+    ttk.Button(bar, text="Earlier Saves", command=earlier_saves).pack(side="left", padx=6)
+    file_button = ttk.Menubutton(bar, text="Settings File")
+    file_menu = tk.Menu(file_button, tearoff=False)
+    file_menu.add_command(label="Save my settings to a file...", command=lambda: as_file(False))
+    file_menu.add_command(label="Use settings from a file...", command=lambda: as_file(True))
+    file_button.configure(menu=file_menu)
+    file_button.pack(side="left")
     ttk.Button(bar, text="Remove menu entry", command=lambda: desktop(False)).pack(side="right", padx=6)
     ttk.Button(bar, text="Add to application menu", command=lambda: desktop(True)).pack(side="right")
-    ttk.Label(root, textvariable=status, padding=(10, 0, 10, 8), foreground="#333").pack(fill="x")
     root.protocol("WM_DELETE_WINDOW", close)
+    root.bind("<Control-s>", lambda _e: save())
+
+    def turn(step):  # Tk's own traversal works only while the focus is inside a page
+        book.select((book.index("current") + step) % book.index("end"))
+        return "break"
+    root.bind("<Control-Tab>", lambda _e: turn(1))
+    root.bind("<Control-ISO_Left_Tab>" if root.tk.call("tk", "windowingsystem") == "x11" else "<Control-Shift-Tab>", lambda _e: turn(-1))
     refresh()
+    root.update_idletasks()
+    # Never higher than the screen leaves room for (title bar and panel); a Steam Deck has 800 lines.
+    root.geometry(f"{root.winfo_reqwidth() + 16}x{min(root.winfo_reqheight(), max(560, root.winfo_screenheight() - 100))}")
     if smoke:
         for key in PRESETS:
             m.choose_profile(key)
@@ -678,6 +803,17 @@ def run_settings(home):  # pragma: no cover - interactive
         m.set_value("red_correction", "original")
         refresh(keep="red_correction")
         print("R3HD_GUI_SMOKE widgets=%d tabs=%d label=%s" % (len(widgets), len(pages), m.profile_label()))
+        root.update()
+        unsaved, page = m.dirty, book.index("current")
+        root.event_generate("<Control-Tab>")  # inside this program only; no focus is taken
+        root.update()
+        moved = book.index("current") != page
+        root.event_generate("<Control-s>")
+        root.update()
+        print("R3HD_GUI_SMOKE keys: next page=%s saved=%s" % (moved, unsaved and not m.dirty))
+        # X11 gives keys only to a window that is shown and has the focus: the test shows it on its own virtual screen.
+        if (root.winfo_viewable() or root.tk.call("tk", "windowingsystem") != "x11") and (not moved or not unsaved or m.dirty):
+            raise RuntimeError("Ctrl+Tab or Ctrl+S does nothing")
         root.destroy()
         return 0
     root.mainloop()

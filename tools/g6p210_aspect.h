@@ -34,6 +34,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#if __has_include(<rex/r3hd_live.h>)
+#include <rex/r3hd_live.h>  // for the state in xboxkrnl_video.cpp (G6-P232)
+#endif
 
 namespace g6p210 {
 
@@ -83,6 +86,44 @@ inline bool Is1610Surface(uint32_t width, uint32_t height) {
   const double aspect = double(width) / double(height);
   return aspect >= k1610MinAspect && aspect <= k1610MaxAspect;
 }
+
+// G6-P232: a wider 3D view on 21:9 to 32:9 screens, only when the player asks for it. R3HD_ULTRAWIDE: absent, "off" or
+// anything unknown = off; "on" = the shape of the window; "W:H" = that shape whatever the window is (hidden tests).
+// The factor is (W / H) / (16 / 9); 1 = the title's own picture. The title widens its projection, screen constants and
+// planes with it (m2_host/r3hd_ultrawide.h), and the presenter shows the picture at its own shape instead of 16:9 with
+// bars. Movies and the title's painted full-screen pages (menus) are 16:9: factor 1 while one is shown. Past 32:9 the
+// picture stays 32:9, with bars. `limit` (0 = none) is the widest shape of the scene shown (r3hd_ultrawide.h, SceneLimit).
+inline constexpr double kWideMinAspect = 1.85, kWideMaxAspect = 32.0 / 9.0;
+struct Wide {
+  bool on = false;
+  double forced = 0.0;
+};
+inline Wide ParseWide(const char* value) {
+  if (!value) return {};
+  if (std::strcmp(value, "on") == 0) return {true, 0.0};
+  char* end = nullptr;
+  const double w = std::strtod(value, &end);
+  if (end == value || *end != ':') return {};
+  const char* second = end + 1;
+  const double h = std::strtod(second, &end);
+  if (end == second || *end || !(h > 0.0) || !(w / h >= kWideMinAspect) || !(w / h <= kWideMaxAspect + 1e-6)) return {};
+  return {true, w / h};
+}
+inline double WideAspect(const Wide& wide, uint32_t width, uint32_t height, bool bink_active, double limit = 0.0) {
+  if (!wide.on || bink_active || (wide.forced == 0.0 && (!width || !height))) return 0.0;
+  double aspect = wide.forced != 0.0 ? wide.forced : double(width) / double(height);
+  if (limit != 0.0 && aspect > limit) aspect = limit;
+  return aspect < kWideMinAspect ? 0.0 : aspect > kWideMaxAspect ? kWideMaxAspect : aspect;
+}
+inline float WideFactor(const Wide& wide, uint32_t width, uint32_t height, bool bink_active, double limit = 0.0) {
+  const double aspect = WideAspect(wide, width, height, bink_active, limit);
+  return aspect == 0.0 ? 1.0f : float(aspect / kGuestAspect);
+}
+
+// The shape of one frame, from the title to the screen: 0 = the title's own, otherwise the factor in 2^-18 (up to 2^19).
+// In the swap packet it sits above the 12 bits of the picture's width. The presenter reads it as a ratio, 16 x factor to 9.
+inline constexpr uint32_t kShapeShift = 12u, kPackedHeight = 9u << 18;
+inline uint32_t PackWide(float wide) { return wide > 1.0f && wide <= 2.001f ? uint32_t(double(wide) * (1u << 18) + 0.5) : 0u; }
 
 inline bool IsActiveFor(Mode mode, uint32_t width, uint32_t height, bool bink_active) {
   if (bink_active) return false;
@@ -141,4 +182,11 @@ extern "C" void R3HDAspectOnSwap(const uint8_t* guest_base);
 extern "C" void R3HDAspectApplyDisplayRatio(uint32_t* dar_x, uint32_t* dar_y,
                                             uint32_t surface_w, uint32_t surface_h);
 extern "C" float R3HDAspectProjectionYScale();
+extern "C" float R3HDAspectWide();  // G6-P232: factor for the width of the 3D view; 1 = the title's own
+extern "C" void R3HDAspectSceneLimit(float aspect);  // G6-P232: the widest shape of the scene shown; 0 = none
+extern "C" uint32_t R3HDAspectFrameShape();
+extern "C" void R3HDAspectSetSwapShape(uint32_t shape);
+extern "C" void R3HDAspectStampFrame(uint32_t* dar_x, uint32_t* dar_y);
+extern "C" void R3HDAspectLogPicture(int32_t x, int32_t y, uint32_t width, uint32_t height);
+extern "C" void R3HDAspectPage();   // G6-P232: a painted 16:9 page covers the picture: factor 1, like a movie
 extern "C" float R3HDAspectUiYScale(uint64_t vs_hash, uint64_t ps_hash);

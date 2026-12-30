@@ -481,6 +481,7 @@ class Engine {
     qbuf_.Reset();
     pipelines_ready_ = false;
     failed_ = false;
+    room_.Made();
     has_prev_ = false;
     pending_orig_ = false;
     was_occluded_ = false;
@@ -651,13 +652,19 @@ class Engine {
     if (gw < 64 || gh < 64 || gdesc.Format != kGuestFormat) return nullptr;
 
     if (gw != w_ || gh != h_) {
-      await_gpu_idle();
-      ReleaseResources();
-      if (!InitWorkspace(device, gw, gh)) {
-        failed_ = true;
+      if (!room_.Try(gw, gh, now)) {
+        r3hd_live::ReportFrameGen(r3hd_live::FrameGen::kFailed);
         return nullptr;
       }
+      await_gpu_idle();
+      ReleaseResources();
       InvalidateHistory();
+      if (r3hd_rate::Room::Refused() || !InitWorkspace(device, gw, gh)) {
+        ReleaseResources();
+        room_.Failed(gw, gh, now);
+        return nullptr;
+      }
+      room_.Made();
       last_guest_seq_ = 0;
       query_valid_.fill(false);
       guard_.ResetForResolutionChange();
@@ -1662,6 +1669,7 @@ class Engine {
 
   bool pipelines_ready_ = false;
   bool failed_ = false;
+  r3hd_rate::Room room_;  // G6-P296
   uint64_t gpu_freq_ = 0;
   UINT cbv_srv_uav_inc_ = 0;
 

@@ -41,8 +41,10 @@ void main() {
   uvec2 dtid = gl_GlobalInvocationID.xy;
   if (dtid.x >= cb.dst_w || dtid.y >= cb.dst_h) return;
   vec2 uv = (vec2(dtid) + 0.5) / vec2(cb.dst_w, cb.dst_h);
-  float l0 = RgbToLuma(textureLod(g_src_rgba0, uv, 0.0).rgb);
-  float l1 = RgbToLuma(textureLod(g_src_rgba1, uv, 0.0).rgb);
+  vec4 c0 = textureLod(g_src_rgba0, uv, 0.0);
+  vec4 c1 = textureLod(g_src_rgba1, uv, 0.0);
+  float l0 = RgbToLuma(c0.rgb);
+  float l1 = RgbToLuma(c1.rgb);
   imageStore(g_out_luma0, ivec2(dtid), vec4(l0, 0.0, 0.0, 0.0));
   imageStore(g_out_luma1, ivec2(dtid), vec4(l1, 0.0, 0.0, 0.0));
   if ((dtid.x & 3u) == 0u && (dtid.y & 3u) == 0u) {
@@ -50,6 +52,7 @@ void main() {
     atomicAdd(g_out_stats.data[0], uint(round(ad * 255.0)));
     atomicAdd(g_out_stats.data[1], 1u);
     if (ad > 0.12) atomicAdd(g_out_stats.data[2], 1u);
+    if (min(c0.a, c1.a) > 0.5) atomicAdd(g_out_stats.data[3], 1u);
   }
 }
 """,
@@ -201,6 +204,22 @@ layout(set = 0, binding = 4, rgba8) uniform writeonly image2D g_out_rgba;
 layout(set = 0, binding = 6, std430) readonly buffer CutStats { uint data[]; } g_cut_stats;
 layout(set = 0, binding = 7, std430) buffer QualStats { uint data[]; } g_qual_stats;
 
+// G6-P245: the middle between a colour of each picture. With the HUD known, a colour counts only when the HUD covers its
+// place as much as the pixel being made: nothing is taken from under the HUD, and the world behind a clear panel moves.
+vec4 Blend(vec4 a, vec4 b, bool hud_known, float hud, out float err) {
+  bool bad_a = hud_known && abs(a.a - hud) > 0.1, bad_b = hud_known && abs(b.a - hud) > 0.1;
+  err = length(a.rgb - b.rgb);
+  if (bad_a && bad_b) {
+    err = 1.0;
+    return b;
+  }
+  if (bad_a || bad_b) {
+    err = 0.1;
+    return bad_a ? b : a;
+  }
+  return 0.5 * (a + b);
+}
+
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 void main() {
   uvec2 dtid = gl_GlobalInvocationID.xy;
@@ -230,6 +249,16 @@ void main() {
   float high_frac = float(high_cnt) / float(sample_cnt);
   if (global_mad > cb.cut_threshold && high_frac > 0.65) {
     if (record_sample) atomicAdd(g_qual_stats.data[2], 1u);
+    imageStore(g_out_rgba, ivec2(dtid), vec4(c1_static.rgb, 1.0));
+    return;
+  }
+
+  // G6-P245: alpha is the title's HUD (rex/r3hd_hud_mask.h): 0 none, 1/3 lightly over the world, 2/3 and 1 HUD; 1 all
+  // over a picture when that is not known. The HUD is shown as in the newer picture: never moved, never blended.
+  bool hud_known = g_cut_stats.data[3] * 2u < sample_cnt;
+  float hud = hud_known ? max(c0_static.a, c1_static.a) : 0.0;
+  if (hud > 0.5) {
+    if (record_sample) atomicAdd(g_qual_stats.data[1], 1u);
     imageStore(g_out_rgba, ivec2(dtid), vec4(c1_static.rgb, 1.0));
     return;
   }
@@ -265,38 +294,43 @@ void main() {
   vec2 b_at_1 = textureLod(g_mv_bwd, uv1, 0.0).xy * cb.mv_scale;
   float fb_inconsistency = length(f_at_0 + b_at_1);
 
-  vec4 w0 = textureLod(g_src_rgba0, uv0, 0.0);
-  vec4 w1 = textureLod(g_src_rgba1, uv1, 0.0);
-  float color_err = length(w0.rgb - w1.rgb);
+  float color_err, err_f, err_b;
+  vec4 mid = Blend(textureLod(g_src_rgba0, uv0, 0.0), textureLod(g_src_rgba1, uv1, 0.0),
+                     hud_known, hud, color_err);
 
   vec2 uv0_f = clamp(uv - 0.5 * mv_fwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
   vec2 uv1_f = clamp(uv + 0.5 * mv_fwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
   vec4 w0_f = textureLod(g_src_rgba0, uv0_f, 0.0);
-  vec4 w1_f = textureLod(g_src_rgba1, uv1_f, 0.0);
-  float err_f = length(w0_f.rgb - w1_f.rgb);
+  vec4 mid_f = Blend(w0_f, textureLod(g_src_rgba1, uv1_f, 0.0), hud_known, hud, err_f);
 
   vec2 uv0_b = clamp(uv + 0.5 * mv_bwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
   vec2 uv1_b = clamp(uv - 0.5 * mv_bwd * inv_full, 0.5 * inv_full, 1.0 - 0.5 * inv_full);
-  vec4 w0_b = textureLod(g_src_rgba0, uv0_b, 0.0);
   vec4 w1_b = textureLod(g_src_rgba1, uv1_b, 0.0);
-  float err_b = length(w0_b.rgb - w1_b.rgb);
+  vec4 mid_b = Blend(textureLod(g_src_rgba0, uv0_b, 0.0), w1_b, hud_known, hud, err_b);
 
   vec4 out_col;
   if (fb_inconsistency < 2.5 && color_err <= err_f + 0.02 && color_err <= err_b + 0.02) {
-    out_col = 0.5 * (w0 + w1);
+    out_col = mid;
   } else if (err_f < err_b) {
-    out_col = (err_f < 0.25) ? 0.5 * (w0_f + w1_f) : w0_f;
+    out_col = (err_f < 0.25) ? mid_f : w0_f;
   } else {
-    out_col = (err_b < 0.25) ? 0.5 * (w0_b + w1_b) : w1_b;
+    out_col = (err_b < 0.25) ? mid_b : w1_b;
   }
 
   float best_err = min(color_err, min(err_f, err_b));
   bool hard_fallback = (best_err > 0.22) || (best_err > 0.12 && fb_inconsistency > 2.5);
-  if (hard_fallback) {
+  // G6-P246: where no movement fits (a spinning or flashing thing), the pictures are still moved, never shown at the old
+  // place: their middle, or the newer one alone where they differ strongly. Pixels left unmoved gave such things ragged edges.
+  // Not without a known HUD (movies): there it would pull lines that stand still along with the picture behind them.
+  vec4 moved = textureLod(g_src_rgba1, uv1, 0.0);
+  if (!hud_known || abs(moved.a - hud) > 0.1) moved = c1_static;
+  if (hard_fallback && !hud_known) {
     out_col = c1_static;
+  } else if (hard_fallback) {
+    out_col = mix(0.5 * (moved + textureLod(g_src_rgba0, uv0, 0.0)), moved, smoothstep(0.3, 0.6, color_err));
   } else if (fb_inconsistency > 1.8 && best_err > 0.10) {
     float alpha = smoothstep(0.10, 0.22, best_err);
-    out_col = mix(out_col, c1_static, alpha);
+    out_col = mix(out_col, moved, alpha);
   }
 
   if (record_sample) {

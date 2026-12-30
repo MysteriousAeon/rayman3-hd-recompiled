@@ -2,7 +2,8 @@
 
     python3 tools/linux/posix_wait_test.py [--cxx clang++-19]
 
-Before the patch: 99.9 % of a core while nothing happens. With it: less than 2 %, and a signal arrives after 0.1 ms.
+Before the patch a wait of 1 ms took 1 ms of processor time. With it about 15 us, and a signal arrives within 0.1 ms.
+The test also covers WaitAll, semaphore counts and mutants, and holds on a busy machine.
 """
 import argparse
 import os

@@ -13,7 +13,7 @@
     }
   ],
   "prepare": {
-    "program": ["app/python/python.exe"],
+    "program": ["app/python/python.exe", "RecompLauncher.sh"],
     "args": ["-I", "-B", "{install}/app/tools/r3hd_portable.py", "recomplauncher", "prepare", "--source={input:game}"],
     "label": "Import and verify your Xbox Live Arcade package",
     "done": ["{install}/data/content/Default.xex", "{install}/data/intake.json", "{install}/installer.json"],
@@ -29,8 +29,9 @@
     ]
   },
   "start": {
-    "program": ["app/python/pythonw.exe"],
-    "args": ["-I", "-B", "{install}/app/tools/r3hd_portable.py", "recomplauncher", "play"]
+    "program": ["app/python/pythonw.exe", "RecompLauncher.sh"],
+    "args": ["-I", "-B", "{install}/app/tools/r3hd_portable.py", "recomplauncher", "play"],
+    "opens": "game"
   },
   "settings": [
     {
@@ -81,5 +82,8 @@
     "allowed": false,
     "reason": "This release starts through the Rayman session supervisor."
   },
-  "system": { "windows": { "version": "10.0.18362" } }
+  "system": {
+    "windows": { "version": "10.0.18362" },
+    "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.2" } }
+  }
 }

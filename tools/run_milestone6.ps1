@@ -43,6 +43,9 @@ if ($Run -notmatch '^[A-Za-z0-9_-]+$' -or $Seconds -lt 1 -or $Seconds -gt 1500 -
     throw 'Invalid bounded run'
 }
 if ($UserRoot -and $UserRoot -notmatch '^[A-Za-z0-9_-]+$') { throw 'UserRoot must be a simple name' }
+# A shader folder of its own under private/work, to measure a first start (R3HD_TEST_CACHE=name).
+$cacheFolder = if ($env:R3HD_TEST_CACHE) { $env:R3HD_TEST_CACHE } else { 'm2_cache' }
+if ($cacheFolder -cnotmatch '^[A-Za-z0-9_]{1,40}$') { throw 'R3HD_TEST_CACHE must be a folder name' }
 if ($TestLevel -and $TestLevel -notmatch '^[A-Za-z0-9_]{1,24}$') { throw 'TestLevel must be a level directory name' }
 if (Get-Process r3hd -ErrorAction SilentlyContinue) { throw 'Another r3hd is running' }
 # M15: R3HD_HIDDEN_EXTRA (comma-separated --cvar=value list) reaches every hidden tool through the environment,
@@ -807,7 +810,7 @@ try {
     $arguments = @(
         "--game_data_root=$(if ($env:R3HD_GAME_DIR) { $env:R3HD_GAME_DIR } else { Join-Path $repo 'private/extracted/5841123F' })",
         "--user_data_root=$userRootPath",
-        "--cache_root=$(Join-Path $repo 'private/work/m2_cache')",
+        "--cache_root=$(Join-Path $repo "private/work/$cacheFolder")",
         '--gpu_plugin=xenos', "--log_level=$logLevel", '--log_flush_interval=1',
         "--log_file=$(Join-Path $work 'runtime.log')", '--mnk_mode=false', '--fullscreen=false'
     ) + $ExtraArgs

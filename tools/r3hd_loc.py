@@ -39,14 +39,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import r3hd_mods as rm  # noqa: E402
+from r3hd_modkit import CAPACITY, CODE_RE, HANDLES, LANG_PTR, LANGS, codes_of, text_tables, text_width  # noqa: E402,F401
 
 KIND = "r3hd-translation"
-# The localization structure of fix.lvl (RE_NOTES "M34"): the pointer at LANG_PTR leads to five language entries
-# (u32 pointer to the table, u16 capacity, u16 handles), in this order; table entries are string pointers (offset - REF_BIAS)
-# that fix.ptr relocates, 0 for none.
-LANG_PTR = 0x58
-LANGS = ("fr", "en", "es", "it", "de")
-CAPACITY, HANDLES = 0x4ED, 0x4A4   # the two u16 of an entry; the second is the number of handles in use
 ID_RE = re.compile(r"^(fr|en|es|it|de)\.(\d{1,4})$")
 SUB_RE = rm.SUB_ID_RE   # M35: movie subtitle cues, vs.<language>.<movie>.<n>
 TOP = {"format", "kind", "id", "name", "version", "description", "authors", "license", "website", "language",
@@ -62,8 +57,8 @@ VERDICTS = ("ok", "change", "question")
 # Voice files in the sound banks: Play_VD[r]_<level>_<speaker code>_..
 VOICE_RE = re.compile(r"^Play_VDr?_([A-Za-z0-9]+)_([A-Za-z0-9]+)_")
 BANK_RE = re.compile(r"\* file (\S+) \* subtitle 0x([0-9a-fA-F]{8})")
-# Movie of a subtitle id, only where a hidden run showed it (RE_NOTES M35); others are named by number.
-SUB_MOVIES = {42: "menu10.bik"}
+# Movie of a subtitle id: the game computes the number from the name (RE_NOTES "Movie subtitles: numbers and times", E-769).
+SUB_MOVIES = {rm.sub_movie(n): f"{n}.bik" for n in rm.media.MOVIES if n not in rm.SUB_NO_LINES}
 
 
 def is_sub(sid: str) -> bool:
@@ -81,7 +76,8 @@ def sid_key(sid: str):
 
 def status_of(e: dict) -> str:
     return e.get("status", "approved")
-CODE_RE = re.compile(r"\\(?:f\d+:|c\d+:\d+:\d+:|z\d+:|hm?\d+:|j[clr]|l)")
+
+
 LAYOUT_WARN = 1.15   # a line drawn wider than this times the source's widest line
 
 
@@ -91,18 +87,10 @@ class Problem(Exception):
 
 def tables(fix: bytes) -> dict:
     """{language: (table offset, entries)}; refuses a layout other than the shipped one."""
-    if len(fix) < LANG_PTR + 4:
-        raise Problem("fix.lvl is too short")
-    arr = struct.unpack_from(">I", fix, LANG_PTR)[0] + rm.REF_BIAS
-    out = {}
-    for i, lang in enumerate(LANGS):
-        if arr + 8 * i + 8 > len(fix):
-            raise Problem("the language list is outside fix.lvl")
-        ptr, cap, n = struct.unpack_from(">IHH", fix, arr + 8 * i)
-        if (cap, n) != (CAPACITY, HANDLES) or ptr + rm.REF_BIAS + 4 * n > len(fix):
-            raise Problem(f"language {lang}: {n} entries at {ptr + rm.REF_BIAS:#x}; not the supported text tables")
-        out[lang] = (ptr + rm.REF_BIAS, n)
-    return out
+    try:
+        return text_tables(fix)
+    except rm.Refusal as x:
+        raise Problem(x.detail)
 
 
 def string_at(fix: bytes, lang_tables: dict, sid: str):
@@ -319,18 +307,6 @@ def manifest_of(src: dict, base: Path, paths, include=("approved",)) -> dict:
         m["requires"] = src["requires"]
     m["overrides"] = glyph_overrides(src, base) + texts + subs   # texts and subtitles in the order of selected()
     return m
-
-
-def text_width(enc: bytes, recs) -> list:
-    """Drawn width of each line (sum of glyph widths; in-band codes skipped)."""
-    s = enc.decode("latin1")
-    s = CODE_RE.sub(lambda mo: "\n" if mo.group() == "\\l" else "", s)
-    return [sum(recs[ord(c)][3] for c in line if recs[ord(c)][7]) for line in s.split("\n")]
-
-
-def codes_of(b: bytes) -> list:
-    """The in-band codes a string must keep (line breaks may change)."""
-    return sorted(c for c in CODE_RE.findall(b.decode("latin1")) if c != "\\l")
 
 
 def compare_layout(sid: str, orig: bytes, enc: bytes, recs_orig, recs_new) -> tuple:

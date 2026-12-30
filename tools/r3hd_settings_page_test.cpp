@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
   // ------------------------------------------------------------------------------------------- layout, every page --
   struct View { float w, h; };
   size_t texts = 0;
-  for (View v : {View{1280, 720}, View{1280, 800}, View{1920, 1080}, View{1920, 1200}, View{2560, 1440}, View{3840, 2160}, View{1024, 768}, View{640, 480}}) {
+  for (View v : {View{1280, 720}, View{1280, 800}, View{1920, 1080}, View{1920, 1200}, View{2560, 1440}, View{3840, 2160}, View{1720, 720}, View{2560, 1080}, View{3440, 1440}, View{3840, 1600}, View{2560, 720}, View{5120, 1440}, View{1024, 768}, View{640, 480}}) {
     ImGui::GetIO().DisplaySize = ImVec2(v.w, v.h);
     for (int c = 0; c < int(Category::kCount); ++c)
       for (Sub sub : {Sub::kNone, Sub::kCorrections, Sub::kKeys, Sub::kPad, Sub::kMods}) {
@@ -236,9 +236,10 @@ int main(int argc, char** argv) {
   f.Key(ImGuiKey_Enter);
   Check("keyboard: Enter goes to the rows", f.page->AreaIndex() == 1 && !f.page->FocusId().empty());
   Check("keyboard: to a row", f.FocusRow("gameplay_subtitles"));
-  f.Key(ImGuiKey_RightArrow);
-  Check("a choice is a change", f.page->HasChanges());
+  // D-549: gameplay_subtitles defaults to "all" (last option) in HD+, so LeftArrow changes to "original" and RightArrow restores it.
   f.Key(ImGuiKey_LeftArrow);
+  Check("a choice is a change", f.page->HasChanges());
+  f.Key(ImGuiKey_RightArrow);
   Check("and back is none", !f.page->HasChanges());
   f.Key(ImGuiKey_Escape);
   Check("Esc leaves the rows first", f.page && f.page->AreaIndex() == 0);
@@ -356,6 +357,36 @@ int main(int argc, char** argv) {
   reopen();
   Check("the maps are read back", f.page->PadOf(first) == pad_after && f.page->KeyOf(input, 0) != was);
   Check("and the profile is still Custom", f.page->Preset() == "custom");
+
+  // --------------------------------------------------------------------- how busy the graphics card is (G6-P286) --
+  f.page->Go(Category::kGraphics, Sub::kNone);
+  f.Wait();
+  Check("the resolution's row", f.FocusRow("render_scale"));
+  Check("nothing is said before the renderer has measured", f.page->Load("render_scale").empty());
+  {
+    auto& live = r3hd_live::Shared();
+    live.picture_us = 16000, live.gpu_us = 8000, live.video_used_mb = 1536, live.video_budget_mb = 8192;
+    const std::string load = f.page->Load("render_scale");
+    Check("the card's part and its memory " + load, load.find("50") != std::string::npos && load.find("1.5") != std::string::npos && load.find("8.0") != std::string::npos);
+    Check("only where it helps", f.page->Load("brightness").empty() && !f.page->Load("msaa").empty());
+    f.Frames(3);
+    live.picture_us = live.gpu_us = live.video_used_mb = live.video_budget_mb = 0;
+  }
+
+  // ---------------------------------------------------------------------------------- a kept mod list (G6-P282) --
+  f.page->Go(Category::kAdvanced, Sub::kMods);
+  for (int i = 0; i < 400 && !f.FocusRow("act:list2"); ++i) { f.Wait(); f.Frames(2); }
+  Check("the kept list is offered", f.page->FocusId() == "act:list2");
+  Check("nothing has changed yet", !f.page->HasChanges());
+  f.Key(ImGuiKey_Enter);
+  const auto order = [&] {
+    std::string s;
+    for (const auto& m : f.page->Mods()) s += m.id + (m.enabled ? "+" : "-");
+    return s;
+  };
+  Check("it brings its mods, its order and the others off " + order(), order() == "two+one-three-" && f.page->HasChanges());
+  f.Key(ImGuiKey_F10);
+  Check("it is saved", f.Wait() && !f.page->Failed() && !f.page->HasChanges() && order() == "two+one-three-");
 
   // ------------------------------------------------------------------------------ no installation: this session only --
   delete f.page;

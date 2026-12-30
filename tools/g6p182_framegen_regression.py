@@ -1,7 +1,10 @@
 """Deterministic offline & Settings regression for G6-P182/G6-P183 experimental 120 Hz frame synthesis."""
 from pathlib import Path
 import json
+import shutil
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -106,6 +109,22 @@ def main():
     check("orig_late_p99_us={}" in patch_src and "present_call_max_us={}" in patch_src and "mid_orig_p99_us={}" in patch_src,
           "stats line reports original lateness, Present call and midpoint->original tails")
     check((ROOT / "tools/g6p183_framegen_test.cpp").is_file(), "g6p183_framegen_test.cpp exists")
+    # G6-P296 (D-526): the unit test runs, too, and a card without room does not end Frame Generation for the whole run.
+    cxx = shutil.which("clang++") or next((str(p) for p in (Path(r"C:\Program Files\LLVM\bin\clang++.exe"),) if p.is_file()), None)
+    if cxx and sys.platform == "win32":
+        with tempfile.TemporaryDirectory(prefix="g6p183_") as folder:
+            exe = Path(folder) / "framegen_test.exe"
+            built = subprocess.run([cxx, "-std=c++20", "-O1", "-w", "-D_CRT_SECURE_NO_WARNINGS", f"-I{ROOT / 'tools'}",
+                                    str(ROOT / "tools/g6p183_framegen_test.cpp"), "-o", str(exe), "-ld3d12", "-ldxgi", "-ldxguid"],
+                                   capture_output=True, text=True, errors="replace")
+            check(built.returncode == 0, "g6p183_framegen_test.cpp compiles" + built.stderr[-800:])
+            if built.returncode == 0:
+                ran = subprocess.run([str(exe)], capture_output=True, text=True, errors="replace")
+                check(ran.returncode == 0 and "G6P183_FRAMEGEN_UNIT_TEST PASS" in ran.stdout, "g6p183_framegen_test passes" + ran.stdout[-400:])
+    for name in ("g6p182_framegen.h", "g6p209_framegen_vulkan.h"):
+        text = (ROOT / "tools" / name).read_text(encoding="utf-8")
+        check(text.count("room_.Try(gw, gh, now)") == 1 and text.count("room_.Failed(gw, gh, now)") == 1 and text.count("room_.Made();") == 2,
+              f"{name}: tries again after the card had no room")
     check((ROOT / "tools/g6p184_framegen_shaders_src.py").is_file(), "g6p184_framegen_shaders_src.py exists")
     check((ROOT / "tools/g6p184_shader_build.py").is_file(), "g6p184_shader_build.py exists")
     check((ROOT / "tools/g6p184_shader_manifest.py").is_file(), "g6p184_shader_manifest.py exists")

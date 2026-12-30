@@ -20,6 +20,10 @@ is executed and nothing in the game data is ever written:
             when a glyph for it comes from the same mod or a mod it requires
   glyph-release (D-449) letters of the game's font that no English text uses (`chars`), given up for the mod's own
             glyphs: their atlas cells and bytes become free, and a text of the mod can no longer use them
+  movie     (G6-P239, D-465) one of the game's twelve movies as a whole, from a Bink 1 file (`video`)
+  sound     (G6-P259, D-487) one effect or piece of music by the game's name for it, from a 16-bit mono or stereo WAV of
+            up to 300 s; the names: r3hd_media.py sounds
+  voice     (G6-P239, D-465) one voice line in one language, from a 16-bit mono WAV (`sound`); any length up to 60 s
   script-constant (D-223, development prototype) one int or real constant node of a behaviour script in a level file,
             identified by level, behaviour name, script and node index, the SHA-256 of the script's nodes and the
             declared kind; written in place (4 bytes), never a relocated or load-rewritten word
@@ -120,6 +124,7 @@ usage:
   r3hd_mods.py text-find TEXT [--game-dir G]            authoring: offset, capacity and slot hash of a string
   r3hd_mods.py texture-info ENTRY [--game-dir G]        authoring: the bundles, size and format of a texture entry
   r3hd_mods.py texture-export ENTRY OUT.png             authoring: the entry's base level as an upright PNG
+  (voice lines and movies by name: tools/r3hd_media.py voices | movies | check-movie)
   r3hd_mods.py script-info LEVEL [--behavior TEXT]      authoring (D-223): behaviours, script hashes, int / real constants
   r3hd_mods.py script-info LEVEL --model TEXT           authoring (D-226 - D-231): macros, instances, actors, waypoints
   r3hd_mods.py terrain-patch PATCH.json [--out DIR]    development (D-273): compile a terrain-patch-v1 file, list its
@@ -135,7 +140,9 @@ Common: --home H (else R3HD_HOME, else the repository layout), --mods-root DIR, 
 Exit 0 ok, 2 refused (reason code), 1 internal error. Standard library only (the installed Python has no extensions).
 """
 import argparse
+import bisect
 import datetime
+import difflib
 import functools
 import hashlib
 import json
@@ -147,11 +154,15 @@ import stat
 import struct
 import sys
 import tempfile
+import time
 import zipfile
 import zlib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import r3hd_media as media  # noqa: E402  (G6-P239: movies and voice lines)
+import r3hd_object_copies as object_copies  # noqa: E402  (G6-P301: copies of a level's own objects)
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
 FORMAT = 1
@@ -176,7 +187,8 @@ MAX_NAME = 160
 MAX_DEPTH = 6
 MAX_OVERRIDES = 4096
 MAX_PNG_SIDE = 4096
-ALLOWED_EXT = {".json", ".png", ".txt", ".md", ".dds"}   # G6-P202 (D-428): .dds only as a `hires` picture
+# G6-P202 (D-428): .dds only as a `hires` picture; G6-P239 (D-465): .wav only as a `voice` sound, .bik only as a `movie`
+ALLOWED_EXT = {".json", ".png", ".txt", ".md", ".dds", ".wav", ".bik"}
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]*$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -318,6 +330,7 @@ ADVICE = {
     "UNSUPPORTED": "The mod asks for something this port's mod format does not support.",
     "EXISTS": "A mod with this ID is installed already (use replace to update it).",
     "NOT_INSTALLED": "No installed mod has this ID.",
+    "NO_SET": "No mod list is kept under this number.",
     "DAMAGED": "The installed mod's files changed since it was imported. Remove it and import it again.",
     "CONFLICT": "The mod declares a conflict with another enabled mod of higher priority, or it adds glyphs or "
                 "moves text where a higher-priority mod changes the same data.",
@@ -333,6 +346,18 @@ class Refusal(Exception):
     def __init__(self, code, detail, **extra):
         super().__init__(f"{code}: {detail}")
         self.code, self.detail, self.extra = code, detail, extra
+
+
+def replace_file(tmp, target):
+    """os.replace, but patient: Windows refuses it for the moment in which another tool or the game reads the target."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4, 0.8, None):
+        try:
+            return os.replace(tmp, target)
+        except PermissionError:
+            if wait is None:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+            time.sleep(wait)
 
 
 def now():
@@ -431,10 +456,28 @@ def check_member_type(rel: str):
         raise Refusal("UNSAFE_PACKAGE", f"file type not allowed in a data mod: {rel!r}")
 
 
+def movie_member(rel: str, size: int, path: Path, movies: int, member=None):
+    """G6-P239: a movie stays on disk and is streamed; it has limits of its own."""
+    if size > media.MAX_MOVIE or movies + size > media.MAX_MOVIES_TOTAL:
+        raise Refusal("TOO_LARGE", f"{rel} is {size} bytes; a movie may have {media.MAX_MOVIE >> 20} MiB, all movies of a "
+                      f"mod together {media.MAX_MOVIES_TOTAL >> 20} MiB")
+    return media.MovieFile(path, size, member)
+
+
+def member_sha256(data) -> str:
+    if isinstance(data, media.MovieFile):
+        try:
+            return data.scan()["sha256"]
+        except media.MediaError as e:
+            raise Refusal(e.code, e.detail)
+    return sha256_bytes(data)
+
+
 def read_package(source: Path) -> dict:
-    """{relative path: bytes} of a package, with the mod at its root. Every check fails closed."""
+    """{relative path: bytes} of a package, with the mod at its root (a movie: a MovieFile, never held in memory). Every
+    check fails closed."""
     files = {}
-    total = 0
+    total = movies = 0
     st = os.lstat(source)
     if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
         raise Refusal("UNSAFE_PACKAGE", "the package is a link")
@@ -453,6 +496,10 @@ def read_package(source: Path) -> dict:
                 s = os.lstat(p)
                 if not stat.S_ISREG(s.st_mode):
                     raise Refusal("UNSAFE_PACKAGE", f"not a plain file: {rel}")
+                if rel.lower().endswith(".bik"):
+                    files[rel] = movie_member(rel, s.st_size, p, movies)
+                    movies += s.st_size
+                    continue
                 if s.st_size > MAX_FILE_BYTES:
                     raise Refusal("TOO_LARGE", f"{rel} is {s.st_size} bytes")
                 total += s.st_size
@@ -485,6 +532,10 @@ def read_package(source: Path) -> dict:
                 if key in seen:
                     raise Refusal("UNSAFE_PACKAGE", f"duplicate name: {rel!r}")
                 seen.add(key)
+                if key.endswith(".bik"):
+                    files[rel] = movie_member(rel, info.file_size, source, movies, info.filename)
+                    movies += info.file_size
+                    continue
                 if info.file_size > MAX_FILE_BYTES:
                     raise Refusal("TOO_LARGE", f"{rel} is {info.file_size} bytes")
                 if info.file_size > (1 << 20) and info.file_size > MAX_RATIO * max(info.compress_size, 1):
@@ -523,6 +574,9 @@ TARGET_KEYS = {"title_id", "releases", "min_port_version"}
 TEXTURE_KEYS = {"type", "entry", "bundles", "image", "hires", "hires_compress"}
 TEXT_KEYS = {"type", "file", "offset", "slot_sha256", "text"}
 GLYPH_KEYS = {"type", "char", "width", "height", "descent", "layers"}
+MOVIE_KEYS = {"type", "name", "video"}
+VOICE_KEYS = {"type", "line", "language", "sound"}
+SOUND_KEYS = {"type", "name", "sound"}   # G6-P259 (D-487)
 
 
 def _int(o, key, lo, hi, where):
@@ -592,9 +646,201 @@ def _str(m, key, limit, required=True):
     v = m.get(key)
     if v is None and not required:
         return None
-    if not isinstance(v, str) or not v.strip() or len(v) > limit or any(ord(c) < 0x20 and c not in "\n\t" for c in v):
-        raise Refusal("BAD_MANIFEST", f"'{key}' must be a text of at most {limit} characters")
+    why = ("is missing" if key not in m else "is not a text" if not isinstance(v, str) else
+           "is empty" + ("" if required else " (leave the key out instead)") if not v.strip() else
+           f"has {len(v)}" if len(v) > limit else
+           "has a control character" if any(ord(c) < 0x20 and c not in "\n\t" for c in v) else "")
+    if why:
+        raise Refusal("BAD_MANIFEST", f"'{key}' must be a text of at most {limit} characters; it {why}")
     return v
+
+
+def json_problem(raw: bytes) -> str:
+    """Why mod.json is not JSON, with the line itself and the usual cause (D-476). The words are for the mod's author."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        line = raw[:e.start].count(b"\n") + 1
+        return f"line {line} is not UTF-8 text; save the file as UTF-8"
+    try:
+        json.loads(text)
+    except ValueError as e:
+        if not isinstance(e, json.JSONDecodeError):
+            return str(e)
+        line = text.splitlines()[e.lineno - 1].strip() if e.lineno <= len(text.splitlines()) else ""
+        before, at = text[:e.pos].rstrip(), text[e.pos:e.pos + 1]
+        hint = ("the file ends too early; a bracket or quote is not closed" if not at else
+                "write every backslash twice, as in menu\\\\mnu_fix.dds" if "escape" in e.msg else
+                "take away the last comma" if before.endswith(",") and at in ("}", "]") or "trailing comma" in e.msg else
+                "a comma is missing before it" if "',' delimiter" in e.msg else
+                "use straight quotes, not typographic ones" if at in "\u201c\u201d\u2018\u2019" else
+                "JSON has no comments" if at in "/#" else "")
+        return (f"line {e.lineno}, column {e.colno}: {e.msg}" + (f" at '{line[:80]}'" if line else "")
+                + (f" ({hint})" if hint else ""))
+    return "unknown reason"
+
+
+def unknown_keys(o, known) -> str:
+    """'x' (did you mean 'y'?), ... for the keys of o that are not known (four at most), or an empty text."""
+    unknown = sorted(str(k) for k in set(o) - set(known))
+    near = [(k, difflib.get_close_matches(k, sorted(known), 1, 0.6)) for k in unknown[:4]]
+    return ", ".join(f"'{k[:40]}'" + (f" (did you mean '{n[0]}'?)" if n else "") for k, n in near)
+
+
+def parse_movie(o: dict, files: dict, where: str):
+    if set(o) != MOVIE_KEYS or o.get("name") not in media.MOVIES:
+        raise Refusal("BAD_MANIFEST", f"{where}: a movie needs 'name' (one of {', '.join(media.MOVIES)}) and 'video'")
+    if not isinstance(o["video"], str) or not isinstance(files.get(o["video"]), media.MovieFile):
+        raise Refusal("BAD_MANIFEST", f"{where}: 'video' must name a .bik file of the package")
+
+
+def parse_voice(o: dict, files: dict, where: str):
+    if set(o) != VOICE_KEYS or not isinstance(o.get("line"), str) or not media.LINE_RE.match(o["line"]) \
+            or o.get("language") not in media.LANGUAGES:
+        raise Refusal("BAD_MANIFEST", f"{where}: a voice needs 'line' (such as VD_IN15_Murf_01_00), 'language' (en, fr, es, "
+                      "it or de) and 'sound'")
+    if not isinstance(o["sound"], str) or o["sound"] not in files or not o["sound"].lower().endswith(".wav"):
+        raise Refusal("BAD_MANIFEST", f"{where}: 'sound' must name a .wav file of the package")
+
+
+def parse_sound(o: dict, files: dict, where: str):
+    if set(o) != SOUND_KEYS or not isinstance(o.get("name"), str) or not media.SOUND_RE.match(o["name"]):
+        raise Refusal("BAD_MANIFEST", f"{where}: a sound needs 'name' (such as BIb_Barrel01) and 'sound'")
+    if not isinstance(o["sound"], str) or o["sound"] not in files or not o["sound"].lower().endswith(".wav"):
+        raise Refusal("BAD_MANIFEST", f"{where}: 'sound' must name a .wav file of the package")
+
+
+MAX_PROBLEMS = 8   # how many problems of one mod are listed at once
+
+
+def collect(steps) -> None:
+    """Runs every step and refuses once, with every problem (D-476): an author can mend them all before the next try.
+    One problem is raised as it is; with more, the first one's code stays the code."""
+    found = []
+    for step in steps:
+        try:
+            step()
+        except Refusal as x:
+            found.append(x)
+    if len(found) == 1:
+        raise found[0]
+    if found:
+        text = "; ".join(f"({n}) {x.detail}" + ("" if x.code == found[0].code else f" [{x.code}]")
+                         for n, x in enumerate(found[:MAX_PROBLEMS], 1))
+        more = f"; and {len(found) - MAX_PROBLEMS} more" if len(found) > MAX_PROBLEMS else ""
+        raise Refusal(found[0].code, f"{len(found)} problems: {text}{more}", problems=len(found))
+
+
+def parse_override(o, files: dict, where: str) -> None:
+    keys = override_keys().get(o.get("type")) if isinstance(o, dict) and isinstance(o.get("type"), str) else None
+    try:
+        parse_override_type(o, files, where)
+    except Refusal as x:
+        unknown = unknown_keys(o, keys) if keys else ""
+        if not unknown:
+            raise
+        raise Refusal(x.code, f"{x.detail}; unknown here: {unknown}", **x.extra)
+
+
+def override_keys() -> dict:
+    return {"texture": TEXTURE_KEYS, "text": TEXT_KEYS, "glyph": GLYPH_KEYS, "movie": MOVIE_KEYS, "voice": VOICE_KEYS, "sound": SOUND_KEYS,
+            "subtitle": SUB_KEYS, "subtitle-line": SUB_LINE_KEYS, "subtitle-remove": SUB_REMOVE_KEYS, "script-constant": SCRIPT_CONST_KEYS, "macro-constant": MACRO_CONST_KEYS,
+            "designer-default": DESIGNER_DEFAULT_KEYS, "actor-position": PLACEMENT_KEYS, "waypoint-position": WAYPOINT_KEYS,
+            "object-copy": PLACEMENT_KEYS, "actor-turn": TURN_KEYS}
+
+
+def parse_override_type(o, files: dict, where: str) -> None:
+    if not isinstance(o, dict):
+        raise Refusal("BAD_MANIFEST", f"{where} must be an object")
+    if o.get("type") == "texture":
+        if set(o) - TEXTURE_KEYS or not isinstance(o.get("entry"), str) \
+                or not (isinstance(o.get("image"), str) or isinstance(o.get("hires"), str)) \
+                or ("image" in o and not isinstance(o["image"], str)) \
+                or ("hires" in o and not isinstance(o["hires"], str)):
+            raise Refusal("BAD_MANIFEST", f"{where}: a texture needs 'entry' and 'image' and / or 'hires' (and "
+                          "optional 'bundles', 'hires_compress')")
+        if not re.match(r"^[A-Za-z0-9_ \\.-]{1,120}\.dds$", o["entry"]) or ".." in o["entry"]:
+            raise Refusal("BAD_MANIFEST", f"{where}: 'entry' must be a bundle entry name such as menu\\\\mnu_fix.dds")
+        if "image" in o and (o["image"] not in files or not o["image"].lower().endswith(".png")):
+            raise Refusal("BAD_MANIFEST", f"{where}: 'image' must name a .png file of the package")
+        if "hires" in o:   # G6-P202 (D-428): a larger picture sampled by the host instead of the entry
+            if o["hires"] not in files or not o["hires"].lower().endswith((".png", ".dds")):
+                raise Refusal("BAD_MANIFEST", f"{where}: 'hires' must name a .png or .dds file of the package")
+            hires_header(files[o["hires"]], f"{where}: 'hires' {o['hires']}")
+        elif "hires_compress" in o:
+            raise Refusal("BAD_MANIFEST", f"{where}: 'hires_compress' needs 'hires'")
+        if "hires_compress" in o and not isinstance(o["hires_compress"], bool):
+            raise Refusal("BAD_MANIFEST", f"{where}: 'hires_compress' must be true or false")
+        b = o.get("bundles", "all")
+        if b != "all" and (not isinstance(b, list) or not b or len(b) > 256
+                           or not all(isinstance(x, str) and re.match(r"^[A-Za-z0-9_/]{1,120}$", x) and ".." not in x
+                                      for x in b)):
+            raise Refusal("BAD_MANIFEST", f"{where}: 'bundles' must be \"all\" or a list such as GAMEDATAbin/fix")
+    elif o.get("type") == "text":
+        if set(o) - TEXT_KEYS or o.get("file") != "GAMEDATAbin/fix.lvl":
+            raise Refusal("UNSUPPORTED", f"{where}: text overrides are supported in GAMEDATAbin/fix.lvl only")
+        if not isinstance(o.get("offset"), int) or isinstance(o["offset"], bool) or o["offset"] < 4 or o["offset"] % 4:
+            raise Refusal("BAD_MANIFEST", f"{where}: 'offset' must be the string's 4-aligned byte offset")
+        if not isinstance(o.get("slot_sha256"), str) or not re.match(r"^[0-9a-f]{64}$", o["slot_sha256"]):
+            raise Refusal("BAD_MANIFEST", f"{where}: 'slot_sha256' must be the 64-digit SHA-256 from text-find")
+        if not isinstance(o.get("text"), str) or not o["text"] or len(o["text"]) > 1000:
+            raise Refusal("BAD_MANIFEST", f"{where}: 'text' must be a non-empty text")
+        # the shape only (glyph characters are checked against the glyphs at compile time; M34 review: Ý stays valid)
+        text_shape(o["text"])
+    elif o.get("type") == "glyph":
+        parse_glyph(o, files, where)
+    elif o.get("type") == "glyph-release":
+        parse_glyph_release(o, where)
+    elif o.get("type") in SUB_TYPES:
+        parse_subtitle(o, where)
+    elif o.get("type") == "movie":
+        parse_movie(o, files, where)
+    elif o.get("type") == "voice":
+        parse_voice(o, files, where)
+    elif o.get("type") == "sound":
+        parse_sound(o, files, where)
+    elif o.get("type") == "script-constant":
+        parse_script_constant(o, where)
+    elif o.get("type") == "macro-constant":
+        parse_macro_constant(o, where)
+    elif o.get("type") == "designer-default":
+        parse_designer_default(o, where)
+    elif o.get("type") == "actor-position":
+        parse_actor_position(o, where)
+    elif o.get("type") == "waypoint-position":
+        parse_waypoint_position(o, where)
+    elif o.get("type") == "object-copy":   # G6-P301 (D-528)
+        parse_object_copy(o, where)
+    elif o.get("type") == "actor-turn":   # G6-P302 (D-529)
+        parse_actor_turn(o, where)
+    elif o.get("type") == "insert-graph-node":   # G5-P1 (D-243): development-only, refused unless enabled
+        parse_insert_graph_node(o, where)
+    elif o.get("type") == "insert-passive-lum":   # G6-P1 (D-251): development-only, refused unless enabled
+        parse_insert_passive_lum(o, where)
+    elif o.get("type") == "insert-scripted-frog":   # G6-P2 (D-254): development-only, refused unless enabled
+        parse_insert_scripted_frog(o, where)
+    elif o.get("type") == "insert-fairy-with-terrain":   # G6-P20 (D-276): development-only composition pilot
+        parse_insert_fairy_with_terrain(o, where)
+    elif o.get("type") == "insert-fairy-on-graph":   # G6-P3 (D-256): development-only, refused unless enabled
+        parse_insert_fairy_on_graph(o, where)
+    elif o.get("type") == "insert-gensound-manager":   # G6-P4 (D-257): development-only, refused unless enabled
+        parse_insert_gensound_manager(o, where)
+    elif o.get("type") == "insert-toad-intro":   # G6-P8 (D-261): development-only, refused unless enabled
+        parse_insert_toad_intro(o, where)
+    elif o.get("type") == "insert-toad-intro-pair":   # G6-P9 (D-262): development-only pilot, refused unless enabled
+        parse_insert_toad_intro_pair(o, where)
+    elif o.get("type") == "insert-lum-toad-pair":   # G6-P11 (D-264): development-only pilot, refused unless enabled
+        parse_insert_lum_toad_pair(o, where)
+    elif o.get("type") == "collision-vertex-offset":   # G6-P13 (D-266): development-only, refused unless enabled
+        parse_collision_vertex_offset(o, where)
+    elif o.get("type") == "terrain-patch":   # G6-P17 (D-273): development-only, refused unless enabled
+        parse_terrain_override(o, where)
+    elif o.get("type") == "level-patch":   # G6-P21 (D-277): development-only declarative composition
+        parse_level_patch_override(o, where)
+    else:
+        raise Refusal("UNSUPPORTED", f"{where}: type {o.get('type')!r} (supported: texture, text, glyph, glyph-release, subtitle, movie, voice, sound, "
+                                     "script-constant, macro-constant, designer-default, actor-position, actor-turn, "
+                                     "waypoint-position)")
 
 
 def parse_manifest(files: dict) -> dict:
@@ -603,13 +849,13 @@ def parse_manifest(files: dict) -> dict:
         raise Refusal("BAD_MANIFEST", "mod.json is too large")
     try:
         m = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as e:
-        raise Refusal("BAD_MANIFEST", f"mod.json is not JSON: {e}")
+    except (UnicodeDecodeError, ValueError):
+        raise Refusal("BAD_MANIFEST", f"mod.json is not JSON: {json_problem(raw)}")
     if not isinstance(m, dict):
         raise Refusal("BAD_MANIFEST", "mod.json must be an object")
     unknown = set(m) - TOP_KEYS
     if unknown:
-        raise Refusal("BAD_MANIFEST", f"unknown keys {sorted(unknown)}")
+        raise Refusal("BAD_MANIFEST", f"unknown keys: {unknown_keys(m, TOP_KEYS)}")
     if m.get("format") != FORMAT:
         raise Refusal("UNSUPPORTED", f"mod format {m.get('format')!r}; this port reads format {FORMAT}")
     if not isinstance(m.get("id"), str) or not ID_RE.match(m["id"]):
@@ -638,89 +884,7 @@ def parse_manifest(files: dict) -> dict:
     ov = m.get("overrides")
     if not isinstance(ov, list) or not ov or len(ov) > MAX_OVERRIDES:
         raise Refusal("BAD_MANIFEST", "'overrides' must be a non-empty list")
-    for i, o in enumerate(ov):
-        where = f"overrides[{i}]"
-        if not isinstance(o, dict):
-            raise Refusal("BAD_MANIFEST", f"{where} must be an object")
-        if o.get("type") == "texture":
-            if set(o) - TEXTURE_KEYS or not isinstance(o.get("entry"), str) \
-                    or not (isinstance(o.get("image"), str) or isinstance(o.get("hires"), str)) \
-                    or ("image" in o and not isinstance(o["image"], str)) \
-                    or ("hires" in o and not isinstance(o["hires"], str)):
-                raise Refusal("BAD_MANIFEST", f"{where}: a texture needs 'entry' and 'image' and / or 'hires' (and "
-                              "optional 'bundles', 'hires_compress')")
-            if not re.match(r"^[A-Za-z0-9_ \\.-]{1,120}\.dds$", o["entry"]) or ".." in o["entry"]:
-                raise Refusal("BAD_MANIFEST", f"{where}: 'entry' must be a bundle entry name such as menu\\\\mnu_fix.dds")
-            if "image" in o and (o["image"] not in files or not o["image"].lower().endswith(".png")):
-                raise Refusal("BAD_MANIFEST", f"{where}: 'image' must name a .png file of the package")
-            if "hires" in o:   # G6-P202 (D-428): a larger picture sampled by the host instead of the entry
-                if o["hires"] not in files or not o["hires"].lower().endswith((".png", ".dds")):
-                    raise Refusal("BAD_MANIFEST", f"{where}: 'hires' must name a .png or .dds file of the package")
-                hires_header(files[o["hires"]], f"{where}: 'hires' {o['hires']}")
-            elif "hires_compress" in o:
-                raise Refusal("BAD_MANIFEST", f"{where}: 'hires_compress' needs 'hires'")
-            if "hires_compress" in o and not isinstance(o["hires_compress"], bool):
-                raise Refusal("BAD_MANIFEST", f"{where}: 'hires_compress' must be true or false")
-            b = o.get("bundles", "all")
-            if b != "all" and (not isinstance(b, list) or not b or len(b) > 256
-                               or not all(isinstance(x, str) and re.match(r"^[A-Za-z0-9_/]{1,120}$", x) and ".." not in x
-                                          for x in b)):
-                raise Refusal("BAD_MANIFEST", f"{where}: 'bundles' must be \"all\" or a list such as GAMEDATAbin/fix")
-        elif o.get("type") == "text":
-            if set(o) - TEXT_KEYS or o.get("file") != "GAMEDATAbin/fix.lvl":
-                raise Refusal("UNSUPPORTED", f"{where}: text overrides are supported in GAMEDATAbin/fix.lvl only")
-            if not isinstance(o.get("offset"), int) or isinstance(o["offset"], bool) or o["offset"] < 4 or o["offset"] % 4:
-                raise Refusal("BAD_MANIFEST", f"{where}: 'offset' must be the string's 4-aligned byte offset")
-            if not isinstance(o.get("slot_sha256"), str) or not re.match(r"^[0-9a-f]{64}$", o["slot_sha256"]):
-                raise Refusal("BAD_MANIFEST", f"{where}: 'slot_sha256' must be the 64-digit SHA-256 from text-find")
-            if not isinstance(o.get("text"), str) or not o["text"] or len(o["text"]) > 1000:
-                raise Refusal("BAD_MANIFEST", f"{where}: 'text' must be a non-empty text")
-            # the shape only (glyph characters are checked against the glyphs at compile time; M34 review: Ý stays valid)
-            text_shape(o["text"])
-        elif o.get("type") == "glyph":
-            parse_glyph(o, files, where)
-        elif o.get("type") == "glyph-release":
-            parse_glyph_release(o, where)
-        elif o.get("type") == "subtitle":
-            parse_subtitle(o, where)
-        elif o.get("type") == "script-constant":
-            parse_script_constant(o, where)
-        elif o.get("type") == "macro-constant":
-            parse_macro_constant(o, where)
-        elif o.get("type") == "designer-default":
-            parse_designer_default(o, where)
-        elif o.get("type") == "actor-position":
-            parse_actor_position(o, where)
-        elif o.get("type") == "waypoint-position":
-            parse_waypoint_position(o, where)
-        elif o.get("type") == "insert-graph-node":   # G5-P1 (D-243): development-only, refused unless enabled
-            parse_insert_graph_node(o, where)
-        elif o.get("type") == "insert-passive-lum":   # G6-P1 (D-251): development-only, refused unless enabled
-            parse_insert_passive_lum(o, where)
-        elif o.get("type") == "insert-scripted-frog":   # G6-P2 (D-254): development-only, refused unless enabled
-            parse_insert_scripted_frog(o, where)
-        elif o.get("type") == "insert-fairy-with-terrain":   # G6-P20 (D-276): development-only composition pilot
-            parse_insert_fairy_with_terrain(o, where)
-        elif o.get("type") == "insert-fairy-on-graph":   # G6-P3 (D-256): development-only, refused unless enabled
-            parse_insert_fairy_on_graph(o, where)
-        elif o.get("type") == "insert-gensound-manager":   # G6-P4 (D-257): development-only, refused unless enabled
-            parse_insert_gensound_manager(o, where)
-        elif o.get("type") == "insert-toad-intro":   # G6-P8 (D-261): development-only, refused unless enabled
-            parse_insert_toad_intro(o, where)
-        elif o.get("type") == "insert-toad-intro-pair":   # G6-P9 (D-262): development-only pilot, refused unless enabled
-            parse_insert_toad_intro_pair(o, where)
-        elif o.get("type") == "insert-lum-toad-pair":   # G6-P11 (D-264): development-only pilot, refused unless enabled
-            parse_insert_lum_toad_pair(o, where)
-        elif o.get("type") == "collision-vertex-offset":   # G6-P13 (D-266): development-only, refused unless enabled
-            parse_collision_vertex_offset(o, where)
-        elif o.get("type") == "terrain-patch":   # G6-P17 (D-273): development-only, refused unless enabled
-            parse_terrain_override(o, where)
-        elif o.get("type") == "level-patch":   # G6-P21 (D-277): development-only declarative composition
-            parse_level_patch_override(o, where)
-        else:
-            raise Refusal("UNSUPPORTED", f"{where}: type {o.get('type')!r} (supported: texture, text, glyph, glyph-release, subtitle, "
-                                         "script-constant, macro-constant, designer-default, actor-position, "
-                                         "waypoint-position)")
+    collect([(lambda i=i, o=o: parse_override(o, files, f"overrides[{i}]")) for i, o in enumerate(ov)])
     chars = [o["char"] for o in ov if o["type"] == "glyph"]
     if len(chars) != len(set(chars)):
         raise Refusal("BAD_MANIFEST", "the same glyph twice")
@@ -730,9 +894,17 @@ def parse_manifest(files: dict) -> dict:
     texts = [o["offset"] for o in ov if o["type"] == "text"]
     if len(texts) != len(set(texts)):
         raise Refusal("BAD_MANIFEST", "the same text offset twice")
-    subs = [o["id"] for o in ov if o["type"] == "subtitle"]
+    subs = [o["id"] for o in ov if o["type"] in ("subtitle", "subtitle-remove")]
     if len(subs) != len(set(subs)):
         raise Refusal("BAD_MANIFEST", "the same subtitle id twice")
+    for kind, key in (("movie", ("name",)), ("voice", ("line", "language")), ("sound", ("name",))):   # G6-P239 (D-465)
+        mine = [o for o in ov if o["type"] == kind]
+        if len({tuple(o[k] for k in key) for o in mine}) != len(mine):
+            raise Refusal("BAD_MANIFEST", f"the same {kind} twice")
+    for ext, field, kinds in ((".bik", "video", ("movie",)), (".wav", "sound", ("voice", "sound"))):
+        spare = sorted({f for f in files if f.lower().endswith(ext)} - {o[field] for o in ov if o["type"] in kinds})
+        if spare:
+            raise Refusal("BAD_MANIFEST", f"{spare[0]} is not used by a '{kinds[0]}'{' or sound' if len(kinds) > 1 else ''} override")
     nodes = [(o["level"], o["behavior"], o["script"], o["node"]) for o in ov if o["type"] == "script-constant"]
     if len(nodes) != len(set(nodes)):
         raise Refusal("BAD_MANIFEST", "the same script node twice")
@@ -751,8 +923,16 @@ def parse_manifest(files: dict) -> dict:
     if sum(1 for o in ov if o["type"] in ("collision-vertex-offset", "terrain-patch")) > 1:   # G6-P17: no merging
         raise Refusal("BAD_MANIFEST", "at most one terrain edit (terrain-patch or collision-vertex-offset) per mod")
     actors = [(o["level"], o["model"], o["instance"]) for o in ov if o["type"] == "actor-position"]
-    if len(actors) != len(set(actors)):
+    turned = [(o["level"], o["model"], o["instance"]) for o in ov if o["type"] == "actor-turn"]
+    if len(actors) != len(set(actors)) or len(turned) != len(set(turned)):
         raise Refusal("BAD_MANIFEST", "the same actor twice")
+    copied = [o for o in ov if o["type"] == "object-copy"]   # G6-P301 (D-528)
+    if len({o["level"] for o in copied}) > 1:
+        raise Refusal("BAD_MANIFEST", "the copied objects (object-copy) of one mod must be in one level")
+    if len(copied) > object_copies.MAX_COPIES:
+        raise Refusal("BAD_MANIFEST", f"at most {object_copies.MAX_COPIES} copied objects (object-copy) in one mod")
+    if copied and any(o["type"].startswith("insert-") or o["type"] == "level-patch" for o in ov):
+        raise Refusal("BAD_MANIFEST", "object-copy cannot be used together with another change to a level's structure")
     igs = [o for o in ov if o["type"] == "insert-graph-node"]
     if len(igs) > 1:   # G5-P1: one structural operation per mod; G5-P5 (D-249): up to STRUCT_MAX_OPS on one graph
         key = lambda o: (o["level"], o["model"], o["instance"], o["variable"], o["lvl_sha256"], o["ptr_sha256"])  # noqa
@@ -1227,6 +1407,8 @@ def resolve_texture(game: Path, o: dict, skipped=None):
     if not hits:
         if skipped:
             raise Refusal("UNSUPPORTED", f"{entry}: no bundle has a unique texture record for it")
+        if not (game / "GAMEDATAbin").is_dir():
+            raise Refusal("NO_GAME_DATA", str(game))
         raise Refusal("TARGET_MISSING", f"no bundle holds {entry}")
     return hits
 
@@ -1535,9 +1717,12 @@ def compile_hires(paths, order, applied, ranges_out, cache=None):
     if any(k not in known for k in cache):
         try:
             known_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = known_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps({**known, **cache}), encoding="utf-8")
-            os.replace(tmp, known_file)
+            tmp = known_file.with_name(f"{known_file.name}.tmp-{os.getpid()}")   # two tools may write at once
+            try:
+                tmp.write_text(json.dumps({**known, **cache}), encoding="utf-8")
+                os.replace(tmp, known_file)
+            finally:
+                tmp.unlink(missing_ok=True)
         except OSError:
             pass
     return rows, per_mod
@@ -1558,7 +1743,7 @@ def write_texture_manifest(out: Path, rows, budget_mb=TEXREPL_BUDGET_MB) -> str:
     lines += [f"end {len(rows)}", ""]
     tmp = f.with_name(f"{TEXREPL_NAME}.tmp-{os.getpid()}")
     tmp.write_bytes("\n".join(lines).encode("utf-8"))
-    os.replace(tmp, f)
+    replace_file(tmp, f)
     return str(f.resolve())
 
 
@@ -2163,10 +2348,17 @@ def pack_compact(p: Path, items: list, refs: dict) -> tuple:
 SUB_FILE = "GAMEDATAbin/VS.sub"
 SUB_LANGS = {1: "en", 2: "fr", 3: "es", 4: "it", 5: "de"}   # by content (RE_NOTES M35)
 SUB_ID_RE = re.compile(r"^vs\.(en|fr|es|it|de)\.(\d{1,4})\.(\d{1,3})$")
-SUB_KEYS = {"type", "id", "source_sha256", "text"}
+SUB_KEYS = {"type", "id", "source_sha256", "text", "start_ms", "end_ms"}
+# G6-P259 (D-484): sub_82229198 walks a movie's cues of the console's language and shows the first with start <= time <= end, so
+# their number, times and order are free. A movie's number comes from its name (sub_822E5B58): it is computed, never looked up.
+SUB_LINE_KEYS = {"type", "movie", "language", "start_ms", "end_ms", "text"}
+SUB_REMOVE_KEYS = {"type", "id", "source_sha256"}
+SUB_TYPES = ("subtitle", "subtitle-line", "subtitle-remove")
+SUB_NO_LINES = ("ubi", "Logo_ESRB", "trailer")   # played from a list, where the title keeps no name and so looks up no cue
 SUB_MAX_TEXT = 400        # bytes of one subtitle (the longest shipped one has 117)
 SUB_MAX_MS = 3_600_000    # a cue ends within an hour
 SUB_MAX_GROW = 1 << 20    # M36: bytes VS.sub may grow by (kMaxGrowBytes of tools/m33_mod_overlay.h)
+MEDIA_PORT = "1.9.0"  # G6-P239 (D-465): the first port with voice and movie overrides; older ones refuse the package
 SUB_GROW_PORT = "0.36.0"  # M36: the first runtime that serves a grown VS.sub
 
 
@@ -2209,45 +2401,104 @@ def parse_vs_sub(data: bytes) -> dict:
     return {"cues": cues, "strings": strings, "offsets": offsets, "end": p, "ids": ids}
 
 
+def sub_movie(name: str) -> int:
+    """The number VS.sub uses for a movie (sub_822E5B58): 42 for menu10."""
+    h = 0
+    for c in f"{name}.bik".lower().encode("ascii"):
+        h = (h * 33 + c) & 0xFFFFFFFF
+    return h % 50
+
+
 def sub_hash(sub: dict, i: int) -> str:
     """A cue's identity: its 20 bytes and its string (so a timing or text change in the game data is noticed)."""
     return sha256_bytes(sub["cues"][i][5] + sub["strings"][i])
 
 
 def parse_subtitle(o: dict, where: str):
-    if set(o) - SUB_KEYS or not isinstance(o.get("id"), str) or not SUB_ID_RE.match(o["id"]):
+    timed = "start_ms" in o or "end_ms" in o or o["type"] == "subtitle-line"
+    if timed and not (all(type(o.get(k)) is int for k in ("start_ms", "end_ms")) and 0 <= o["start_ms"] < o["end_ms"] <= SUB_MAX_MS):
+        raise Refusal("BAD_MANIFEST", f"{where}: 'start_ms' and 'end_ms' are whole milliseconds from the movie's start, the end after "
+                      "the start and within an hour")
+    if o["type"] == "subtitle-line":
+        names = [n for n in media.MOVIES if n not in SUB_NO_LINES]
+        if set(o) != SUB_LINE_KEYS or o["movie"] not in names or o["language"] not in SUB_LANGS.values():
+            raise Refusal("BAD_MANIFEST", f"{where}: a subtitle-line needs 'movie' ({', '.join(names)}), 'language' "
+                          f"({', '.join(SUB_LANGS.values())}), 'start_ms', 'end_ms' and 'text'")
+    elif set(o) - (SUB_REMOVE_KEYS if o["type"] == "subtitle-remove" else SUB_KEYS) or not isinstance(o.get("id"), str) or not SUB_ID_RE.match(o["id"]):
         raise Refusal("BAD_MANIFEST", f"{where}: a subtitle needs 'id' (vs.<language>.<movie>.<cue>, e.g. vs.en.42.0), "
-                      "'source_sha256' and 'text' (timing and order are the game's and cannot be changed)")
-    if not isinstance(o.get("source_sha256"), str) or not re.match(r"^[0-9a-f]{64}$", o["source_sha256"]):
+                      "'source_sha256' and 'text', and may have 'start_ms' and 'end_ms'; a subtitle-remove has only the first two")
+    elif not isinstance(o.get("source_sha256"), str) or not re.match(r"^[0-9a-f]{64}$", o["source_sha256"]):
         raise Refusal("BAD_MANIFEST", f"{where}: 'source_sha256' must be the cue's 64-digit SHA-256 (r3hd_loc.py catalog)")
+    if o["type"] == "subtitle-remove":
+        return
     if not isinstance(o.get("text"), str) or not o["text"] or len(o["text"]) > SUB_MAX_TEXT:
         raise Refusal("BAD_MANIFEST", f"{where}: 'text' must be a non-empty text of at most {SUB_MAX_TEXT} characters")
     text_shape(o["text"])
 
 
-def compile_subtitles(subs: list, paths, glyphs, defined) -> list:
-    """One range: VS.sub from the first changed string to its end, the strings rebuilt and zero-padded."""
-    p = paths["game"] / SUB_FILE
-    if not p.is_file():
-        raise Refusal("NO_GAME_DATA", f"{SUB_FILE} is missing")
-    data = p.read_bytes()
-    sub = parse_vs_sub(data)
-    new = list(sub["strings"])
-    changed = []
+def film_name(movie: int) -> str:
+    return next((n for n in media.MOVIES if n not in SUB_NO_LINES and sub_movie(n) == movie), f"movie {movie}")
+
+
+def subtitle_films(subs: list, sub: dict, glyphs, defined) -> dict:
+    """{(language, movie): (its lines after the changes [(cue index or None, start, end, bytes)], first cue changed)} of the movies one
+    mod touches. A movie in one language is the unit: its lines share the time, so they belong to one mod."""
+    out, change, added, first = {}, {}, {}, {}
     for o in subs:
-        i = sub["ids"].get(o["id"])
-        if i is None:
-            raise Refusal("TARGET_CHANGED", f"{o['id']}: no such cue in this game's VS.sub")
-        if sub_hash(sub, i) != o["source_sha256"]:
-            raise Refusal("TARGET_CHANGED", f"{o['id']}: the cue is not the one the mod was made for")
+        if o["type"] == "subtitle-line":
+            key, what, i = (o["language"], sub_movie(o["movie"])), f"{o['movie']} at {o['start_ms']} ms", None
+        else:
+            what, i = o["id"], sub["ids"].get(o["id"])
+            if i is None:
+                raise Refusal("TARGET_CHANGED", f"{what}: no such cue in this game's VS.sub")
+            if sub_hash(sub, i) != o["source_sha256"]:
+                raise Refusal("TARGET_CHANGED", f"{what}: the cue is not the one the mod was made for")
+            key = sub["cues"][i][:2]
+            first[key] = min(i, first.get(key, i))
+        added.setdefault(key, [])
+        if o["type"] == "subtitle-remove":
+            change[i] = None
+            continue
         enc = encode_text(o["text"], glyphs, defined)
         if len(enc) > SUB_MAX_TEXT:
-            raise Refusal("TEXT_TOO_LONG", f"{o['id']}: {len(enc)} bytes (at most {SUB_MAX_TEXT})")
-        new[i] = enc
-        changed.append(i)
-    first = min(changed)
-    lo = sub["offsets"][first]
-    body = b"".join(struct.pack("<H", len(s)) + s for s in new[first:])
+            raise Refusal("TEXT_TOO_LONG", f"{what}: {len(enc)} bytes (at most {SUB_MAX_TEXT})")
+        if i is None:
+            added[key].append((None, o["start_ms"], o["end_ms"], enc))
+        else:
+            old = sub["cues"][i]
+            change[i] = (i, o.get("start_ms", old[2]), o.get("end_ms", old[3]), enc)
+    for key, more in added.items():
+        have = [change.get(i, (i, *c[2:4], sub["strings"][i])) for i, c in enumerate(sub["cues"]) if c[:2] == key]
+        rows = [r for r in have if r] + more
+        # A mod that changes words only keeps the game's own times, whatever they are.
+        times = sorted(r[1:3] for r in rows) if any(r[0] is None or r[1:3] != sub["cues"][r[0]][2:4] for r in rows) else []
+        for (_, end), (start, _) in zip(times, times[1:]):
+            if start < end:   # the title would show the first of them only
+                raise Refusal("SUBTITLE_OVERLAP", f"{film_name(key[1])} ({key[0]}): the line at {start} ms begins before the one before it "
+                              f"ends ({end} ms); the game shows one line at a time")
+        out[key] = rows, first.get(key)
+    return out
+
+
+def pack_subtitles(p: Path, data: bytes, sub: dict, films: dict, paths) -> list:
+    """The one range that puts those movies into VS.sub: from the first changed string to the file's end, or from the file's start when
+    a line's time changes or a line is added or removed."""
+    mine = {r[0]: r for rows, _ in films.values() for r in rows if r[0] is not None}
+    rows = []
+    for i, c in enumerate(sub["cues"]):
+        r = mine.get(i) if c[:2] in films else (i, *c[2:4], sub["strings"][i])
+        if r:
+            rows.append((*c[:2], *r[1:]))
+    rows += [(*key, *r[1:]) for key, (lines, _) in films.items() for r in lines if r[0] is None]
+    if [r[:4] for r in rows] == [c[:4] for c in sub["cues"]]:
+        first = min(f for _, f in films.values())
+        lo, body = sub["offsets"][first], b"".join(struct.pack("<H", len(r[4])) + r[4] for r in rows[first:])
+    else:
+        if not 0 < len(rows) <= 4096:
+            raise Refusal("TOO_LARGE", f"{len(rows)} movie subtitles; 1 to 4096 are possible")
+        codes = {v: k for k, v in SUB_LANGS.items()}
+        lo, body = 0, (struct.pack("<H", len(rows)) + b"".join(struct.pack("<B3x4I", codes[r[0]], *r[1:4], n) for n, r in enumerate(rows))
+                       + struct.pack("<H", len(rows)) + b"".join(struct.pack("<H", len(r[4])) + r[4] for r in rows))
     room = len(data) - lo
     if len(body) <= room:   # fits: zero-padded to the file's own size (M35; such a plan works on any port since 0.35)
         return [(p, lo, body + bytes(room - len(body)), f"subtitles@{lo}")]
@@ -2262,6 +2513,39 @@ def compile_subtitles(subs: list, paths, glyphs, defined) -> list:
         raise Refusal("INCOMPATIBLE", f"the subtitles are {grow} bytes longer than VS.sub; a longer subtitle table "
                       f"needs port version {SUB_GROW_PORT} or newer, this is {pv} (or shorten them by {grow} bytes)")
     return [(p, lo, body, f"subtitles@{lo}+{grow}")]
+
+
+def open_vs_sub(paths) -> tuple:
+    p = paths["game"] / SUB_FILE
+    if not p.is_file():
+        raise Refusal("NO_GAME_DATA", f"{SUB_FILE} is missing")
+    data = p.read_bytes()
+    return p, data, parse_vs_sub(data)
+
+
+def compile_subtitles(subs: list, paths, glyphs, defined, films=None) -> list:
+    """The range of one mod's subtitle changes; `films` receives them by movie, for merge_subtitles."""
+    p, data, sub = open_vs_sub(paths)
+    mine = subtitle_films(subs, sub, glyphs, defined)
+    if films is not None:
+        films.update(mine)
+    return pack_subtitles(p, data, sub, mine, paths)
+
+
+def merge_subtitles(order: list, applied: dict, paths) -> tuple:
+    """(range or None, {mod: how many movies it changes}, {mod: [shadowed]}) of all applied mods (D-484). They all rewrite one file, so
+    their movies are put together first; of two mods with the same movie in the same language the upper one's lines are used."""
+    films, owner, shadowed = {}, {}, {}
+    for mid in [i for i in order if i in applied]:
+        for key, rows in applied[mid][0].get("_subs", {}).items():
+            if key in films:
+                shadowed.setdefault(mid, []).append(f"subtitles of {film_name(key[1])}, {key[0]} (by {owner[key]})")
+            else:
+                films[key], owner[key] = rows, mid
+    if not films:
+        return None, {}, {}
+    (row,) = pack_subtitles(*open_vs_sub(paths), films, paths)
+    return row, {m: list(owner.values()).count(m) for m in owner.values()}, shadowed
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -2590,6 +2874,7 @@ def read_designer_defaults(lvl_p, lvl, slots, me, target, headers, level) -> dic
 PLACEMENT_SIZE = 0x54
 PLACEMENT_TYPES = {2, 3, 5, 6, 7}
 PLACEMENT_KEYS = {"type", "level", "model", "instance", "matrix_sha256", "position"}
+TURN_KEYS = PLACEMENT_KEYS - {"position"} | {"degrees"}
 
 
 def read_placements(lvl_p, lvl, slots, me, target, headers, level) -> dict:
@@ -2686,11 +2971,41 @@ def model_sets_position(ix: dict, key: str) -> bool:
     return any(k == 0x04 and p in POSITION_PROCEDURES for nodes in scripts for p, _, k in nodes or ())
 
 
+# G6-P259 (D-483): that a script can set the position does not say that it does so at the start of the level. In a hidden
+# run of the game with all such actors moved 5 units, most stood at the new place. r3hd_editor_levels.json beside this
+# module names them: a level file by its SHA-256, a model by a short hash, one letter an instance ("k" kept the place, "m"
+# appeared there and then moved by itself). Every other actor of such a model is still refused.
+PLACEMENT_EVIDENCE = Path(__file__).resolve().with_name("r3hd_editor_levels.json")
+PLACEMENT_EVIDENCE_FORMAT = "r3hd-editor-levels-v3"
+
+
+def model_ref(key: str) -> str:
+    """The short hash by which the evidence file names a model."""
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+
+
+def kept_new_place(ix: dict, key: str, n: int) -> bool:
+    """Whether the evidence file says that this actor of exactly this level file took a new starting position."""
+    if "placement_evidence" not in ix:
+        ix["placement_evidence"] = {}
+        try:
+            d = json.loads(PLACEMENT_EVIDENCE.read_text(encoding="utf-8"))
+            level = {v: k for k, v in d["files"].items()}.get(sha256_bytes(ix["data"]))
+            if d["format"] == PLACEMENT_EVIDENCE_FORMAT and level:
+                ix["placement_evidence"] = {k: v for k, v in d["levels"][level].items() if isinstance(v, str)}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return ix["placement_evidence"].get(model_ref(key), "")[n:n + 1] in ("k", "m")
+
+
+LEVEL_EXIT = "NIN_m_ChangeMap"     # the object that opens the next level when Rayman touches it (RE_NOTES, level changes)
+
+
 def placement_rows(ix: dict, insts: list, key: str = None) -> list:
     rows = []
     sets = key is not None and model_sets_position(ix, key)
     for n, inst in enumerate(insts):
-        if inst["safe"] or sets:
+        if inst["safe"] or sets and not kept_new_place(ix, key, n):
             rows.append({"instance": n, "cannot_change": inst["safe"] or SETS_POSITION})
             continue
         m = inst["matrix"]
@@ -2725,35 +3040,143 @@ def placement_bytes(o: dict, where: str) -> bytes:
     return b"".join(script_value_bytes({"kind": "real", "value": v}, where) for v in pos)
 
 
+def placement_target(o: dict, paths, cache: dict, what: str) -> tuple:
+    """(level index, the actor's entry, where) of an override that changes an actor's matrix, after every check."""
+    where = f"{what} {o['level']} {o['model']!r} instance {o['instance']}"
+    if o["level"] == "fix":
+        raise Refusal("UNSUPPORTED", f"{where}: actors of fix.lvl cannot be moved")
+    if o["level"] not in cache:
+        cache[o["level"]] = read_script_index(paths["game"], o["level"])
+    ix = cache[o["level"]]
+    if o["model"] not in ix["placements"]:
+        raise Refusal("TARGET_MISSING", f"{where}: no actor of an AI model with this first behaviour in this level")
+    insts = ix["placements"][o["model"]]
+    if insts is None:
+        raise Refusal("TARGET_CHANGED", f"{where}: the model is not unique in this level")
+    if o["instance"] >= len(insts):
+        raise Refusal("TARGET_MISSING", f"{where}: the model has {len(insts)} actor(s) in this file")
+    inst = insts[o["instance"]]
+    if inst["safe"]:
+        raise Refusal("UNSUPPORTED", f"{where}: {inst['safe']}")
+    if model_sets_position(ix, o["model"]) and not kept_new_place(ix, o["model"], o["instance"]):
+        raise Refusal("UNSUPPORTED", f"{where}: {SETS_POSITION}")
+    m = inst["matrix"]
+    if sha256_bytes(ix["data"][m:m + PLACEMENT_SIZE]) != o["matrix_sha256"]:
+        raise Refusal("TARGET_CHANGED", f"{where}: the actor's matrix is not the one this mod was made for")
+    return ix, inst, where
+
+
+# G6-P302 (D-529): actor-turn, which way an actor looks: its own rotation, turned about the vertical where it stands. A
+# matrix of type 2 holds only a place; with a rotation it becomes type 5 (3 with a scale becomes 6), as the game's own
+# turned actors have it. The place and the scale stay, so it may stand beside an actor-position of the same actor.
+
+
+def parse_actor_turn(o: dict, where: str):
+    if set(o) != TURN_KEYS:
+        raise Refusal("BAD_MANIFEST", f"{where}: an actor-turn needs exactly {sorted(TURN_KEYS)}")
+    parse_actor_position({**{k: v for k, v in o.items() if k != "degrees"}, "position": [0.0, 0.0, 0.0]}, where)
+    check_degrees(o["degrees"], where)
+
+
+def check_degrees(d, where: str):
+    if isinstance(d, bool) or not isinstance(d, (int, float)) or not -180 <= d <= 180 or d == 0:
+        raise Refusal("BAD_MANIFEST", f"{where}: 'degrees' must be a number from -180 to 180 and not 0")
+
+
+def compile_actor_turns(ovs: list, paths, cache=None) -> list:
+    out, cache = [], {} if cache is None else cache
+    swap = lambda b: b"".join(b[k:k + 4][::-1] for k in range(0, len(b), 4))   # noqa: E731
+    for o in ovs:
+        ix, inst, where = placement_target(o, paths, cache, "actor-turn")
+        m, c = inst["matrix"], inst["snapshot"]
+        t = object_copies.turned_matrix(ix["data"], m, o["degrees"])
+        if not t:
+            raise Refusal("UNSUPPORTED", f"{where}: this actor's matrix is of a kind that cannot be turned")
+        tag = f"{o['level']}:{o['model']}#{o['instance']} turn"
+        for off, b in [(0, struct.pack(">I", t[0]))] + [(4 + 16 * k, struct.pack(">3f", *t[1][3 * k:3 * k + 3])) for k in range(3)]:
+            out += [(ix["lvl"], m + off, b, tag), (ix["lvl"], c + off, swap(b), tag + " snapshot")]
+    return out
+
+
 def compile_actor_positions(ovs: list, paths, cache=None) -> list:
     out, cache = [], {} if cache is None else cache
     for o in ovs:
-        where = f"actor-position {o['level']} {o['model']!r} instance {o['instance']}"
-        if o["level"] == "fix":
-            raise Refusal("UNSUPPORTED", f"{where}: actors of fix.lvl cannot be moved")
-        if o["level"] not in cache:
-            cache[o["level"]] = read_script_index(paths["game"], o["level"])
-        ix = cache[o["level"]]
-        if o["model"] not in ix["placements"]:
-            raise Refusal("TARGET_MISSING", f"{where}: no actor of an AI model with this first behaviour in this level")
-        insts = ix["placements"][o["model"]]
-        if insts is None:
-            raise Refusal("TARGET_CHANGED", f"{where}: the model is not unique in this level")
-        if o["instance"] >= len(insts):
-            raise Refusal("TARGET_MISSING", f"{where}: the model has {len(insts)} actor(s) in this file")
-        inst = insts[o["instance"]]
-        if inst["safe"]:
-            raise Refusal("UNSUPPORTED", f"{where}: {inst['safe']}")
-        if model_sets_position(ix, o["model"]):
-            raise Refusal("UNSUPPORTED", f"{where}: {SETS_POSITION}")
+        ix, inst, where = placement_target(o, paths, cache, "actor-position")
         m, c = inst["matrix"], inst["snapshot"]
-        if sha256_bytes(ix["data"][m:m + PLACEMENT_SIZE]) != o["matrix_sha256"]:
-            raise Refusal("TARGET_CHANGED", f"{where}: the actor's matrix is not the one this mod was made for")
         data = placement_bytes(o, where)
         swapped = b"".join(data[k:k + 4][::-1] for k in range(0, 12, 4))
         tag = f"{o['level']}:{o['model']}#{o['instance']}"
         out += [(ix["lvl"], m + 0x34, data, tag + " matrix"), (ix["lvl"], c + 0x34, swapped, tag + " snapshot")]
     return out
+
+
+# G6-P301 (D-528): object-copy, one more object like one the level already has, at another place. The same keys as an
+# actor-position, which it follows in every rule about places. One mod may hold several copies in one level; they
+# apply together or not at all, and the runtime checks the grown files again (`level-copies`, tools/m33_mod_overlay.h).
+def parse_object_copy(o: dict, where: str):
+    """"degrees" may stand with it: the copy is turned as an actor-turn would (G6-P302)."""
+    if "degrees" in o:
+        check_degrees(o["degrees"], where)
+    parse_actor_position({k: v for k, v in o.items() if k != "degrees"}, where)
+
+
+def read_copy_level(lvl_p, ix: dict) -> tuple:
+    """(object_copies.Level, its lists, every object's place in the file) of one level, or object_copies.CopyError."""
+    lv = object_copies.Level(ix["data"], lvl_p.with_suffix(".ptr").read_bytes(), lvl_p.with_name("transit.lvl").read_bytes())
+    return lv, object_copies.lists(lv), sorted(i["so"] for insts in ix["placements"].values() for i in insts or ())
+
+
+def copy_problem(paths, level: str, ix: dict) -> dict:
+    """{(model, instance): why this object cannot be copied, "" when it can} of a whole level, for a program that shows it."""
+    if "copy_problem" not in ix:
+        out, common = {}, ""
+        try:
+            lv, known, sos = read_copy_level(ix["lvl"], ix)
+        except (object_copies.CopyError, OSError) as x:
+            common = str(x)
+        for key, insts in ix["placements"].items():
+            for n, row in enumerate(placement_rows(ix, insts, key) if insts else ()):
+                why = common or row.get("cannot_change", "")
+                if not why:
+                    try:
+                        object_copies.describe(lv, sos, insts[n]["so"], [i["so"] for i in insts], known)
+                    except object_copies.CopyError as x:
+                        why = str(x)
+                out[key, n] = why
+        ix["copy_problem"] = out
+    return ix["copy_problem"]
+
+
+def compile_object_copies(ovs: list, paths, cache: dict) -> tuple:
+    """(ranges, transaction) of one mod's copies, all in one level."""
+    level = ovs[0]["level"]
+    if level not in cache:
+        cache[level] = read_script_index(paths["game"], level)
+    ix = cache[level]
+    try:
+        lv, known, sos = read_copy_level(ix["lvl"], ix)
+        wanted = []
+        for o in ovs:
+            where = f"object-copy {level} {o['model']!r} instance {o['instance']}"
+            compile_actor_positions([o], paths, cache)   # every rule of a move: the object, its hash, its scripts
+            insts = ix["placements"][o["model"]]
+            try:
+                d = object_copies.describe(lv, sos, insts[o["instance"]]["so"], [i["so"] for i in insts], known)
+            except object_copies.CopyError as x:
+                raise Refusal("UNSUPPORTED", f"{where}: {x}")
+            wanted.append((d, struct.unpack(">3f", placement_bytes(o, where)), o.get("degrees", 0)))
+        made = object_copies.build(lv, wanted)
+    except object_copies.CopyError as x:
+        raise Refusal("UNSUPPORTED", f"object-copy {level}: {x}")
+    lvl_p, ptr_p, tl_p = ix["lvl"], ix["lvl"].with_suffix(".ptr"), ix["lvl"].with_name("transit.lvl")
+    entries = 4 + 8 * _u32(lv.ptr, 0)   # the end of the level's own entries: the new ones go there
+    count = object_copies.WORLD + 0x10
+    tag = f"{level}:copies"
+    ranges = [(lvl_p, o, made["lvl"][o:o + 4], tag) for o in made["edits"]] + [
+        (lvl_p, len(lv.lvl), made["lvl"][len(lv.lvl):], tag), (ptr_p, 0, made["ptr"][:4], tag),
+        (ptr_p, entries, made["ptr"][entries:], tag), (tl_p, count, made["transit"][count:count + 4], tag)]
+    return ranges, {"level": level, "copies": len(ovs), "files": {"lvl": lvl_p, "ptr": ptr_p, "transit": tl_p},
+                    "guest": {"lvl": len(made["lvl"]), "ptr": len(made["ptr"])}}
 
 
 # D-231: waypoint positions of a level graph owned by one actor. A designer variable of type 20 (graph) of an actor
@@ -7276,7 +7699,7 @@ def save_state(paths, s: dict):
     p = paths["mods"] / "state.json"
     tmp = p.with_name(f"state.json.tmp-{os.getpid()}")
     tmp.write_text(json.dumps(s, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
+    replace_file(tmp, p)
 
 
 def installed_dir(paths, mod_id) -> Path:
@@ -7292,14 +7715,19 @@ def recover(paths) -> list:
     done = []
     root, inst = paths["mods"], paths["mods"] / "installed"
 
+    def drop(p):
+        """A leftover that another program holds open stays for a later command; it must not stop this one (G6-P259)."""
+        shutil.rmtree(p, ignore_errors=True)
+        if not p.exists():
+            done.append(f"removed {p.name}")
+
     def plain_dir(p):
         st = os.lstat(p)
         return stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode) and not getattr(st, "st_file_attributes", 0) & 0x400
     for p in sorted(root.glob(".staging-*")) if root.is_dir() else []:
         pid = p.name[len(".staging-"):]
         if pid.isdigit() and int(pid) != os.getpid() and plain_dir(p):
-            shutil.rmtree(p)
-            done.append(f"removed {p.name}")
+            drop(p)
     for p in sorted(inst.glob(".old-*")) if inst.is_dir() else []:
         m = re.match(r"^\.old-(.+)-(\d+)$", p.name)
         if not m or not ID_RE.match(m.group(1)) or not plain_dir(p) or int(m.group(2)) == os.getpid():
@@ -7309,12 +7737,10 @@ def recover(paths) -> list:
             os.replace(p, target)
             done.append(f"restored {m.group(1)}")
         else:
-            shutil.rmtree(p)
-            done.append(f"removed {p.name}")
+            drop(p)
     for p in sorted(inst.glob(".removing-*")) if inst.is_dir() else []:
         if plain_dir(p):
-            shutil.rmtree(p)
-            done.append(f"removed {p.name}")
+            drop(p)
     return done
 
 
@@ -7335,7 +7761,7 @@ def load_installed(paths, mod_id) -> dict:
         raise Refusal("DAMAGED", f"{mod_id}: installed.json")
     files = read_package(d)
     files.pop("installed.json", None)
-    if set(files) != set(listed) or any(sha256_bytes(files[r]) != listed[r] for r in files):
+    if set(files) != set(listed) or any(member_sha256(files[r]) != listed[r] for r in files):
         raise Refusal("DAMAGED", mod_id)
     return files
 
@@ -7354,6 +7780,99 @@ def required_glyphs(m: dict, paths, manifests=None) -> GlyphSet:
     return out
 
 
+def sound_label(line: str, language: str) -> str:
+    return f"{line}.{language}" if language else line
+
+
+def compile_media(m: dict, files: dict, game: Path) -> tuple:
+    """G6-P239 (D-465): (movies, voices, notes) of one mod, every file checked and every voice line found; the sounds
+    get their places in resolve_all, behind those of the mods before it."""
+    movies, voices, notes = [], [], []
+    ovs = [o for o in m["overrides"] if o["type"] in ("movie", "voice", "sound")]
+    placer = media.VoicePlacer(game) if ovs else None
+    for o in ovs:
+        what = f"{o['line']}.{o['language']}" if o["type"] == "voice" else o["name"]
+        try:
+            if o["type"] == "movie":
+                target, old = media.original_movie(game, o["name"])
+                scan = files[o["video"]].scan()
+                own_times = any("start_ms" in s and sub_movie(o["name"]) == (sub_movie(s["movie"]) if "movie" in s else int(s["id"].split(".")[2]))
+                                for s in m["overrides"] if s["type"] in SUB_TYPES)
+                notes += [f"{what}: {n}" for n in media.movie_fits(scan, old, own_times)]
+                movies.append({"name": o["name"], "target": target, "file": files[o["video"]], "sha256": scan["sha256"]})
+            elif o["type"] == "sound":   # G6-P259 (D-487): an effect or a piece of music, the same way
+                wav = media.read_wav(files[o["sound"]], (1, 2), media.MAX_SOUND_SECONDS)
+                placer.add(o["name"], media.ANY, wav)
+                voices.append({"line": o["name"], "language": media.ANY, "wav": wav})
+            else:
+                wav = media.read_wav(files[o["sound"]])
+                placer.add(o["line"], o["language"], wav)   # alone it must fit; the result is placed again later
+                voices.append({"line": o["line"], "language": o["language"], "wav": wav})
+        except media.MediaError as e:
+            raise Refusal(e.code, f"{what}: {e.detail}")
+    return movies, voices, notes
+
+
+def place_media(order, applied, report, game: Path) -> tuple:
+    """G6-P239 (D-465): (ranges, movies) of all applied mods. The first mod in the list wins a movie or a line; a line that
+    no longer fits its level's budget stays the game's own and is listed."""
+    ranges, movies, owner, placer = [], [], {}, media.VoicePlacer(game)
+    for mid in [i for i in order if i in applied]:
+        m, r = applied[mid][0], next(x for x in report if x["id"] == mid)
+        r["movies"], r["voices"], r["sounds"], r["media_notes"] = 0, 0, 0, list(m["_notes"])
+        for v in m["_movies"]:
+            if ("movie", v["name"]) in owner:
+                r["shadowed"].append(f"{v['name']} (by {owner['movie', v['name']]})")
+                continue
+            owner["movie", v["name"]] = mid
+            movies.append(dict(v, mod=mid))
+            r["movies"] += 1
+        for v in m["_voices"]:
+            key = (v["line"], v["language"])
+            if key in owner:
+                r["shadowed"].append(f"{sound_label(*key)} (by {owner[key]})")
+                continue
+            try:
+                ranges += [(p, off, data, mid) for p, off, data, _ in placer.add(*key, v["wav"])]
+            except media.MediaError as e:
+                r["shadowed"].append(f"{sound_label(*key)} ({e.detail})")
+                continue
+            owner[key] = mid
+            r["voices" if v["language"] else "sounds"] += 1
+    return ranges, movies
+
+
+def compile_texture(o: dict, m: dict, files: dict, paths) -> list:
+    """The ranges of one texture override; its larger picture, if any, goes to m["_hires"]."""
+    game, out = paths["game"], []
+    skipped = [] if "image" not in o else None
+    for bhf, e, w, h, fmt in resolve_texture(game, o, skipped):
+        btf = bhf.with_suffix(".btf")
+        name, s1, o1, s2, o2 = e
+        m["_tex_targets"].add((os.path.abspath(btf), name.lower()))
+        if "hires" in o:   # G6-P202 (D-428): host side only; the guest keeps `image` or its own picture
+            pw, ph, kind = hires_header(files[o["hires"]], f"{name}: 'hires' {o['hires']}")
+            m["_hires"].append({"btf": btf, "entry": name, "o1": o1, "s1": s1, "o2": o2, "s2": s2, "w": w,
+                                "h": h, "fmt": fmt, "kind": kind, "skipped": skipped or [],
+                                "rel": o["hires"], "compress": o.get("hires_compress", True),
+                                "scale_log2": hires_scale(pw, ph, w, h, f"{name}: 'hires' {o['hires']}")})
+        if "image" not in o:
+            continue
+        with open(btf, "rb") as f:
+            f.seek(o1)
+            orig0 = f.read(s1)
+            f.seek(o2)
+            orig1 = f.read(s2)
+        if len(orig0) != s1 or len(orig1) != s2:
+            raise Refusal("TARGET_CHANGED", f"{btf.name} is shorter than its header says")
+        rows = encoded_levels(paths["cache"], files[o["image"]], w, h, fmt)
+        b0, b1 = place_levels([orig0, orig1], rows, layout(w, h, fmt)[2], fmt)
+        out.append((btf, o1, b0, f"{name}#base"))
+        if s2:
+            out.append((btf, o2, b1, f"{name}#mips"))
+    return out
+
+
 def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
     """Every range of one mod: (game file, offset, new bytes, description). Refusal if anything does not apply.
     m["_linked"] is set when the ranges belong together (glyphs, moved text): such a mod applies whole or not at all."""
@@ -7364,8 +7883,9 @@ def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
     out = []
     glyphs = glyph_chars(m) | required_glyphs(m, paths, manifests)
     texts = [o for o in m["overrides"] if o["type"] == "text"]
-    subs = [o for o in m["overrides"] if o["type"] == "subtitle"]
+    subs = [o for o in m["overrides"] if o["type"] in SUB_TYPES]
     linked = False
+    m["_subs"] = {}
     defined = None
     m["_text_codes"] = frozenset()
     if texts or subs:
@@ -7373,13 +7893,13 @@ def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
         if defined is None and glyphs:
             raise Refusal("TARGET_CHANGED", "the game's font definitions are not the ones glyph overrides are made for")
         # D-449: the accented letters this mod's texts show (resolve_all: another mod may have released them)
-        m["_text_codes"] = frozenset(b for o in texts + subs for b in encode_text(o["text"], glyphs, defined) if b >= 0x80)
+        m["_text_codes"] = frozenset(b for o in texts + subs if "text" in o for b in encode_text(o["text"], glyphs, defined) if b >= 0x80)
     if texts:
         rs, moved, m["_text_packer"] = compile_texts(texts, paths, glyphs, defined)
         out += rs
         linked |= moved
     if subs:   # M35: the rebuilt string section belongs together (applied whole or not at all)
-        out += compile_subtitles(subs, paths, glyphs, defined)
+        out += compile_subtitles(subs, paths, glyphs, defined, m["_subs"])
         linked = True
     if glyph_chars(m):
         out += compile_glyphs(m, files, paths)
@@ -7389,11 +7909,17 @@ def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
     dflts = [o for o in m["overrides"] if o["type"] == "designer-default"]
     places = [o for o in m["overrides"] if o["type"] == "actor-position"]
     places_w = [o for o in m["overrides"] if o["type"] == "waypoint-position"]
-    if consts or mconsts or dflts or places or places_w:   # D-223 / D-226 / D-227 / D-228: logic edits apply whole or not at all
+    turns = [o for o in m["overrides"] if o["type"] == "actor-turn"]
+    if consts or mconsts or dflts or places or places_w or turns:   # D-223 / D-226 / D-227 / D-228: logic edits apply whole or not at all
         cache = {}
         out += (compile_script_constants(consts, paths, cache) + compile_macro_constants(mconsts, paths, cache)
                 + compile_designer_defaults(dflts, paths, cache) + compile_actor_positions(places, paths, cache)
-                + compile_waypoint_positions(places_w, paths, cache))
+                + compile_waypoint_positions(places_w, paths, cache) + compile_actor_turns(turns, paths, cache))
+        linked = True
+    copied = [o for o in m["overrides"] if o["type"] == "object-copy"]
+    if copied:   # G6-P301 (D-528): all of a mod's copies together or none, never shadowed
+        rs, m["_tx"] = compile_object_copies(copied, paths, {})
+        out += rs
         linked = True
     colls = [o for o in m["overrides"] if o["type"] == "collision-vertex-offset"]
     if colls:   # G6-P13 (D-266): the preset's ranges apply whole or not at all
@@ -7453,36 +7979,9 @@ def compile_mod(m: dict, files: dict, paths, manifests=None) -> list:
         out += rs
         linked = True
     m["_linked"] = linked
+    m["_movies"], m["_voices"], m["_notes"] = compile_media(m, files, game)   # G6-P239 (D-465)
     m["_tex_targets"], m["_hires"] = set(), []   # G6-P202 (D-428)
-    for o in m["overrides"]:
-        if o["type"] != "texture":
-            continue
-        else:
-            skipped = [] if "image" not in o else None
-            for bhf, e, w, h, fmt in resolve_texture(game, o, skipped):
-                btf = bhf.with_suffix(".btf")
-                name, s1, o1, s2, o2 = e
-                m["_tex_targets"].add((os.path.abspath(btf), name.lower()))
-                if "hires" in o:   # G6-P202 (D-428): host side only; the guest keeps `image` or its own picture
-                    pw, ph, kind = hires_header(files[o["hires"]], f"{name}: 'hires' {o['hires']}")
-                    m["_hires"].append({"btf": btf, "entry": name, "o1": o1, "s1": s1, "o2": o2, "s2": s2, "w": w,
-                                        "h": h, "fmt": fmt, "kind": kind, "skipped": skipped or [],
-                                        "rel": o["hires"], "compress": o.get("hires_compress", True),
-                                        "scale_log2": hires_scale(pw, ph, w, h, f"{name}: 'hires' {o['hires']}")})
-                if "image" not in o:
-                    continue
-                with open(btf, "rb") as f:
-                    f.seek(o1)
-                    orig0 = f.read(s1)
-                    f.seek(o2)
-                    orig1 = f.read(s2)
-                if len(orig0) != s1 or len(orig1) != s2:
-                    raise Refusal("TARGET_CHANGED", f"{btf.name} is shorter than its header says")
-                rows = encoded_levels(paths["cache"], files[o["image"]], w, h, fmt)
-                b0, b1 = place_levels([orig0, orig1], rows, layout(w, h, fmt)[2], fmt)
-                out.append((btf, o1, b0, f"{name}#base"))
-                if s2:
-                    out.append((btf, o2, b1, f"{name}#mips"))
+    collect([lambda o=o: out.extend(compile_texture(o, m, files, paths)) for o in m["overrides"] if o["type"] == "texture"])
     return out
 
 
@@ -7622,7 +8121,7 @@ def resolve_all(paths, write_plan=None, session=None, _structural_block=None) ->
                              f"a structural session ({marker['session'] if marker else 'unreadable marker'}) did not "
                              "end normally; structural mods are off for this launch (`structural-recovery clear` "
                              "re-enables them)")
-    report, applied, claimed = [], {}, []  # claimed: (file, lo, hi, mod id)
+    report, applied = [], {}
     manifests, ach_rows = {}, {}
     for e in state["mods"]:
         r = {"id": e["id"], "enabled": e["enabled"], "state": "disabled", "detail": "", "name": e["id"], "version": "",
@@ -7693,6 +8192,18 @@ def resolve_all(paths, write_plan=None, session=None, _structural_block=None) ->
                 if low == mid:
                     break
     drop_missing_dependencies()
+    # G6-P259 (D-484): subtitles are put together movie by movie. Should the whole be too large, the lowest mod with some goes.
+    while True:
+        try:
+            sub_range, sub_count, sub_shadowed = merge_subtitles(order, applied, paths)
+            break
+        except Refusal as x:
+            low = [i for i in order if i in applied and applied[i][0].get("_subs")][-1]
+            del applied[low]
+            next(r for r in report if r["id"] == low).update(state="invalid", code=x.code, detail=f"together with the mods above it: {x.detail}")
+            drop_missing_dependencies()
+    if sub_range:
+        applied = {mid: (m, [r for r in ranges if r[0] != sub_range[0]]) for mid, (m, ranges) in applied.items()}
     # M34: glyph records point into their mod's atlas and moved text into that mod's own slots, so such a mod applies
     # whole or not at all: a higher-priority mod over any of its bytes refuses it (and what requires it), then the
     # priority pass starts again without it.
@@ -7720,24 +8231,35 @@ def resolve_all(paths, write_plan=None, session=None, _structural_block=None) ->
             seen += [(path, off, off + len(data), mid, structural) for path, off, data, what in ranges]
         if not refused_one:
             break
-    ranges_out = []
+    sub_range, sub_count, sub_shadowed = merge_subtitles(order, applied, paths)   # without the mods refused since
+    ranges_out = [(*sub_range[:3], next(iter(sub_count)))] if sub_range else []
+    taken = {}   # file -> ([begin], [(end, turn, mod)]) in the order of the file; what is claimed never overlaps
     for mid in [i for i in order if i in applied]:
         m, ranges = applied[mid]
         r = next(x for x in report if x["id"] == mid)
         n = 0
         for path, off, data, what in ranges:
             hi = off + len(data)
-            owner = next((c for c in claimed if c[0] == path and c[1] < hi and off < c[2]), None)
-            if owner and (m.get("_tx") or applied[owner[3]][0].get("_tx")):   # G5-P1: settled above
+            begins, rest = taken.setdefault(path, ([], []))
+            at = first = bisect.bisect_right(begins, off)
+            if first and rest[first - 1][0] > off:
+                first -= 1
+            stop = bisect.bisect_left(begins, hi)
+            owner = min((c[1:] for c in rest[first:stop]), default=None)   # the first that claimed any of it
+            if owner and (m.get("_tx") or applied[owner[1]][0].get("_tx")):   # G5-P1: settled above
                 raise RuntimeError(f"structural range {what} of {mid} would be shadowed")
             if owner:
-                r["shadowed"].append(f"{what} (by {owner[3]})")
+                r["shadowed"].append(f"{what} (by {owner[1]})")
                 continue
-            claimed.append((path, off, hi, mid))
+            begins.insert(at, off)
+            rest.insert(at, (hi, len(ranges_out), mid))
             ranges_out.append((path, off, data, mid))
             n += 1
-        r["state"], r["ranges"] = "active", n
-    files_out = {Path(os.path.abspath(r[0])) for r in ranges_out}
+        r["state"], r["ranges"] = "active", n + sub_count.get(mid, 0)
+        r["shadowed"] += sub_shadowed.get(mid, [])
+    media_ranges, movies_out = place_media(order, applied, report, paths["game"])   # G6-P239 (D-465)
+    ranges_out += media_ranges
+    files_out = {Path(os.path.abspath(r[0])) for r in ranges_out} | {Path(os.path.abspath(v["target"])) for v in movies_out}
     total = sum(len(r[2]) for r in ranges_out)
     longest = max((len(str(f)) for f in files_out), default=0) + len(str(paths["cache"])) + 200
     if len(files_out) > PLAN_MAX_FILES or len(ranges_out) > PLAN_MAX_RANGES or total > PLAN_MAX_BYTES \
@@ -7773,7 +8295,7 @@ def resolve_all(paths, write_plan=None, session=None, _structural_block=None) ->
                                           [(i, manifests[i]["version"]) for i in result["active"]],
                                           result["gameplay_active"],
                                           [(i, applied[i][0]["_tx"]) for i in result["active"]
-                                           if applied[i][0].get("_tx")])
+                                           if applied[i][0].get("_tx")], movies_out)
         result["achievement_text"] = write_achievement_text(Path(write_plan), sorted(ach.values()))
         result["texture_replace"] = write_texture_manifest(Path(write_plan), hires_rows)   # G6-P202 (D-428)
         if result["structural_active"] and result["plan"]:   # G5-P2b: arm before the launcher can start the game
@@ -7801,7 +8323,7 @@ def fnv_cached(cache: dict, data: bytes) -> str:
 def changes_game_logic(m: dict) -> bool:
     """D-224: a validated manifest that changes game logic (script constants, D-223). Decided from the override
     types parse_manifest accepted, never from the mod's own description."""
-    return any(o["type"] in ("script-constant", "macro-constant", "designer-default", "actor-position",
+    return any(o["type"] in ("script-constant", "macro-constant", "designer-default", "actor-position", "object-copy", "actor-turn",
                              "waypoint-position", "insert-graph-node", "insert-passive-lum",
                              "insert-scripted-frog", "insert-fairy-on-graph", "insert-fairy-with-terrain",
                              "insert-gensound-manager", "insert-toad-intro", "insert-toad-intro-pair",
@@ -7809,10 +8331,14 @@ def changes_game_logic(m: dict) -> bool:
                for o in m["overrides"])
 
 
-def write_plan_files(paths, out: Path, ranges, mods, gameplay=(), txs=()) -> str:
+def sound_container(path: Path) -> bool:
+    return path.name.lower() in {c.lower() for c in media.CONTAINERS} and path.parent.name.upper() == "SOUND"
+
+
+def write_plan_files(paths, out: Path, ranges, mods, gameplay=(), txs=(), movies=()) -> str:
     out.mkdir(parents=True, exist_ok=True)
     plan = out / PLAN_NAME
-    if not ranges:
+    if not ranges and not movies:
         plan.unlink(missing_ok=True)
         for f in (out / "ranges").glob("*.bin") if (out / "ranges").is_dir() else []:
             f.unlink()
@@ -7825,6 +8351,7 @@ def write_plan_files(paths, out: Path, ranges, mods, gameplay=(), txs=()) -> str
         fc = {}
     rdir = out / "ranges"
     rdir.mkdir(exist_ok=True)
+    rdir = rdir.resolve()   # once: a voice mod has thousands of ranges
     files = []
     lines = ["R3HD_MOD_PLAN 1", f"# written by tools/r3hd_mods.py at {now()}"]
     lines += [f"mod {i} {v}" for i, v in mods]
@@ -7839,7 +8366,20 @@ def write_plan_files(paths, out: Path, ranges, mods, gameplay=(), txs=()) -> str
     # `tx-file`: role, original sha256, guest size and the sha256 of what the guest reads (the original with the
     # transaction mod's ranges). Only a development runtime accepts them; any other refuses the plan as a whole.
     tx_member = {}
+    for tx in [tx for _, tx in txs if "copies" in tx]:   # G6-P301 (D-528): the three files, then the record, then `grow`
+        at = {}
+        for role in ("lvl", "ptr", "transit"):
+            path = Path(os.path.abspath(tx["files"][role]))
+            if path in files:
+                raise Refusal("STRUCTURE_CHECK", f"{path.name}: two level structure changes")
+            files.append(path)
+            at[role] = len(files) - 1
+            lines.append(f"file {path.stat().st_size} {path}")
+        lines.append(f"level-copies {at['lvl']} {at['ptr']} {at['transit']} {tx['copies']}")
+        lines += [f"grow {at[role]} {size}" for role, size in sorted(tx["guest"].items())]
     for mid, tx in txs:
+        if "copies" in tx:
+            continue
         members = []
         same_size = tx.get("same_size", ())   # G6-P1 (D-251): transit.lvl is edited in place, never grown
         for role, (p, size, orig) in sorted(tx["files"].items()):
@@ -7871,8 +8411,8 @@ def write_plan_files(paths, out: Path, ranges, mods, gameplay=(), txs=()) -> str
                 lines.append(f"tx-file {len(files) - 1} {role} {orig} {guest} {result}")
             if ends[path] > size and path in tx_member:   # G5-P1 (D-243): a development level transaction's member
                 lines.append(f"grow {len(files) - 1} {ends[path]}")
-            elif ends[path] > size:   # M36 (D-073): only a grown VS.sub reaches past its file's end
-                if path.name.lower() != "vs.sub":
+            elif ends[path] > size:   # M36 (D-073): a grown VS.sub, or (G6-P239) the sounds of replaced voice lines
+                if path.name.lower() != "vs.sub" and not sound_container(path):
                     raise Refusal("TOO_LARGE", f"{path.name}: a range past the end of the file")
                 lines.append(f"grow {len(files) - 1} {ends[path]}")
         with open(path, "rb") as f:
@@ -7885,8 +8425,13 @@ def write_plan_files(paths, out: Path, ranges, mods, gameplay=(), txs=()) -> str
             tmp = blob.with_suffix(".tmp")
             tmp.write_bytes(data)
             os.replace(tmp, blob)
-        body.append(f"range {files.index(path)} {off} {len(data)} {fnv_cached(fc, own)} {fnv_cached(fc, data)} {mid} "
-                    f"{blob.resolve()}")
+        new = sha256_bytes(data) if sound_container(path) else fnv_cached(fc, data)   # FNV-1a is slow here for MiB of sound
+        body.append(f"range {files.index(path)} {off} {len(data)} {fnv_cached(fc, own)} {new} {mid} {blob}")
+    for v in movies:   # G6-P239 (D-465): the runtime streams the installed file and checks it again
+        path = Path(os.path.abspath(v["target"]))
+        files.append(path)
+        lines.append(f"file {path.stat().st_size} {path}")
+        lines.append(f"movie {len(files) - 1} {v['file'].size} {v['sha256']} {v['mod']} {v['file'].path.resolve()}")
     # file records first (the runtime reads them before any range refers to them)
     lines = [ln for ln in lines] + body + [f"end {len(files)} {len(ranges)}", ""]
     for f in rdir.glob("*.bin"):
@@ -7894,7 +8439,7 @@ def write_plan_files(paths, out: Path, ranges, mods, gameplay=(), txs=()) -> str
             f.unlink()
     tmp = plan.with_name(f"{PLAN_NAME}.tmp-{os.getpid()}")
     tmp.write_bytes("\n".join(lines).encode("utf-8"))
-    os.replace(tmp, plan)
+    replace_file(tmp, plan)
     fc_path.write_text(json.dumps(fc))
     return str(plan)
 
@@ -7973,6 +8518,11 @@ def cmd_validate(paths, source: Path) -> dict:
     out = {"id": m["id"], "name": m["name"], "version": m["version"], "overrides": len(m["overrides"]), "files": len(files)}
     if (paths["game"] / "GAMEDATAbin").is_dir():
         out["ranges"] = len(compile_mod(m, files, paths))
+        if m["_movies"] or m["_voices"]:
+            spoken = sum(bool(v["language"]) for v in m["_voices"])
+            out.update(movies=len(m["_movies"]), voices=spoken, sounds=len(m["_voices"]) - spoken, notes=list(m["_notes"]))
+            if version_key(m["target"]["min_port_version"]) < version_key(MEDIA_PORT):
+                out["notes"].append(f"voices and movies need port version {MEDIA_PORT}: set min_port_version to it")
         if m.get("_text_packer"):
             out["text_packer"] = m["_text_packer"]
     return out
@@ -7996,17 +8546,26 @@ def cmd_import(paths, source: Path, replace=False, enable=False) -> dict:
         for rel, data in files.items():
             p = stage.joinpath(*rel.split("/"))
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(data)
+            if isinstance(data, media.MovieFile):
+                with open(p, "wb") as f:
+                    data.copy(f)
+            else:
+                p.write_bytes(data)
         rec = {"schema": 1, "id": m["id"], "version": m["version"], "imported_at": now(),
-               "source_name": source.name, "files": {r: sha256_bytes(b) for r, b in sorted(files.items())}}
+               "source_name": source.name, "files": {r: member_sha256(b) for r, b in sorted(files.items())}}
         (stage / "installed.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
         old = None
         if target.exists():
-            old = target.with_name(f".old-{m['id']}-{os.getpid()}")
+            old = next(p for p in (target.with_name(f".old-{m['id']}-{os.getpid()}{n:03d}") for n in range(1000)) if not p.exists())
             os.replace(target, old)
-        os.replace(stage, target)
+        try:
+            os.replace(stage, target)
+        except OSError:
+            if old:
+                os.replace(old, target)  # the version that was there stays
+            raise
         if old:
-            shutil.rmtree(old)
+            shutil.rmtree(old, ignore_errors=True)  # what is held open goes with a later command (`recover`)
     finally:
         if stage.exists():
             shutil.rmtree(stage)
@@ -8063,6 +8622,65 @@ def cmd_arrange(paths, items) -> dict:
     state["mods"] = [entries[m] | {"enabled": on} for m, on in wanted]
     save_state(paths, state)
     return {"order": [m for m, _ in wanted], "enabled": [m for m, on in wanted if on]}
+
+
+# G6-P282 (D-511): the mod list, which mods are on and in what order, kept in one of four places to come back to.
+# mods/sets.json holds ids only; a set never holds, installs or removes a mod.
+SET_NUMBERS = ("1", "2", "3", "4")
+
+
+def load_sets(paths) -> dict:
+    try:
+        s = json.loads((paths["mods"] / "sets.json").read_text(encoding="utf-8"))
+        assert s["schema"] == 1
+        return {n: [(m, on) for m, on in s["sets"][n] if ID_RE.match(m) and isinstance(on, bool)]
+                for n in SET_NUMBERS if n in s["sets"]}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, AssertionError, KeyError, TypeError, AttributeError):
+        raise Refusal("STATE_DAMAGED", str(paths["mods"] / "sets.json"))
+
+
+def cmd_sets(paths, action=None, number=None) -> dict:
+    """set (the kept lists) | set save N | set use N | set clear N."""
+    if (action is None) != (number is None) or (action and (action not in ("save", "use", "clear") or number not in SET_NUMBERS)):
+        raise Refusal("USAGE", "set [save|use|clear 1|2|3|4]")
+    state = load_state(paths)
+    try:
+        sets = load_sets(paths)
+    except Refusal:
+        if action not in ("save", "clear"):
+            raise
+        os.replace(paths["mods"] / "sets.json", paths["mods"] / "sets.json.damaged")  # kept beside the new one
+        sets = {}
+    entries = {e["id"]: e for e in state["mods"]}
+    if action == "use":
+        if number not in sets:
+            raise Refusal("NO_SET", number)
+        kept = [(m, on) for m, on in sets[number] if m in entries]
+        named = {m for m, _ in kept}  # a mod installed since goes to the end, off
+        state["mods"] = [entries[m] | {"enabled": on} for m, on in kept] + \
+                        [e | {"enabled": False} for e in state["mods"] if e["id"] not in named]
+        save_state(paths, state)
+    elif action:
+        if action == "save":
+            sets[number] = [(e["id"], e["enabled"]) for e in state["mods"]]
+        else:
+            sets.pop(number, None)
+        paths["mods"].mkdir(parents=True, exist_ok=True)
+        tmp = paths["mods"] / f"sets.json.tmp-{os.getpid()}"
+        tmp.write_text(json.dumps({"schema": 1, "sets": sets}, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, paths["mods"] / "sets.json")
+
+    def name(m):
+        try:
+            return str(json.loads((installed_dir(paths, m) / "mod.json").read_text(encoding="utf-8"))["name"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return m
+    now = [(e["id"], e["enabled"]) for e in state["mods"]]
+    return {"sets": [{"number": n, "on": [name(m) for m, on in v if on and m in entries],
+                      "missing": [m for m, on in v if on and m not in entries], "current": v == now}
+                     for n, v in sorted(sets.items())]}
 
 
 def cmd_remove(paths, mod_id) -> dict:
@@ -8158,15 +8776,15 @@ def cmd_script_info(paths, level: str, behavior=None) -> dict:
     return {"level": level, "behaviors": rows, "note": "game-derived: keep it private"}
 
 
-def cmd_texture_info(paths, entry: str) -> dict:
-    hits = resolve_texture(paths["game"], {"entry": entry, "bundles": "all"})
+def cmd_texture_info(paths, entry: str, bundles="all") -> dict:
+    hits = resolve_texture(paths["game"], {"entry": entry, "bundles": bundles})
     return {"entry": entry, "bundles": [{"bundle": h[0].relative_to(paths["game"]).with_suffix("").as_posix(),
                                          "width": h[2], "height": h[3], "format": h[4], "base": h[1][1],
                                          "mips": h[1][3]} for h in hits]}
 
 
-def cmd_texture_export(paths, entry: str, out: Path) -> dict:
-    bhf, e, w, h, fmt = resolve_texture(paths["game"], {"entry": entry, "bundles": "all"})[0]
+def cmd_texture_export(paths, entry: str, out: Path, bundles="all") -> dict:
+    bhf, e, w, h, fmt = resolve_texture(paths["game"], {"entry": entry, "bundles": bundles})[0]
     with open(bhf.with_suffix(".btf"), "rb") as f:
         f.seek(e[2])
         raw = swap16(f.read(e[1]))
@@ -8195,6 +8813,40 @@ def selftest() -> int:
         except Refusal as x:
             return x.code == code or x.code
         return False
+
+    # D-476: every problem of a manifest at once, with the cause an author can act on
+    def said(manifest, files=None):
+        try:
+            parse_manifest({"mod.json": manifest if isinstance(manifest, bytes) else json.dumps(manifest).encode(), **(files or {})})
+        except Refusal as x:
+            return f"{x.code}: {x.detail}"
+        return "accepted"
+    base = {"format": FORMAT, "id": "a.b", "name": "n", "version": "1.0.0", "overrides": [],
+            "target": {"title_id": TITLE_ID, "releases": ["r"], "min_port_version": "0.0.1"}}
+    good = {"type": "texture", "entry": "menu\\a.dds", "image": "a.png"}
+    pics = {"a.png": b""}
+    t = said({**base, "overrides": [{**good, "image": "b.png"}, good, {"type": "nothing"}]}, pics)
+    check("problems: all are listed, the first one's code stays", t.startswith("BAD_MANIFEST: 2 problems: (1) overrides[0]")
+          and "(2) overrides[2]" in t and "[UNSUPPORTED]" in t, t)
+    t = said({**base, "overrides": [{**good, "image": "b.png"}, good]}, pics)
+    check("problems: a single one reads as before", t == "BAD_MANIFEST: overrides[0]: 'image' must name a .png file of the package", t)
+    t = said({**base, "overrides": [{**good, "image": "b.png"}] * 30}, pics)
+    check("problems: a long list is cut", "30 problems" in t and "(8)" in t and "(9)" not in t and t.endswith("and 22 more"), t)
+    t = said({**base, "overrides": [{"type": "texture", "entry": "menu\\a.dds", "imgae": "a.png"}]}, pics)
+    check("problems: a misspelled key names the likely one", "'imgae' (did you mean 'image'?)" in t, t)
+    t = said({**base, "overides": [good]}, pics)
+    check("problems: a misspelled top key too", "'overides' (did you mean 'overrides'?)" in t, t)
+    for what, key, value, words in (("empty", "description", "", "is empty (leave the key out instead)"), ("long", "name", "x" * 81, "has 81"),
+                                    ("a number", "name", 5, "is not a text"), ("a control character", "name", "a\x01", "control character")):
+        t = said({**base, key: value, "overrides": [good]}, pics)
+        check(f"problems: a text that is {what} says so", words in t and f"'{key}'" in t, t)
+    for what, raw, words in ((
+            "a single backslash", b'{\n "entry": "menu\\mnu.dds"}', ("line 2", "backslash twice")), (
+            "a trailing comma", b'{"a": 1,\n}', ("comma",)), ("a missing comma", b'{"a": 1\n "b": 2}', ("line 2", "comma is missing")), (
+            "typographic quotes", '{\u201ca\u201d: 1}'.encode(), ("straight quotes",)), ("a comment", b'{"a": 1} // x', ("no comments",)), (
+            "an early end", b'{"a": [1', ("ends too early",)), ("another encoding", b'{"a":\n"\xe9"}', ("line 2 is not UTF-8",))):
+        t = said(raw)
+        check(f"mod.json with {what}: the line and the cause", t.startswith("BAD_MANIFEST: mod.json is not JSON") and all(w in t for w in words), t)
 
     # layout against the four sizes verified on the real data (M26 table and M33 bundle headers)
     l512 = layout(512, 512, "DXT5")
@@ -8342,9 +8994,18 @@ def selftest() -> int:
         b = mk("b", manifest("test.b", [dict(text_ov, text="Ayarlar")]))
         cmd_import(paths, b, enable=True)
         res = resolve_all(paths)
+        import subprocess
         rb = next(x for x in res["mods"] if x["id"] == "test.b")
+        ra0 = next(x for x in res["mods"] if x["id"] == "test.a")
         check("priority: the first mod wins an overlap, the second is reported as shadowed",
               rb["state"] == "active" and rb["ranges"] == 0 and rb["shadowed"], rb)
+        rows = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "list", "--rows", "--mods-root",
+                               str(paths["mods"]), "--cache", str(paths["cache"]), "--game-dir", str(game)],
+                              capture_output=True, text=True, encoding="utf-8")
+        cells = next((x.split("\t") for x in rows.stdout.splitlines() if x.startswith("MOD\ttest.b\t")), [])
+        check("priority: --rows tells the launcher what is covered, and by which mod's name (15th column)",
+              len(cells) == 15 and cells[14] == rb["shadowed"][0].replace("(by test.a)", f"({ra0['name']})")
+              and ra0["name"] in cells[14], (cells, rb["shadowed"], rows.stderr[-300:]))
         cmd_move(paths, "test.b", "top")
         res = resolve_all(paths)
         ra = next(x for x in res["mods"] if x["id"] == "test.a")
@@ -8461,6 +9122,47 @@ def selftest() -> int:
         check("recover: an interrupted replace gets its folder back; staging and half-removed folders go",
               (inst / "test.b").is_dir() and not (paths["mods"] / ".staging-999998").exists()
               and not (inst / ".removing-x-999997").exists() and len(done) == 3, done)
+        # G6-P259: an update that fails between the two renames, and leftovers that another program holds open
+        before = {q.name: q.read_bytes() for q in (inst / "test.b").iterdir() if q.is_file()}
+        package, real_replace, real_rmtree = paths["mods"].parent / "again-b", os.replace, shutil.rmtree
+        shutil.copytree(inst / "test.b", package)
+        (package / "installed.json").unlink()
+
+        def held(src, dst):
+            if Path(src).name.startswith(".staging-"):
+                raise PermissionError(13, "held by another program")
+            real_replace(src, dst)
+
+        def locked(q, *a, **k):
+            if Path(q).name.startswith((".old-", ".removing-")):
+                if k.get("ignore_errors"):
+                    return
+                raise PermissionError(13, "held by another program")
+            real_rmtree(q, *a, **k)
+        os.replace = held
+        try:
+            failed = False
+            try:
+                cmd_import(paths, package, replace=True)
+            except OSError:
+                failed = True
+        finally:
+            os.replace = real_replace
+        check("update: when the new folder cannot take its place, the old version is back at once and nothing is left over",
+              failed and (inst / "test.b").is_dir() and {q.name: q.read_bytes() for q in (inst / "test.b").iterdir() if q.is_file()} == before
+              and not list(inst.glob(".old-*")) and not list(paths["mods"].glob(".staging-*")))
+        shutil.rmtree = locked
+        try:
+            try:
+                got = cmd_import(paths, package, replace=True)["replaced"]
+                again = recover(paths) == [] and cmd_import(paths, package, replace=True)["replaced"]
+            except OSError as e:
+                got = again = repr(e)
+        finally:
+            shutil.rmtree = real_rmtree
+        check("update: a held leftover of the old version fails neither the update nor the next command",
+              got is True and again is True and (inst / "test.b").is_dir(), (got, again))
+        check("update: the leftover goes with a later command", recover(paths) != [] and not list(inst.glob(".old-*")))
         saved_limit = globals()["PLAN_MAX_RANGES"]
         globals()["PLAN_MAX_RANGES"] = 1
         try:
@@ -8480,6 +9182,7 @@ def selftest() -> int:
         FONT.update(saved_font)
     selftest_m35(check, refused)
     selftest_m38(check, refused)
+    selftest_media(check, refused)
     selftest_actor_primitives(check, refused)
     selftest_script(check, refused)
     selftest_macro(check, refused)
@@ -9476,6 +10179,36 @@ def selftest_placement(check, refused):
                  "position": [19.1, -13.5, -34.5]}
             o.update(kw)
             return o
+        # D-483: only the measured actor of exactly the measured level file is released from that rule
+        global PLACEMENT_EVIDENCE
+        shipped, PLACEMENT_EVIDENCE = PLACEMENT_EVIDENCE, td / "evidence.json"
+        try:
+            pset = sha256_bytes((game / "GAMEDATAbin" / "pset" / "pset.lvl").read_bytes())
+            good = {"format": PLACEMENT_EVIDENCE_FORMAT, "files": {"pset": pset}, "levels": {"pset": {model_ref(bA): "ko"}}}
+            for label, d, want in (
+                    ("kept its place: movable; the next, which did not: not", good, [True, False]),
+                    ("moved by itself afterwards: movable", {**good, "levels": {"pset": {model_ref(bA): "-m"}}}, [False, True]),
+                    ("another level file", {**good, "files": {"pset": "0" * 64}}, [False, False]),
+                    ("another model", {**good, "levels": {"pset": {model_ref("x"): "kk"}}}, [False, False]),
+                    ("another format", {**good, "format": "r3hd-editor-levels-v2"}, [False, False]),
+                    ("damaged entries", {**good, "levels": {"pset": {model_ref(bA): 7}}}, [False, False]),
+                    ("no list", [], [False, False])):
+                PLACEMENT_EVIDENCE.write_text(json.dumps(d), encoding="utf-8")
+                got = ["cannot_change" not in r for r in
+                       placement_rows(read_script_index(game, "pset"), read_script_index(game, "pset")["placements"][bA], bA)]
+                done = []
+                for n in (0, 1):
+                    try:
+                        done.append(len(compile_actor_positions([ov(level="pset", instance=n, matrix_sha256=(h0, h1)[n])],
+                                                                paths)) == 2)
+                    except Refusal as x:
+                        done.append(x.code != "UNSUPPORTED")
+                check(f"placement evidence (D-483): {label}", got == want and done == want, (got, done))
+            PLACEMENT_EVIDENCE.unlink()
+            check("placement evidence (D-483): without the file every such actor is refused",
+                  not kept_new_place(read_script_index(game, "pset"), bA, 0))
+        finally:
+            PLACEMENT_EVIDENCE = shipped
         rs = compile_actor_positions([ov()], paths)
         be = struct.pack(">3f", 19.1, -13.5, -34.5)
         check("placement: the translation in the matrix (big-endian) and its snapshot (word-swapped), 12 bytes each",
@@ -9503,6 +10236,32 @@ def selftest_placement(check, refused):
                                ("fix.lvl", ov(level="fix"), "UNSUPPORTED")):
             got = refused(lambda o=o: compile_actor_positions([o], paths), code)
             check(f"placement compile: refused: {label}", got is True, got)
+        def turn(**kw):   # G6-P302 (D-529)
+            o = {k: v for k, v in ov(type="actor-turn", degrees=90).items() if k != "position"}
+            o.update(kw)
+            return o
+        rs = compile_actor_turns([turn()], paths)
+        new = bytearray(ix["data"])
+        for _, off, d, _ in rs:
+            new[off:off + len(d)] = d
+        m9 = struct.unpack_from(">16f", ix["data"], 0x904)
+        t9 = struct.unpack_from(">16f", new, 0x904)
+        check("turn: a quarter turn to the left: x becomes y, y becomes -x, for each axis; the matrix is of the turned type",
+              struct.unpack_from(">I", new, 0x900)[0] == 5 and all(abs(t9[k] + m9[k + 1]) < 1e-6 and abs(t9[k + 1] - m9[k]) < 1e-6
+                                                                   and t9[k + 2] == m9[k + 2] for k in (0, 4, 8)), t9)
+        check("turn: the place, the scale and everything else stay; the snapshot holds the same with swapped words",
+              t9[12:] == m9[12:] and new[0x1400:0x1454] == b"".join(new[0x900 + k:0x904 + k][::-1] for k in range(0, 84, 4))
+              and sum(a != b for a, b in zip(new, ix["data"])) <= 80)
+        both = {off + k for _, off, d, _ in rs for k in range(len(d))} & {off + k for _, off, d, _ in compile_actor_positions([ov()], paths) for k in range(len(d))}
+        check("turn: it can stand beside a new place of the same actor", not both)
+        for label, fn, code in (("a changed matrix", lambda: compile_actor_turns([turn(matrix_sha256="0" * 64)], paths), "TARGET_CHANGED"),
+                                ("an identity matrix (type 1)", lambda: compile_actor_turns([turn(level="pid")], paths), "UNSUPPORTED"),
+                                ("no turn at all", lambda: parse_actor_turn(turn(degrees=0), "o"), "BAD_MANIFEST"),
+                                ("more than half a turn", lambda: parse_actor_turn(turn(degrees=181), "o"), "BAD_MANIFEST"),
+                                ("a NaN", lambda: parse_actor_turn(turn(degrees=float("nan")), "o"), "BAD_MANIFEST"),
+                                ("a place in it", lambda: parse_actor_turn({**turn(), "position": [0.0, 0.0, 0.0]}, "o"), "BAD_MANIFEST")):
+            got = refused(fn, code)
+            check(f"turn: refused: {label}", got is True, got)
         for label, o, code in (("an unknown key", ov(extra=1), "BAD_MANIFEST"),
                                ("a missing key", {k: v for k, v in ov().items() if k != "instance"}, "BAD_MANIFEST"),
                                ("fix.lvl", ov(level="fix"), "UNSUPPORTED"),
@@ -9869,8 +10628,8 @@ def selftest_script(check, refused):
                               capture_output=True, text=True, encoding="utf-8")
         mod_rows = {r.split("\t")[1]: r.split("\t") for r in rows.stdout.splitlines() if r.startswith("MOD\t")}
         check("D-224: --rows gives the launcher a 12th column: 1 for both script mods (applied or not)",
-              rows.returncode == 0 and len(mod_rows) == 2 and all(len(r) == 14 and r[11] == "1" and r[12] == "0"
-                                                                    for r in mod_rows.values()),   # G6-P203: 13, 14
+              rows.returncode == 0 and len(mod_rows) == 2 and all(len(r) == 15 and r[11] == "1" and r[12] == "0"
+                                                                    for r in mod_rows.values()),   # G6-P203: 13, 14; G6-P254: 15
               rows.stdout[-400:] + rows.stderr[-400:])
         cmd_move(paths, "t.high", "bottom")
         res = resolve_all(paths)
@@ -10221,6 +10980,28 @@ def selftest_m35(check, refused):
         tr = compile_subtitles([ov("vs.en.9.0", "Şimdi!")], paths, frozenset("ğĞşŞıİ"), None)[0]
         check("subtitle: a Turkish letter with its glyph encodes to Windows-1254",
               parse_vs_sub(data[:tr[1]] + tr[2])["strings"][3] == b"\xdeimdi!")
+        # G6-P259: times, added and removed lines; the table is rebuilt from the file's start.
+        def table(*os_):
+            (_, o_, n_, _), = compile_subtitles(list(os_), paths, frozenset(), None)
+            b = data[:o_] + n_
+            return o_, b, parse_vs_sub(b)
+        def add(movie, a, b, text):
+            return {"type": "subtitle-line", "movie": movie, "language": "en", "start_ms": a, "end_ms": b, "text": text}
+        drop = {"type": "subtitle-remove", "id": "vs.en.3.0", "source_sha256": sub_hash(sub, 0)}
+        at, b1, t1 = table(dict(ov("vs.en.3.1", "Mind the gap!"), start_ms=2100, end_ms=2600))
+        check("subtitle: a line's new times change its eight bytes and nothing else",
+              at == 0 and len(b1) == len(data) and t1["cues"][1][2:4] == (2100, 2600)
+              and [i for i, (x, y) in enumerate(zip(data, b1)) if x != y and not 30 <= i < 38] == [])
+        at, b2, t2 = table(drop, add("intro", 100, 900, "Once"), add("kna60", 0, 50, "x"))
+        check("subtitle: a removed line is gone, added ones follow under their movie's number, the others are unchanged",
+              at == 0 and list(t2["ids"]) == ["vs.en.3.0", "vs.fr.3.0", "vs.en.9.0", "vs.en.48.0", "vs.en.8.0"]
+              and t2["strings"] == [b"Mind the gap!", b"Bonjour.", b"Off we go.", b"Once", b"x"] and t2["cues"][3][:4] == ("en", 48, 100, 900))
+        check("subtitle: the movies' numbers are the seven the game's table has",
+              {n: sub_movie(n) for n in ("menu10", "menu20", "menu30", "outro", "swamp51", "kna60", "fact22", "intro")}
+              == {"menu10": 42, "menu20": 35, "menu30": 28, "outro": 19, "swamp51": 40, "kna60": 8, "fact22": 32, "intro": 48})
+        check("subtitle: lines at the same time are refused, lines that touch are not",
+              refused(lambda: table(dict(ov("vs.en.3.1", "x"), start_ms=1999, end_ms=2600)), "SUBTITLE_OVERLAP") is True
+              and table(dict(ov("vs.en.3.1", "x"), start_ms=2000, end_ms=2600))[2]["cues"][1][2] == 2000)
         # M36: a longer total grows the file (the bytes past its end are the plan's), refused on an older port.
         (gp, goff, gnew, gwhat), = compile_subtitles([ov("vs.en.3.0", "Merhaba, nasılsın bakalım?")], paths,
                                                      frozenset("ğĞşŞıİ"), None)
@@ -10270,15 +11051,36 @@ def selftest_m35(check, refused):
         check("subtitle: a Turkish letter without its glyph is refused",
               refused(lambda: compile_subtitles([ov("vs.en.3.0", "Şu")], paths, frozenset(), None),
                       "TEXT_GLYPH_MISSING") is True)
+        # G6-P259 (D-484): several mods, one file.
+        a, b = {}, {}
+        compile_subtitles([ov("vs.en.3.0", "Upper."), {"type": "subtitle-line", "movie": "intro", "language": "en", "start_ms": 1, "end_ms": 9, "text": "New."}],
+                          paths, frozenset(), None, a)
+        compile_subtitles([ov("vs.en.3.1", "Lower."), ov("vs.fr.3.0", "Bas."), ov("vs.en.9.0", "Go.")], paths, frozenset(), None, b)
+        row, count, shadowed = merge_subtitles(["x.up", "x.off", "x.low"], {"x.low": ({"_subs": b}, []), "x.up": ({"_subs": a}, [])}, paths)
+        t3 = parse_vs_sub(data[:row[1]] + row[2])
+        check("subtitle: two mods are put together by movie and language; the upper one's lines win whole",
+              t3["strings"] == [b"Upper.", b"Mind the gap!", b"Bas.", b"Go.", b"New."] and count == {"x.up": 2, "x.low": 2}
+              and shadowed == {"x.low": ["subtitles of movie 3, en (by x.up)"]}, (t3["strings"], count, shadowed))
+        check("subtitle: without any subtitle mod there is no range", merge_subtitles(["x"], {"x": ({}, [])}, paths) == (None, {}, {}))
     base = {"format": 1, "id": "x.sub", "name": "x", "version": "1.0.0",
             "target": {"title_id": TITLE_ID, "releases": ["r"], "min_port_version": "0.35.0"}}
     good = {"type": "subtitle", "id": "vs.en.3.0", "source_sha256": "a" * 64, "text": "Merhaba."}
-    for label, o in (("a timing field", dict(good, start_ms=5)), ("a malformed id", dict(good, id="vs.en.3")),
+    line = {"type": "subtitle-line", "movie": "intro", "language": "en", "start_ms": 5, "end_ms": 900, "text": "Once"}
+    drop = {k: good[k] for k in ("id", "source_sha256")} | {"type": "subtitle-remove"}
+    for label, o in (("half a time", dict(good, start_ms=5)), ("a time that is no whole number", dict(good, start_ms=5.0, end_ms=9)),
+                     ("an end before the start", dict(line, end_ms=5)), ("a time past an hour", dict(line, end_ms=3_600_001)),
+                     ("a line for a movie that shows none", dict(line, movie="ubi")), ("a line in an unknown language", dict(line, language="tr")),
+                     ("a removal with a text", dict(drop, text="x")), ("a removal without a hash", dict(drop, source_sha256="")),
+                     ("a line with a hash", dict(line, source_sha256="a" * 64)), ("a malformed id", dict(good, id="vs.en.3")),
                      ("an empty text", dict(good, text="")), ("a short hash", dict(good, source_sha256="ab"))):
         check(f"subtitle manifest: refused: {label}", refused(
             lambda o=o: parse_manifest({"mod.json": json.dumps(dict(base, overrides=[o])).encode()}), "BAD_MANIFEST") is True)
     check("subtitle manifest: the same id twice is refused", refused(
         lambda: parse_manifest({"mod.json": json.dumps(dict(base, overrides=[good, good])).encode()}), "BAD_MANIFEST") is True)
+    check("subtitle manifest: a line changed and removed at once is refused; new times, a new line and a removal parse",
+          refused(lambda: parse_manifest({"mod.json": json.dumps(dict(base, overrides=[good, drop])).encode()}), "BAD_MANIFEST") is True
+          and len(parse_manifest({"mod.json": json.dumps(dict(base, overrides=[dict(good, start_ms=0, end_ms=1), line, line,
+                                                                               dict(drop, id="vs.en.3.1")])).encode()})["overrides"]) == 4)
     check("subtitle manifest: a valid override parses",
           parse_manifest({"mod.json": json.dumps(dict(base, overrides=[good])).encode()})["overrides"][0]["id"] == "vs.en.3.0")
 
@@ -10353,6 +11155,119 @@ def selftest_actor_primitives(check, refused):
         check(f"actor_copy: {name} refuses",
               refused(lambda: actor_copy(bytearray(lvl) + bytearray(0x40), bytes(lvl), src, 0x40, 0x100, sgx, cmx,
                                          kd, fail), "STRUCTURE_CHECK") is True)
+
+
+def selftest_media(check, refused):
+    """G6-P239 (D-465): movies and voice lines from folder and zip, priority, plan records, damaged files. Synthetic."""
+    M = media
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        game = td / "game"
+        snd = game / M.SOUND_DIR
+        snd.mkdir(parents=True)
+        (game / "Videos").mkdir()
+        old = M.make_movie(frames=6)
+        for n in ("ubi", "kna60"):
+            (game / "Videos" / f"{n}.bik").write_bytes(old)
+        (snd / "Stream.h00").write_bytes(bytes(range(256)) * 16)
+        rec = lambda off: M.make_wave_record(off, 512, 9984, 22050, ((50, b"A"), (9000, b"1")), b"STREAM.H00")  # noqa: E731
+        lines = [(b"VD_ONE", {"en": rec(0), "fr": rec(512)}), (b"VD_TWO", {"en": rec(1024)})]
+        (snd / "lvl_a.hxx").write_bytes(M.make_bank(lines))
+        (snd / "lvl_b.hxx").write_bytes(M.make_bank(lines[:1]))
+        before = {p: sha256_bytes(p.read_bytes()) for p in game.rglob("*") if p.is_file()}
+        paths = {"game": game, "mods": td / "mods", "cache": td / "cache", "home": None}
+        release = release_ids(paths)[0]
+        new, wav, wav2 = M.make_movie(frames=9), M.make_wav(3000), M.make_wav(1500, rate=16000, value=0x1122)
+
+        def pack(mid, ovs, files, as_zip=False):
+            doc = {"format": 1, "id": mid, "name": mid, "version": "1.0.0", "overrides": ovs,
+                   "target": {"title_id": TITLE_ID, "releases": [release], "min_port_version": "0.33.0"}}
+            files = dict(files, **{"mod.json": json.dumps(doc).encode()})
+            if as_zip:
+                with zipfile.ZipFile(td / f"{mid}.zip", "w") as z:
+                    for r, b in files.items():
+                        z.writestr(r, b)
+                return td / f"{mid}.zip"
+            for r, b in files.items():
+                p = td / mid / r
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b)
+            return td / mid
+
+        mv = {"type": "movie", "name": "ubi", "video": "m/ubi.bik"}
+        vo = {"type": "voice", "line": "VD_ONE", "language": "en", "sound": "v/one.wav"}
+        a = pack("x.dub", [mv, vo, dict(vo, line="VD_TWO", sound="v/two.wav")],
+                 {"m/ubi.bik": new, "v/one.wav": wav, "v/two.wav": wav2}, as_zip=True)
+        b = pack("x.other", [mv, vo, dict(vo, language="fr")], {"m/ubi.bik": old, "v/one.wav": wav2})
+        v = cmd_validate(paths, a)
+        check("media: a zip with a movie and two lines is valid", (v["movies"], v["voices"], len(v["notes"])) == (1, 2, 1) and MEDIA_PORT in v["notes"][0], v)
+        cmd_import(paths, a, enable=True)
+        cmd_import(paths, b, enable=True)
+        inst = paths["mods"] / "installed" / "x.dub"
+        check("media: import streams the movie", (inst / "m" / "ubi.bik").read_bytes() == new)
+        out = td / "plan"
+        r = resolve_all(paths, out)
+        one, two = r["mods"]
+        check("media: the first mod wins, the second keeps its own line",
+              (one["movies"], one["voices"], two["movies"], two["voices"]) == (1, 2, 0, 1)
+              and two["shadowed"] == ["ubi (by x.dub)", "VD_ONE.en (by x.dub)"], r["mods"])
+        plan = (out / PLAN_NAME).read_text(encoding="utf-8").splitlines()
+        grow = [ln.split() for ln in plan if ln.startswith("grow ")]
+        movie = [ln for ln in plan if ln.startswith("movie ")]
+        rng = [ln.split() for ln in plan if ln.startswith("range ")]
+        # 6,000 bytes, 3,000 and 3,000 bytes of sound, each padded to 2,048
+        check("media: plan records (grown container, streamed movie, sounds by SHA-256, records by FNV-1a)",
+              len(grow) == 1 and grow[0][2] == str(4096 + 6144 + 4096 + 4096) and len(movie) == 1
+              and movie[0].split()[2:5] == [str(len(new)), sha256_bytes(new), "x.dub"]
+              and sorted(len(x[5]) for x in rng) == [16] * 5 + [64] * 3
+              and not r["gameplay_active"] and plan[-1] == f"end {sum(ln.startswith('file ') for ln in plan)} 8", plan)
+        view = {}
+        for x in rng:   # what the title reads: the records point at the sounds
+            f = [ln for ln in plan if ln.startswith("file ")][int(x[1])].split(" ", 2)[2]
+            d = view.setdefault(Path(f).name, bytearray(Path(f).read_bytes()))
+            d += bytes(max(0, int(x[2]) + int(x[3]) - len(d)))
+            d[int(x[2]):int(x[2]) + int(x[3])] = Path(" ".join(x[7:])).read_bytes()
+        (td / "v").mkdir()
+        same = td / "v" / M.SOUND_DIR
+        same.mkdir(parents=True)
+        for n in ("lvl_a.hxx", "lvl_b.hxx"):
+            (same / n).write_bytes(view[n])
+        idx = M.voice_index(td / "v")
+        heard = {k: [M.wave_record(x[2]) for x in rs] for k, rs in idx.items()}
+        sound = lambda w: bytes(view["Stream.h00"][w["offset"]:w["offset"] + w["size"]])  # noqa: E731
+        check("media: every bank record of a line points at its new sound",
+              all(sound(w) == M.read_wav(wav)["pcm"] and w["rate"] == 22050 for w in heard["VD_ONE", "en"])
+              and len(heard["VD_ONE", "en"]) == 2 and sound(heard["VD_ONE", "fr"][0]) == M.read_wav(wav2)["pcm"]
+              and sound(heard["VD_TWO", "en"][0]) == M.read_wav(wav2)["pcm"], heard)
+        check("media: the game's own sound bytes stay", bytes(view["Stream.h00"][:4096]) == bytes(range(256)) * 16)
+        cmd_set(paths, "x.dub", False)
+        r = resolve_all(paths, out)
+        check("media: without the first mod the second one applies", (r["mods"][1]["movies"], r["mods"][1]["voices"]) == (1, 2))
+        cmd_set(paths, "x.other", False)
+        check("media: no enabled mod, no plan", resolve_all(paths, out)["plan"] == "" and not (out / PLAN_NAME).exists())
+        only = pack("x.film", [mv], {"m/ubi.bik": new})
+        cmd_import(paths, only, enable=True)
+        r = resolve_all(paths, out)
+        check("media: a movie alone makes a plan", r["plan"] and (out / PLAN_NAME).read_text(encoding="utf-8").splitlines()[-1] == "end 1 0")
+        film = paths["mods"] / "installed" / "x.film" / "m" / "ubi.bik"
+        film.write_bytes(new[:-1] + b"\0")
+        check("media: a changed installed movie is noticed", resolve_all(paths, out)["mods"][2].get("code") == "DAMAGED")
+        for what, ovs, files, code in (
+                ("an unknown movie", [dict(mv, name="credits")], {"m/ubi.bik": new}, "BAD_MANIFEST"),
+                ("a movie that is no movie", [mv], {"m/ubi.bik": b"BIKi" + bytes(400)}, "BAD_MOVIE"),
+                ("a movie of another shape", [mv], {"m/ubi.bik": M.make_movie(width=640, height=480)}, "BAD_MOVIE"),
+                ("an unused movie", [vo], {"m/ubi.bik": new, "v/one.wav": wav}, "BAD_MANIFEST"),
+                ("an unused sound", [mv], {"m/ubi.bik": new, "v/one.wav": wav}, "BAD_MANIFEST"),
+                ("the same line twice", [vo, vo], {"v/one.wav": wav}, "BAD_MANIFEST"),
+                ("an unknown line", [dict(vo, line="VD_NONE")], {"v/one.wav": wav}, "TARGET_CHANGED"),
+                ("a line the language lacks", [dict(vo, line="VD_TWO", language="de")], {"v/one.wav": wav}, "TARGET_CHANGED"),
+                ("an unknown language", [dict(vo, language="pl")], {"v/one.wav": wav}, "BAD_MANIFEST"),
+                ("a stereo sound", [vo], {"v/one.wav": M.make_wav(channels=2)}, "BAD_SOUND"),
+                ("a size in the manifest", [dict(vo, size=5)], {"v/one.wav": wav}, "BAD_MANIFEST")):
+            src = pack("x.bad", ovs, files, as_zip=True)
+            check(f"media: refused: {what}", refused(lambda: cmd_import(paths, src), code) is True,
+                  refused(lambda: cmd_import(paths, src), code))
+        check("media: no game file changed", {p: sha256_bytes(p.read_bytes()) for p in game.rglob("*") if p.is_file()} == before)
 
 
 def selftest_m38(check, refused):
@@ -10484,7 +11399,7 @@ def selftest_m38(check, refused):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["validate", "import", "list", "enable", "disable", "remove", "move", "arrange", "plan",
+    ap.add_argument("cmd", choices=["validate", "import", "list", "enable", "disable", "remove", "move", "arrange", "set", "plan",
                                     "text-find", "texture-info", "texture-export", "script-info", "selftest",
                                     "structural-end", "structural-recovery", "terrain-patch", "level-patch"])
     ap.add_argument("args", nargs="*")
@@ -10513,7 +11428,7 @@ def main() -> int:
         return selftest()
     paths = resolve_paths(a)
     need = {"validate": 1, "import": 1, "list": 0, "enable": 1, "disable": 1, "remove": 1, "move": 2, "plan": 0,
-            "arrange": len(a.args),
+            "arrange": len(a.args), "set": 2 if a.args else 0,
             "text-find": 1, "texture-info": 1, "texture-export": 2, "script-info": 1, "structural-end": 0,
             "structural-recovery": None, "terrain-patch": 1, "level-patch": 1}[a.cmd]
     try:
@@ -10541,7 +11456,9 @@ def main() -> int:
                 raise Refusal("USAGE", "move ID up|down|top|bottom")
             r = cmd_move(paths, a.args[0], a.args[1])
         elif a.cmd == "arrange":
-            r = cmd_arrange(paths, a.args)
+            r = {**cmd_arrange(paths, a.args), **resolve_all(paths)}  # in this order: the list as it is now
+        elif a.cmd == "set":
+            r = cmd_sets(paths, *a.args)
         elif a.cmd == "plan":
             r = resolve_all(paths, write_plan=a.out or paths["cache"], session=a.session)
         elif a.cmd == "structural-end":   # G5-P2b
@@ -10590,13 +11507,28 @@ def main() -> int:
         lines = ["R3HD_MODS_ROWS\t1", "\t".join(["RESULT", r["result"], cell(r.get("code")),
                                                   cell(r.get("detail") if code else r.get("id", "")),
                                                   cell(r.get("advice"))])]
+        names = {m["id"]: m["name"] for m in r.get("mods", [])} if code == 0 else {}
+
+        def covered(m):   # G6-P254: what a mod above this one replaces, and that mod's name
+            return " | ".join(re.sub(r"\(by ([^()]+)\)$", lambda x: f"({names.get(x[1]) or x[1]})", s)
+                              for s in m.get("shadowed", [])[:20])
         for m in r.get("mods", []) if code == 0 else []:
             lines.append("\t".join(["MOD", cell(m["id"]), "1" if m["enabled"] else "0", cell(m["state"]), cell(m["name"]),
                                     cell(m["version"]), cell(m.get("code")), cell(m.get("detail")),
                                     cell(m.get("description")), str(m.get("ranges", 0)), str(len(m.get("shadowed", []))),
                                     "1" if m.get("gameplay") else "0",   # D-224: changes game logic
                                     str(m.get("hires", 0)),   # G6-P203 (D-429): larger textures, and their notes
-                                    cell(" | ".join(m.get("hires_notes", [])[:20]))]))
+                                    cell(" | ".join(m.get("hires_notes", [])[:20])), cell(covered(m))]))
+        if code == 0 and a.cmd in ("list", "arrange"):   # G6-P282: the kept lists, for the game's own page
+            try:
+                kept = load_sets(paths)
+            except Refusal:
+                kept = {}
+            for n, items in sorted(kept.items()):
+                lines.append("\t".join(["KEPT", n, cell(", ".join(names[m] for m, on in items if on and m in names)),
+                                        *(f"{m}={'on' if on else 'off'}" for m, on in items if m in names)]))
+        for s in r.get("sets", []) if code == 0 else []:   # G6-P282
+            lines.append("\t".join(["SET", s["number"], cell(", ".join(s["on"])), str(len(s["missing"])), "1" if s["current"] else "0"]))
         lines.append("END")
         sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8"))
     elif a.json:

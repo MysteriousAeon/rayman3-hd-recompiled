@@ -51,6 +51,9 @@ set "R3HD_J6=6"
 if defined R3HD_JOBS set "R3HD_J4=%R3HD_JOBS%"
 if defined R3HD_JOBS set "R3HD_J6=%R3HD_JOBS%"
 set "PATH=%R3HD_LLVM_BIN%;%PATH%"
+rem G6-P251 (D-473): enough free disk space for the whole build, or no build at all.
+python tools\r3hd_disk_preflight.py selftest || exit /b 1
+python tools\r3hd_disk_preflight.py windows-build || exit /b 4
 python tools\m2_runtime_patch.py || exit /b 1
 python tools\m3_runtime_patch.py || exit /b 1
 python tools\m4_runtime_patch.py || exit /b 1
@@ -90,6 +93,8 @@ python tools\r3hd_mouse_patch.py || exit /b 1
 rem G6-P205 (D-432): controller stick deadzones and camera sensitivity (after the mouse: it reads its gameplay facts).
 python tools\r3hd_padtune_patch.py || exit /b 1
 python tools\r3hd_pcset_patch.py || exit /b 1
+rem Linux only (exception_handler_posix.cpp): a crash that nobody answers for ends the program instead of freezing it (E-781).
+python tools\r3hd_posix_crash_patch.py || exit /b 1
 python tools\r3hd_thread_teardown_patch.py || exit /b 1
 python tools\r3hd_vulkan_parity_patch.py || exit /b 1
 python tools\r3hd_xex_case_patch.py || exit /b 1
@@ -137,6 +142,20 @@ rem The emulated D3D12 renderer on Qualcomm Adreno: vertex fetch through an R32_
 python tools\r3hd_adreno_patch.py || exit /b 1
 rem G6-P221 (D-450): settings that change while the game runs (installs r3hd_live.h for the consumers above).
 python tools\g6p221_live_settings_patch.py || exit /b 1
+REM G6-P242 (D-466): 4x multisampling of the world, both renderers.
+python tools\g6p242_msaa_patch.py || exit /b 1
+REM G6-P243 (D-467): the render resolution of the running game, both renderers.
+python tools\g6p243_live_scale_patch.py || exit /b 1
+REM G6-P245 (D-468): the HUD as a mask for Frame Generation, both renderers.
+python tools\g6p245_hud_mask_patch.py || exit /b 1
+REM G6-P263 (D-490): Brightness (display gamma ramp, both renderers) and Vibration Strength.
+python tools\r3hd_comfort_patch.py || exit /b 1
+REM G6-P272 (D-501): Picture Scaling, the SDK's FSR 1 passes, both renderers.
+python tools\r3hd_upscale_patch.py || exit /b 1
+REM G6-P311 (D-540): shader constants outside c0..c255 read as zero; the card's fault records after a lost card.
+python tools\g6p311_gpu_safety_patch.py || exit /b 1
+REM G6-P313 (D-544): two Vulkan corrections of later official versions (window pipeline, compute writes).
+python tools\g6p313_vulkan_upstream_patch.py || exit /b 1
 rem Linux only (threading_posix.cpp): threads that wait for several objects sleep instead of polling (last).
 python tools\r3hd_posix_wait_patch.py || exit /b 1
 rem M29 (D-066): the binaries carry no absolute path of the build machine. Source paths (__FILE__, debug info) are
@@ -245,6 +264,7 @@ python tools\combo_settings_regression.py || exit /b 1
 python tools\m31_regression.py || exit /b 1
 python tools\m32_regression.py || exit /b 1
 python tools\r3hd_mods.py selftest || exit /b 1
+python tools\g6p239_damaged_mods_regression.py || exit /b 1
 python tools\m33_regression.py || exit /b 1
 python tools\m34_regression.py || exit /b 1
 python tools\m35_regression.py || exit /b 1
@@ -275,12 +295,16 @@ python tools\button_prompt_module_test.py --bin private\work\rex\out\build\win-a
 python tools\button_prompt_settings_test.py || exit /b 1
 python tools\button_prompt_bundle_test.py || exit /b 1
 python tools\mod_prompt_precedence_test.py || exit /b 1
+python tools\g6p236_painted_pages_regression.py || exit /b 1
 python tools\g6p220_glyphs_regression.py || exit /b 1
 call tools\build_swirl_test.bat || exit /b 1
 call tools\build_beam_test.bat || exit /b 1
+rem G6-P251: everything big is written by now; what follows are tests.
+python tools\r3hd_disk_preflight.py after windows-build
 call tools\build_display_vsync_test.bat || exit /b 1
 call tools\build_lockon_test.bat || exit /b 1
 call tools\build_pad_motors_test.bat || exit /b 1
+call tools\build_comfort_test.bat || exit /b 1
 python tools\g6p152_sdl_order_test.py || exit /b 1
 python tools\g6p154_sdl_watch_test.py || exit /b 1
 python tools\g6p79_handoff_regression.py || exit /b 1
@@ -298,7 +322,28 @@ python tools\g6p208_vulkan_scale32_regression.py || exit /b 1
 python tools\g6p210_aspect_regression.py || exit /b 1
 python tools\g6p211_subtitle_bg_regression.py || exit /b 1
 python tools\g6p215_renderdoc_regression.py || exit /b 1
+python tools\g6p232_ultrawide_regression.py || exit /b 1
+python tools\g6p235_picture_regression.py || exit /b 1
+python tools\g6p242_msaa_regression.py || exit /b 1
+python tools\g6p243_live_scale_regression.py || exit /b 1
+python tools\g6p245_hud_mask_regression.py || exit /b 1
 python tools\g6p218_seamless_loops_regression.py || exit /b 1
+python tools\g6p270_saves_regression.py || exit /b 1
+python tools\g6p272_upscale_regression.py || exit /b 1
+python tools\g6p276_settings_file_regression.py || exit /b 1
+python tools\g6p280_view_angle_regression.py || exit /b 1
+python tools\g6p281_safe_graphics_regression.py || exit /b 1
+python tools\g6p282_mod_lists_regression.py || exit /b 1
+python tools\g6p283_performance_report_regression.py || exit /b 1
+python tools\g6p284_slower_computer_regression.py || exit /b 1
+python tools\g6p291_first_shaders_regression.py || exit /b 1
+python tools\g6p295_subtitle_size_regression.py || exit /b 1
+python tools\g6p301_object_copies_regression.py || exit /b 1
+python tools\g6p311_gpu_safety_regression.py || exit /b 1
+python tools\g6p313_vulkan_upstream_regression.py || exit /b 1
+python tools\g6p312_console_setup_regression.py || exit /b 1
+rem G6-P290 (D-519): no test opens a window on the person's desktop
+python tools\g6p200_focus_safety_regression.py || exit /b 1
 python tools\r3hd_adreno_regression.py || exit /b 1
 echo M8_BUILD_OK
 exit /b 0

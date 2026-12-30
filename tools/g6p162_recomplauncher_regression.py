@@ -30,7 +30,9 @@ SDK_SHA256S = {"934a222fad604a6bd3e76929a72e62f40e58290a735c4ffda1b94c26b9fd5dbd
                "2aa7108f445df95a85c143f6dac6a1bd1eeea22589dfefd1d5865dfa6cc66144",
                # G6-P228: live 2026-12-22; vs f4278dd5 the mods section changed shape and optional keys were added, none of
                # them used by our manifest
-               "910331c85fa9881d1c1d3df2038d2f6bc072519f8a9d367194aad43a893b0cb2"}
+               "910331c85fa9881d1c1d3df2038d2f6bc072519f8a9d367194aad43a893b0cb2",
+               # G6-P317: live 2026-12-27 (SDK 4bfa190); start.opens and system.linux of our manifest are in it
+               "86898398101fd92e2379006f10064bf5eb741dd3f166851c3019aa835ef5b614"}
 XEX = b"Synthetic executable content, used only for the intake hashes."
 SCRIPT = "app/tools/play.ps1"
 TEST_FLAGS = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
@@ -162,7 +164,8 @@ def main():
           meta["saves"] == ["{install}/profiles"] and meta["folders"]["logs"] == [{"path": "{install}/sessions"}]
           and "config" not in meta)
     check("windowless Play interpreter, hidden Prepare interpreter and pre-start exit message",
-          meta["start"]["program"] == ["app/python/pythonw.exe"] and meta["prepare"]["program"] == ["app/python/python.exe"]
+          meta["start"]["program"] == ["app/python/pythonw.exe", "RecompLauncher.sh"]
+          and meta["prepare"]["program"] == ["app/python/python.exe", "RecompLauncher.sh"] and meta["start"]["opens"] == "game"
           and set(meta["exit_codes"]) == {"2"})
     check("G6-P176: one unticked Vanilla setup option and a direct-Play default with an opt-in Settings choice",
           [o["args"] for o in meta["prepare"]["options"]] == [["--first-profile=vanilla"]]
@@ -207,8 +210,8 @@ def main():
         with zipfile.ZipFile(archive) as z:
             check("manifest in the unwrapped ZIP root", z.read(pack.TOP + "/" + pack.RECOMPLAUNCHER)
                   == pack.RECOMPLAUNCHER_SOURCE.read_bytes().replace(b"\r\n", b"\n"))
-            for name in ("Play.cmd", "Settings.cmd", "Level Editor.cmd"):
-                action = {"Play.cmd": "play", "Settings.cmd": "settings", "Level Editor.cmd": "level-editor"}[name]
+            for name in ("Play.cmd", "Settings.cmd", "Level Editor.cmd", "Mod Workshop.cmd"):
+                action = {"Play.cmd": "play", "Settings.cmd": "settings", "Level Editor.cmd": "level-editor", "Mod Workshop.cmd": "mod-workshop"}[name]
                 check(f"standalone {name} unchanged", z.read(pack.TOP + "/" + name) == pack.command(action))
             check("ZIP excludes packages, game data, profiles and settings",
                   not any(n.split("/")[1] in {"data", "profiles", "mods", "settings.json", "recompdata"} for n in z.namelist()))
@@ -242,7 +245,7 @@ def main():
                                                      for p in meta["prepare"]["done"]))
         fresh = engine.read_json(home / "settings.json")
         check("G6-P176: a fresh managed setup starts with HD+ and gameplay subtitles, recorded in the state",
-              fresh["preset"] == "hdplus" and fresh["preferences"].get("gameplay_subtitles") == "all"
+              fresh["preset"] == "hdplus" and engine.settings_state(home)["values"]["gameplay_subtitles"] == "all"
               and engine.read_state(home)["settings"] == fresh, json.dumps(fresh))
         vanilla_library = root / "Vanilla library [東京]"
         with zipfile.ZipFile(archive) as z:
@@ -252,7 +255,7 @@ def main():
         chosen = engine.read_json(vanilla_home / "settings.json") if rc == 0 else {}
         check("G6-P176: the ticked setup option makes a fresh setup Vanilla, without HD+ subtitles",
               rc == 0 and chosen.get("preset") == "vanilla"
-              and chosen.get("preferences", {}).get("gameplay_subtitles") != "all", out)
+              and engine.settings_state(vanilla_home)["values"]["gameplay_subtitles"] == "original", out)
         engine.rmtree(vanilla_library)
 
         settings = engine.presets.make_settings(

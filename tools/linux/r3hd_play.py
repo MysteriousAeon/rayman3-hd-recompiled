@@ -27,6 +27,7 @@ import datetime
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -39,16 +40,19 @@ XEX_SHA256 = "77a4df54340aebcc79eb0f0053938c03b8efd2efdd3ffee26c00fdfef3c6e8ca" 
 # play.ps1 $settingParams: launcher parameter -> registry key (the parameter names are the play.ps1 variables).
 SETTING_PARAMS = {
     "Revisit": "revisit", "Pacing": "pacing", "Display": "display", "Cursor": "cursor", "SaveClock": "save_clock",
-    "GameLanguage": "game_language", "RenderScale": "render_scale", "LayerCoords": "layer_coords",
+    "GameLanguage": "game_language", "Ultrawide": "ultrawide", "FieldOfView": "field_of_view", "Msaa": "msaa", "RenderScale": "render_scale", "LayerCoords": "layer_coords",
     "TextureOrient": "texture_orient", "RedCorrection": "red_correction", "SkyClear": "sky_clear",
-    "LitUvScroll": "lit_uv_scroll", "PowerSwirl": "power_swirl", "BeamColor": "beam_color", "LockonColor": "lockon_far_color", "CrownCutout": "crown_cutout", "SeamlessLoops": "seamless_loops", "VSync": "display_vsync", "FrameGen": "frame_gen", "FrameRateLimit": "frame_rate_limit", "WindowSize": "window_size", "ComboClose": "combo_close",
-    "Diagnostics": "diagnostics", "GameplaySubtitles": "gameplay_subtitles", "SubtitleBackground": "subtitle_background", "HudToggle": "hud_toggle", "DiscordPresence": "discord_presence",
+    "LitUvScroll": "lit_uv_scroll", "PowerSwirl": "power_swirl", "BeamColor": "beam_color", "LockonColor": "lockon_far_color", "CrownCutout": "crown_cutout", "SeamlessLoops": "seamless_loops",
+    "TextureFilter": "texture_filter", "EdgeSmoothing": "edge_smoothing", "SavingBox": "saving_box",
+    "VSync": "display_vsync", "FrameGen": "frame_gen", "FrameRateLimit": "frame_rate_limit", "WindowSize": "window_size", "ComboClose": "combo_close",
+    "Diagnostics": "diagnostics", "GameplaySubtitles": "gameplay_subtitles", "SubtitleBackground": "subtitle_background", "SubtitleSize": "subtitle_size", "HudToggle": "hud_toggle", "DiscordPresence": "discord_presence",
     "DualSenseLight": "dualsense_light", "DualSenseTrigger": "dualsense_trigger",
     "DualSenseTriggerStrength": "dualsense_trigger_strength", "DualSenseSpeaker": "dualsense_speaker",
     "DualSenseSpeakerVolume": "dualsense_speaker_volume", "MouseCamera": "mouse_camera",
     "MouseSensitivity": "mouse_sensitivity", "MouseButtons": "mouse_buttons", "ButtonPrompts": "controller_prompts",
-    "ControllerCameraSensitivity": "controller_camera_sensitivity", "ControllerLeftDeadzone": "controller_left_deadzone",
-    "ControllerRightDeadzone": "controller_right_deadzone",
+    "ControllerCameraSensitivity": "controller_camera_sensitivity", "ControllerInvertCamera": "controller_invert_camera", "ControllerLeftDeadzone": "controller_left_deadzone",
+    "ControllerRightDeadzone": "controller_right_deadzone", "ControllerVibration": "controller_vibration", "Brightness": "brightness",
+    "PictureScaling": "picture_scaling", "ScaleWhenSlow": "scale_when_slow", "MonoSound": "mono_sound", "BackgroundSound": "background_sound",
 }
 # play.ps1: `$env:R3HD_X = $Param` for a setting passed through unchanged.
 # D-220: R3HD_DISPLAY_VSYNC is read by the Windows D3D12 presenter only. On Linux the preference is applied by
@@ -58,11 +62,16 @@ ENV_FROM_PARAM = {
     "R3HD_DS_TRIGGER_STRENGTH": "DualSenseTriggerStrength", "R3HD_DS_SPEAKER": "DualSenseSpeaker",
     "R3HD_DS_SPEAKER_VOLUME": "DualSenseSpeakerVolume", "R3HD_REVISIT": "Revisit", "R3HD_LAYER_COORDS": "LayerCoords",
     "R3HD_TEXTURE_ORIENT": "TextureOrient", "R3HD_RED_CORRECTION": "RedCorrection", "R3HD_SKY_CLEAR": "SkyClear",
-    "R3HD_LIT_UV_SCROLL": "LitUvScroll", "R3HD_POWER_SWIRL": "PowerSwirl", "R3HD_BEAM_COLOR": "BeamColor", "R3HD_LOCKON_COLOR": "LockonColor", "R3HD_CROWN_CUTOUT": "CrownCutout", "R3HD_SEAMLESS_LOOPS": "SeamlessLoops", "R3HD_DISPLAY_VSYNC": "VSync", "R3HD_COMBO_CLOSE": "ComboClose",
-    "R3HD_GAMEPLAY_SUBTITLES": "GameplaySubtitles", "R3HD_SUBTITLE_BACKGROUND": "SubtitleBackground", "R3HD_HUD_TOGGLE": "HudToggle",
+    "R3HD_LIT_UV_SCROLL": "LitUvScroll", "R3HD_POWER_SWIRL": "PowerSwirl", "R3HD_BEAM_COLOR": "BeamColor", "R3HD_LOCKON_COLOR": "LockonColor", "R3HD_CROWN_CUTOUT": "CrownCutout", "R3HD_SEAMLESS_LOOPS": "SeamlessLoops",
+    "R3HD_TEXTURE_FILTER": "TextureFilter", "R3HD_EDGE_SMOOTHING": "EdgeSmoothing", "R3HD_SAVING_BOX": "SavingBox", "R3HD_ULTRAWIDE": "Ultrawide", "R3HD_FIELD_OF_VIEW": "FieldOfView", "R3HD_MSAA": "Msaa",
+    "R3HD_DISPLAY_VSYNC": "VSync", "R3HD_COMBO_CLOSE": "ComboClose",
+    "R3HD_GAMEPLAY_SUBTITLES": "GameplaySubtitles", "R3HD_SUBTITLE_BACKGROUND": "SubtitleBackground", "R3HD_SUBTITLE_SIZE": "SubtitleSize", "R3HD_HUD_TOGGLE": "HudToggle",
     "R3HD_BUTTON_PROMPTS": "ButtonPrompts",
     "R3HD_PAD_LEFT_DEADZONE": "ControllerLeftDeadzone", "R3HD_PAD_RIGHT_DEADZONE": "ControllerRightDeadzone",  # G6-P205
-    "R3HD_PAD_CAMERA": "ControllerCameraSensitivity",
+    "R3HD_PAD_CAMERA": "ControllerCameraSensitivity", "R3HD_PAD_INVERT": "ControllerInvertCamera",
+    "R3HD_VIBRATION": "ControllerVibration", "R3HD_BRIGHTNESS": "Brightness",  # G6-P263
+    "R3HD_UPSCALE": "PictureScaling", "R3HD_SCALE_WHEN_SLOW": "ScaleWhenSlow",  # G6-P272, G6-P273
+    "R3HD_SOUND_MONO": "MonoSound", "R3HD_SOUND_BACKGROUND": "BackgroundSound",  # G6-P269
 }
 GAME_LANGUAGE_ID = {"en": 1, "fr": 4, "es": 5, "it": 6, "de": 3}  # play.ps1 $gameLanguageId
 # play.ps1 $testOnly: never inherited from the calling environment into a play session.
@@ -73,12 +82,12 @@ TEST_ONLY = ("R3HD_NONINTRUSIVE", "R3HD_TEST_SECONDS", "R3HD_INPUT_SCHEDULE", "R
              "R3HD_SAVE_COMMIT", "R3HD_CURSOR", "R3HD_TIMEZONE", "R3HD_M22_DRAW_TRACE", "R3HD_M22_AUDIO",
              "R3HD_AUDIO_AUDIBLE", "R3HD_M24_EVENTS", "R3HD_DIAGNOSTICS", "R3HD_KEYMAP_TEST", "R3HD_PADMAP_TEST",
              "R3HD_PAD_MAP", "R3HD_PADTUNE_TEST", "R3HD_PADTUNE_TEST_DUTY", "R3HD_PAD_LEFT_DEADZONE", "R3HD_PAD_RIGHT_DEADZONE",
-             "R3HD_PAD_CAMERA", "R3HD_DISCORD", "R3HD_DS_LIGHT", "R3HD_DS_TRIGGER", "R3HD_DS_TRIGGER_STRENGTH",
-             "R3HD_DS_SPEAKER", "R3HD_DS_SPEAKER_VOLUME", "R3HD_ACH_TEXT", "R3HD_LIVE_TEST", "R3HD_PCSET_TEST", "R3HD_PCSET_HOME",
+             "R3HD_PAD_CAMERA", "R3HD_PAD_INVERT", "R3HD_VIBRATION", "R3HD_BRIGHTNESS", "R3HD_UPSCALE", "R3HD_SCALE_WHEN_SLOW", "R3HD_SOUND_MONO", "R3HD_SOUND_BACKGROUND", "R3HD_DISCORD", "R3HD_DS_LIGHT", "R3HD_DS_TRIGGER", "R3HD_DS_TRIGGER_STRENGTH",
+             "R3HD_DS_SPEAKER", "R3HD_DS_SPEAKER_VOLUME", "R3HD_ACH_TEXT", "R3HD_DRAW_SCALE", "R3HD_HUD_MASK", "R3HD_TEST_RESCALE_FAIL", "R3HD_TEST_AWAY", "R3HD_LIVE_TEST", "R3HD_PCSET_TEST", "R3HD_PCSET_HOME",
              "R3HD_PCSET_PYTHON", "R3HD_PCSET_TOOLS", "R3HD_PCSET_SESSION", "R3HD_PCSET_SETTINGS_APP", "R3HD_PCSET_REVISION", "R3HD_BUTTON_PROMPTS", "R3HD_BUTTON_PROMPTS_PLAN", "R3HD_BUTTON_PROMPTS_TEST", "R3HD_BUTTON_PROMPTS_EFFECTIVE",
              "R3HD_EXP_FRAMEGEN_CAPTURE_DIR", "R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT", "R3HD_EXP_FRAMEGEN_MODE", "R3HD_FG_SPIN_US",
              "R3HD_EXP_NATIVE_120_CAPTURE_DIR", "R3HD_EXP_NATIVE_120_CAPTURE_START", "R3HD_EXP_NATIVE_120_CAPTURE_COUNT",
-             "R3HD_XMA_STREAM_END", "R3HD_MUSIC_SPLICE", "R3HD_DEV_MOVIES")
+             "R3HD_XMA_STREAM_END", "R3HD_MUSIC_SPLICE")
 FORBIDDEN_EXTRA = ("--license_mask=", "--user_language=", "--cl=", "--bind_settings=", "--bind_debug_overlay=",
                    "--vulkan_allow_present_mode_")
 # G6-P199 / G6-P206 (D-421, D-433): rate and diagnostic variables owned by the launcher (mirroring play.ps1).
@@ -104,7 +113,7 @@ class Refused(Exception):
     pass
 
 
-def resolve_settings(preset, settings_file, explicit, key_layout):
+def resolve_settings(preset, settings_file, explicit, key_layout, sessions=None):
     cmd = [sys.executable, "-B", str(TOOLS / "r3hd_settings.py"), "resolve"]
     if preset:
         cmd += ["--preset", preset]
@@ -114,6 +123,8 @@ def resolve_settings(preset, settings_file, explicit, key_layout):
         cmd += ["--explicit", *explicit]
     if key_layout:
         cmd += ["--key-layout", key_layout]
+    if sessions:  # G6-P281 (D-510): basic graphics after two failed starts
+        cmd += ["--sessions", str(sessions)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     try:
         out = json.loads(r.stdout)
@@ -163,6 +174,18 @@ def render_scale(setting, target):
         return 1
     scale = min(math.ceil(w / 1280.0), math.ceil(h / 720.0))
     return int(min(3, max(1, scale)))
+
+
+def wide_columns(scale, target, auto):
+    """G6-P232, as play.ps1 Get-WideColumns: the factor for the picture's columns with the ultrawide view."""
+    import math
+    w, h = target
+    if w <= 0 or h <= 0 or w / h < 1.85:
+        return scale
+    columns = min(4, math.ceil(scale * min(32 / 9, w / h) * 9 / 16 - 0.05))
+    if auto:
+        columns = min(columns, math.ceil(w / 1280))
+    return max(scale, columns)
 
 
 def mouse_scale(sensitivity):
@@ -239,7 +262,8 @@ def build_plan(a, now=None):
     settings_file = Path(a.settings).expanduser() if a.settings else None
     if not settings_file and not a.preset and (home / "settings.json").is_file():
         settings_file = home / "settings.json"
-    resolved = resolve_settings(a.preset, settings_file, a.set, a.key_layout)
+    own = settings_file is not None and settings_file == home / "settings.json"
+    resolved = resolve_settings(a.preset, settings_file, a.set, a.key_layout, home / "sessions" if own else None)
     v = {param: str(resolved["values"][key]) for param, key in SETTING_PARAMS.items()}
 
     problems = []
@@ -286,9 +310,12 @@ def build_plan(a, now=None):
     scale_3_2 = v["RenderScale"] == "1.5"
     scale = 1 if scale_3_2 else render_scale(v["RenderScale"], target)
     scale_record = 1.5 if scale_3_2 else scale
-    render_w = 1920 if scale_3_2 else 1280 * scale
+    columns = wide_columns(scale, target, v["RenderScale"] == "auto") if v["Ultrawide"] == "on" and not scale_3_2 else scale
+    render_w = 1920 if scale_3_2 else 1280 * columns
     render_h = 1080 if scale_3_2 else 720 * scale
     args.append(f"--resolution_scale={scale}")
+    if columns != scale:
+        args.append(f"--draw_resolution_scale_x={columns}")
     keyboard = resolved.get("keyboard") or {}
     controller = resolved.get("controller") or {}
     if not a.no_keyboard:
@@ -298,6 +325,9 @@ def build_plan(a, now=None):
             key_args = [k for k in key_args if not k.startswith("--mnk_modifier_keys=")]
         args += key_args
     args.append(f"--user_language={GAME_LANGUAGE_ID[v['GameLanguage']]}")
+    if platform.machine() in ("aarch64", "arm64"):
+        # drivers of small chips often have neither; the runtime then prepares points and rectangles itself, same picture (E-828)
+        args += ["--vulkan_require_geometry_shader=false", "--vulkan_require_fill_mode_non_solid=false"]
     vsync_on = v["VSync"] == "on"
     if vsync_on:
         args += VSYNC_ON_ARGS
@@ -349,6 +379,7 @@ def build_plan(a, now=None):
         "installed": installed, "pc_settings": pcset_text, "prune_sessions": prune,
         "settings": {"label": resolved.get("label"), "file": str(settings_file) if settings_file else "",
                      "values": resolved["values"], "warnings": resolved.get("warnings", [])},
+        "safe_graphics": resolved.get("safe_graphics"),
         "render_scale": scale_record,
         "render_scale_option": v["RenderScale"],
         "render": f"{render_w}x{render_h} internal (scale {scale_record}), target {target[0]}x{target[1]} ({target_source})",
@@ -512,10 +543,9 @@ def update_desktop_entry_if_present(home, data_home=None):
 
 
 def prepare_button_prompt_plan(plan, run=None):
-    """Generate local artwork only for a real launch; failures retain Xbox artwork."""
+    """Generate local artwork only for a real launch; failures retain Xbox artwork. D-500: also with Xbox prompts, so that PC Settings can change
+    to PlayStation while the game runs; it is drawn once and then kept."""
     plan["env"]["R3HD_BUTTON_PROMPTS_PLAN"] = ""
-    if plan["env"].get("R3HD_BUTTON_PROMPTS", "auto") == "xbox":
-        return
     run = run or subprocess.run
     try:
         paths = dict(arg[2:].split("=", 1) for arg in plan["arguments"] if "=" in arg)
@@ -533,6 +563,8 @@ def prepare_button_prompt_plan(plan, run=None):
         reason = data.get("reason", "artwork plan unavailable")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         reason = "artwork plan unavailable"
+    if plan["env"].get("R3HD_BUTTON_PROMPTS", "auto") == "xbox":
+        return   # nothing was asked for that is missing now
     note = f"Button prompts: existing artwork retained ({reason})."
     plan.setdefault("notes", []).append(note)
     print(note, file=sys.stderr)
@@ -553,8 +585,49 @@ def launch(plan, bin_dir):
         else:
             env.pop(k, None)  # empty: the variable stays unset, as in play.ps1
     env["LD_LIBRARY_PATH"] = os.pathsep.join(p for p in (str(bin_dir), os.environ.get("LD_LIBRARY_PATH", "")) if p)
+    keeper = save_keeper(plan)
     plan["started"] = datetime.datetime.now().isoformat()  # G6-P58: for the duration in the finished session.json
-    return subprocess.call([plan["executable"], *plan["arguments"]], env=env, cwd=session)  # play.ps1: -WorkingDirectory $session
+    try:
+        game = subprocess.Popen([plan["executable"], *plan["arguments"]], env=env, cwd=session)  # play.ps1: -WorkingDirectory $session
+    except OSError:
+        if keeper:
+            keeper.drop_unstarted()
+        raise
+    while True:
+        try:
+            code = game.wait(None if keeper is None else 2)
+            break
+        except subprocess.TimeoutExpired:
+            keep_saves(keeper, "changed during the session")
+        except KeyboardInterrupt:   # Ctrl+C reaches the game too; its end is still awaited
+            continue
+    keep_saves(keeper, "after the session", final=True)
+    if keeper and keeper.index:
+        plan["save_snapshots"], plan["save_history"] = keeper.index, str(keeper.history)
+    return code
+
+
+def save_keeper(plan):
+    """G6-P270 (D-497): play.ps1's save keeper. A copy before the game, one after each change; a fault in it never stops the game."""
+    try:
+        sys.path.insert(0, str(TOOLS))
+        import r3hd_saves
+        user = next(x.split("=", 1)[1] for x in plan["arguments"] if x.startswith("--user_data_root="))
+        session = Path(plan["session"])
+        keeper = r3hd_saves.Keeper(user, session.parent.parent / "save_history" / session.name)
+        keeper.look("before the session", final=True)
+        return keeper
+    except (ImportError, OSError, ValueError, StopIteration) as e:
+        print(f"note: earlier saves are not kept this time: {type(e).__name__}", file=sys.stderr)
+        return None
+
+
+def keep_saves(keeper, reason, final=False):
+    try:
+        if keeper:
+            keeper.look(reason, final)
+    except (OSError, ValueError):
+        keeper.pending = None   # the game was writing: the next look tries again
 
 
 def log_census(session):
@@ -630,8 +703,8 @@ def finalize_session(plan, exit_code, ended=None):
         "render_scale_option": values.get("render_scale"),
         **{k: values[k] for k in ("display", "pacing", "display_vsync", "frame_rate_limit", "frame_gen",
                                   "diagnostics", "game_language", "controller_prompts",
-                                  "controller_camera_sensitivity", "controller_left_deadzone",
-                                  "controller_right_deadzone") if k in values},
+                                  "controller_camera_sensitivity", "controller_invert_camera",
+                                  "controller_left_deadzone", "controller_right_deadzone", "controller_vibration", "brightness", "picture_scaling", "scale_when_slow", "mono_sound", "background_sound") if k in values},
         "ended": ended.isoformat(), "exit_code": exit_code, "clean_exit": exit_code == 0,
         "crash_report": (session / "r3hd_crash.txt").is_file(), "log": log_census(session),
     })

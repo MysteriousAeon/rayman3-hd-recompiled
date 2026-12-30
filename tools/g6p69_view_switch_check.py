@@ -20,6 +20,7 @@ the person's files. Statistics only; no readback, no game process, game files on
 import argparse
 import gc
 import hashlib
+import importlib.machinery
 import json
 import os
 import shutil
@@ -29,6 +30,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
@@ -36,6 +38,9 @@ ROOT = TOOLS.parent
 MUT = os.environ.get("G6P69_MUTANT_DIR") or os.environ.get("G6P69_CODE_DIR")
 if MUT:                                           # mutated copies / another code version are imported first
     sys.path.insert(0, MUT)
+    # first even after r3hd_mods and others put tools/ in front of the path (G6-P256: these copies were not loaded at all)
+    sys.meta_path.insert(0, type("Copies", (), {"find_spec": staticmethod(
+        lambda name, path=None, target=None: importlib.machinery.PathFinder.find_spec(name, [MUT]))}))
 sys.path.insert(1 if MUT else 0, str(TOOLS))
 if MUT and (ROOT / "private" / "work" / "scene_gl").is_dir():
     sys.path.append(str(ROOT / "private" / "work" / "scene_gl"))   # the same GL bridge for a copied code folder
@@ -718,27 +723,25 @@ def mutations() -> int:
     sync_mutant = ("\n\nclass SyncLoaderMutant(LevelLoader):\n    def submit(self, *args):\n"
                    "        g = super().submit(*args)\n        while self.busy or self._request is not None:\n"
                    "            time.sleep(0.001)\n        return g\n")
-    R = []
-    for name, (fname, old, new) in muts.items():
+
+    def one(item):
+        name, (fname, old, new) = item
         with tempfile.TemporaryDirectory(prefix="g6p69-mut-") as td:
             src = (TOOLS / fname).read_bytes().decode("utf-8")
             nl = "\r\n" if "\r\n" in src else "\n"
             o, n = old.replace("\n", nl), new.replace("\n", nl)
             if src.count(o) != 1:
-                R.append((f"{name}: mutation site found once", False))
-                continue
+                return f"{name}: mutation site found once", False
             out = src.replace(o, n)
             if name.startswith("U9"):
                 out += sync_mutant.replace("\n", nl)
             try:                                      # a mutant that does not compile would be a false "catch"
                 compile(out, fname, "exec")
             except SyntaxError as x:
-                R.append((f"{name}: mutant compiles ({x})", False))
-                continue
+                return f"{name}: mutant compiles ({x})", False
             (Path(td) / fname).write_bytes(out.encode("utf-8"))
             env = dict(os.environ, G6P69_MUTANT_DIR=td)
             env.pop("G6P69_CODE_DIR", None)
-            env.pop(core.DEV_LEVELS_ENV, None)
             try:
                 r = subprocess.run([sys.executable, str(Path(__file__)), "--selftest"], capture_output=True,
                                    text=True, env=env, timeout=300)
@@ -746,7 +749,10 @@ def mutations() -> int:
                 fails = [ln[5:60] for ln in r.stdout.splitlines() if ln.startswith("FAIL ")]
             except subprocess.TimeoutExpired:
                 caught, fails = True, ["timeout"]
-            R.append((f"{name}: caught ({', '.join(f.split(' ')[0] for f in fails) or 'crash'})", caught))
+            return f"{name}: caught ({', '.join(f.split(' ')[0] for f in fails) or 'crash'})", caught
+
+    with ThreadPoolExecutor(4) as pool:
+        R = list(pool.map(one, muts.items()))
     return report(R, "G6P69_MUTATIONS")
 
 
@@ -948,7 +954,6 @@ def memory_cycles(out: Path, cycles=5, tracemalloc_on=False) -> int:
 
 def check() -> int:
     """The real window, withdrawn, with a never-shown offscreen context, on the person's files (read only)."""
-    os.environ.pop(core.DEV_LEVELS_ENV, None)
     import tkinter as tk
     import g6p68_view_catalog_check as g68
     import r3hd_level_editor as ed
@@ -1100,4 +1105,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import r3hd_gui_test  # D-519: windows only on a private desktop
+    r3hd_gui_test.private(__file__, timeout=3600)
     sys.exit(main())

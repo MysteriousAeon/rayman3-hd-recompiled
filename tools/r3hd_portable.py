@@ -27,21 +27,36 @@ REPLACEABLE_LGPL = (frozenset(("bin/libffmpeg.so", "bin/libmspack.so")) if LINUX
 HOME_DIRS = ("profiles", "cache", "sessions", "save_history", "mods")
 
 
+MACHINES = {62: ("x86-64", ("x86_64", "amd64")), 183: ("ARM64", ("aarch64", "arm64"))}   # ELF number: name, names of uname
+
+
+def game_machine(home):
+    """The processor type the packaged game was made for (its ELF header); x86-64 when it cannot be read."""
+    try:
+        with (home / "bin" / "r3hd").open("rb") as f:
+            number = struct.unpack_from("<H", f.read(20), 18)[0]
+    except (OSError, struct.error):
+        number = 62
+    return number if number in MACHINES else 62
+
+
 def check_lgpl_so(path, rel):
+    number = game_machine(path.parents[1])
+    name = MACHINES[number][0]
     if not path.is_file():
-        raise engine.Refusal("PORTABLE_LGPL_MISSING", f"{rel}: restore the original or supply a compatible Linux x86-64 shared library")
-    # Structural check only (ELF64, little-endian, ET_DYN, x86-64); symbols and ABI are judged by the loader/runtime.
+        raise engine.Refusal("PORTABLE_LGPL_MISSING", f"{rel}: restore the original or supply a compatible Linux {name} shared library")
+    # Structural check only (ELF64, little-endian, ET_DYN, the game's processor); symbols and ABI are judged by the loader/runtime.
     with path.open("rb") as f:
         head = f.read(20)
     if (len(head) != 20 or head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1
-            or struct.unpack_from("<H", head, 16)[0] != 3 or struct.unpack_from("<H", head, 18)[0] != 62):
-        raise engine.Refusal("PORTABLE_LGPL_FORMAT", f"{rel}: expected a Linux x86-64 ELF shared library; restore the original or rebuild it")
+            or struct.unpack_from("<H", head, 16)[0] != 3 or struct.unpack_from("<H", head, 18)[0] != number):
+        raise engine.Refusal("PORTABLE_LGPL_FORMAT", f"{rel}: expected a Linux {name} ELF shared library; restore the original or rebuild it")
 
 
-def check_platform_linux(requires=None):
+def check_platform_linux(requires=None, number=62):
     machine = os.uname().machine.lower()
-    if not sys.platform.startswith("linux") or machine not in ("x86_64", "amd64") or sys.maxsize <= 2 ** 32:
-        raise engine.Refusal("UNSUPPORTED_OS", f"{sys.platform} {machine}: the Linux package needs Linux x86-64")
+    if not sys.platform.startswith("linux") or machine not in MACHINES[number][1] or sys.maxsize <= 2 ** 32:
+        raise engine.Refusal("UNSUPPORTED_OS", f"{sys.platform} {machine}: this package needs Linux on {MACHINES[number][0]}")
     if sys.version_info < (3, 10):
         raise engine.Refusal("UNSUPPORTED_OS", "Python 3.10 or newer is required")
     check_linux_baseline(requires or {}, linux_runtime_versions)
@@ -231,7 +246,7 @@ def check_managed_data_replacement(home, release):
         return
     content = data / "content"
     manifest = engine.intake.load_manifest(release)
-    if (any(p.name not in {"content", "intake.json"} for p in data.iterdir())
+    if (any(p.name not in {"content", "intake.json", "play_icon.ico"} for p in data.iterdir())
             or any(p.is_file() and p.relative_to(content).as_posix() not in manifest for p in content.rglob("*"))):
         raise engine.Refusal("PORTABLE_DATA_FILES", "Preserve the unrecognized files under data/ outside this home before importing again")
 
@@ -289,7 +304,7 @@ def prepare(home, source=None, *, releases=None, ask=False, log=print, preset=No
     reject_links(home / name for name in paths)
     payload = check_files(home)
     if LINUX:
-        check_platform_linux(payload.get("requires") if isinstance(payload, dict) else None)
+        check_platform_linux(payload.get("requires") if isinstance(payload, dict) else None, game_machine(home))
     else:
         engine.check_platform(vc_dir=home / "bin")  # Validate the pinned application-local CRT.
         if sys.getwindowsversion().build < 18362:
@@ -415,7 +430,70 @@ def clear_r3hd_overrides():
             del os.environ[key]
 
 
+def linux_tool(name):
+    """A module of app/tools/linux. RecompLauncher starts Python isolated (-I), so its folder is added here."""
+    import importlib
+    folder = str(Path(__file__).resolve().parent / "linux")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    return importlib.import_module(name)
+
+
+def unix_exit(code):
+    """What RecompLauncher expects from a game on Linux: 0, or 128 plus the signal that ended it, or 1 for any other end."""
+    return 0 if code == 0 else 128 - code if code < 0 else 1
+
+
+def recomplauncher_play_linux(home, *, dry_run=False, render_scale=None, vsync=None):
+    """D-547: r3hd_play.py in this process, which ends with the game. 2 only while no game was started, as on Windows (D-388)."""
+    player = linux_tool("r3hd_play")
+    args = ["--home", str(home)] + (["--dry-run"] if dry_run else [])
+    for name, value in (("render_scale", render_scale), ("display_vsync", vsync)):
+        if value is not None:
+            args += ["--set", f"{name}={value}"]
+    started, launch = [], player.launch
+
+    def launch_and_note(plan, bin_dir):
+        code = launch(plan, bin_dir)
+        started.append(code)
+        return code
+
+    player.launch = launch_and_note
+    try:
+        code = player.main(args)
+    finally:
+        player.launch = launch
+    return unix_exit(started[0]) if started else code
+
+
+def recomplauncher_settings_linux(home, *, dry_run=False, gui=None):
+    """D-547: the Settings window; its Play button starts Play.sh and closes it. This waits for that game, so the launcher sees the whole
+    session. No lock is held: the window's Save takes it."""
+    gui = gui or linux_tool("r3hd_settings_gui")
+    if dry_run:
+        print("R3HD_PORTABLE SETTINGS DRY RUN", flush=True)
+        return 0
+    if not gui.gui_available():
+        desktop_message("The Settings window needs Python's tkinter (e.g. the 'tk' or 'python3-tk' package) and a display. Install it, or set "
+                        "When you press Play back to Start the game.")
+        return 2
+    games, launch = [], gui.launch_play
+
+    def launch_and_keep(where):
+        games.append(launch(where))
+        return games[-1]
+
+    gui.launch_play = launch_and_keep
+    try:
+        code = gui.run_settings(home)
+    finally:
+        gui.launch_play = launch
+    return (0 if games[-1].wait() == 0 else 1) if games else code or 0
+
+
 def recomplauncher_play(home, *, dry_run=False, render_scale=None, vsync=None):
+    if LINUX:
+        return recomplauncher_play_linux(home, dry_run=dry_run, render_scale=render_scale, vsync=vsync)
     ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     args = [str(ps), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
             "-File", str(home / "app/tools/play.ps1"), "-UserHome", str(home), "-RecompLauncher"]
@@ -484,6 +562,8 @@ def recomplauncher_settings(home, *, dry_run=False, popen=None, procs=None, slee
     result: 0 for a clean game exit, 1 otherwise (play.ps1's exit contract). Closing the window without a running game
     ends with 0; a window that cannot read the home ends with 2. No r3hd.exe, of this or another installation, is
     looked up by name or waited for."""
+    if LINUX:
+        return recomplauncher_settings_linux(home, dry_run=dry_run)
     import time
     exe = home / "app" / "r3hd_launcher.exe"
     if not exe.is_file():
@@ -556,7 +636,7 @@ def recomplauncher_prepare(home, source, out=print, preset=None):
 
 
 def recomplauncher_main(argv, home):
-    parser = argparse.ArgumentParser(description="Rayman 3 HD Recompiled Windows RecompLauncher entry point")
+    parser = argparse.ArgumentParser(description="Rayman 3 HD Recompiled RecompLauncher entry point")
     actions = parser.add_subparsers(dest="action", required=True)
     setup = actions.add_parser("prepare")
     setup.add_argument("--source", type=Path)
@@ -568,9 +648,6 @@ def recomplauncher_main(argv, home):
     play.add_argument("--vsync", choices=("off", "on"))
     play.add_argument("--open-settings", action="store_true")  # G6-P176: the player's launch choice
     args = parser.parse_args(argv)
-    if LINUX:
-        print("This RecompLauncher entry point requires Windows.", file=sys.stderr)
-        return 2
     clear_r3hd_overrides()
     # G6-P170: RecompLauncher reads the step's lines as UTF-8; a path in a reason must never stop the report itself.
     for stream in (sys.stdout, sys.stderr):
@@ -601,7 +678,7 @@ def main():
     if sys.argv[1:2] == ["recomplauncher"]:
         return recomplauncher_main(sys.argv[2:], home)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("action", choices=("play", "settings", "prepare", "level-editor"))
+    ap.add_argument("action", choices=("play", "settings", "prepare", "level-editor", "mod-workshop"))
     ap.add_argument("--source", type=Path)
     ap.add_argument("--no-input", action="store_true")
     ap.add_argument("--console", action="store_true", help="Linux: the console questions, not the Settings window")
@@ -645,8 +722,8 @@ def main():
         print(f"LGPL replacement policy: {' and '.join(sorted(REPLACEABLE_LGPL))} may differ from the shipped hashes. "
               "Preparation checks file format only; loading and runtime use determine compatibility. "
               "If loading fails, check exports/dependencies or restore your saved originals.", flush=True)
-        if LINUX and a.action == "level-editor":
-            print("The level editor is part of the Windows edition only.", file=sys.stderr)
+        if LINUX and a.action in ("level-editor", "mod-workshop"):
+            print(f"The {a.action.replace('-', ' ')} is part of the Windows edition only.", file=sys.stderr)
             return 2
         if LINUX and a.action != "prepare":
             # LX-4: the Linux launcher reads this home (bin, data/content, settings.json, mods, profiles); Settings is
@@ -665,6 +742,8 @@ def main():
                 args.append("--play")
             elif a.action == "level-editor":  # G6-P31 (D-287): the same entry as the installed Start menu item
                 args.append("--level-editor")
+            elif a.action == "mod-workshop":  # G6-P262 (D-489)
+                args.append("--mod-workshop")
             return subprocess.call(args, cwd=home)
         return 0
     except (engine.Refusal, OSError, ValueError, EOFError) as e:

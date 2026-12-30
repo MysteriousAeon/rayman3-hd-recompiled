@@ -17,6 +17,9 @@ import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from jpeg_baseline import jpeg_baseline_rgb  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = ROOT / "private" / "work" / "launcher" / "r3hd.ico"
 DEFAULT_SETTINGS = ROOT / "private" / "work" / "launcher" / "r3hd_settings.ico"
@@ -111,6 +114,44 @@ def render(size: int, variant: str = "game") -> bytes:
     return bytes(out)
 
 
+def render_adaptive_foreground(size: int, variant: str = "game") -> bytes:
+    """RGBA rows on transparent background with symbol inset into Android's 66% adaptive safe zone."""
+    inner = max(16, round(size * 0.62))
+    rgba_inner = render(inner, variant)
+    tile = (57, 78, 104) if variant == "settings" else (29, 94, 154)
+    out = bytearray(size * size * 4)
+    ox = (size - inner) // 2
+    oy = (size - inner) // 2
+    for y in range(inner):
+        for x in range(inner):
+            si = (y * inner + x) * 4
+            r, g, b, a = rgba_inner[si:si + 4]
+            if a == 0:
+                continue
+            # Extract white foreground coverage over the tile color so the adaptive background layer supplies the tile.
+            cov = clamp(((r - tile[0]) / max(1, 255 - tile[0]) + (g - tile[1]) / max(1, 255 - tile[1]) +
+                         (b - tile[2]) / max(1, 255 - tile[2])) / 3.0)
+            fa = round(255 * cov * (a / 255.0))
+            if fa > 0:
+                di = ((y + oy) * size + (x + ox)) * 4
+                out[di:di + 4] = bytes((255, 255, 255, fa))
+    return bytes(out)
+
+
+def switch_jpeg(variant: str = "game") -> bytes:
+    """256x256 opaque RGB baseline JPEG on the project tile color for Switch hbmenu NRO metadata."""
+    size = 256
+    rgba = render(size, variant)
+    bg = (19, 59, 98) if variant == "game" else (37, 51, 68)
+    rgb = bytearray(size * size * 3)
+    for i in range(size * size):
+        r, g, b, a = rgba[i * 4:i * 4 + 4]
+        rgb[i * 3] = (r * a + bg[0] * (255 - a)) // 255
+        rgb[i * 3 + 1] = (g * a + bg[1] * (255 - a)) // 255
+        rgb[i * 3 + 2] = (b * a + bg[2] * (255 - a)) // 255
+    return jpeg_baseline_rgb(size, bytes(rgb))
+
+
 def png(size: int, rgba: bytes) -> bytes:
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
@@ -156,7 +197,15 @@ def main() -> int:
     ap.add_argument("--variant", choices=["game", "settings"], default="game")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--check", type=Path)
+    ap.add_argument("--switch-jpeg-out", type=Path)
     a = ap.parse_args()
+    if a.switch_jpeg_out:
+        jpg = switch_jpeg(a.variant)
+        a.switch_jpeg_out.parent.mkdir(parents=True, exist_ok=True)
+        if not a.switch_jpeg_out.is_file() or a.switch_jpeg_out.read_bytes() != jpg:
+            a.switch_jpeg_out.write_bytes(jpg)
+        print(f"R3HD_SWITCH_ICON WRITTEN {a.switch_jpeg_out} ({len(jpg)} bytes, 256x256 baseline JPEG)")
+        return 0
     a.out = a.out or (DEFAULT_SETTINGS if a.variant == "settings" else DEFAULT)
     icon = build(a.variant)
     if a.check:

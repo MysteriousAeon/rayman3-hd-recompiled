@@ -37,6 +37,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -80,6 +81,60 @@ constexpr uint32_t kMaxGuestSide = 2048;
 constexpr uint64_t kMaxFileBytes = 256ull << 20;
 constexpr uint64_t kDefaultBudgetBytes = 1024ull << 20;
 constexpr uint64_t kMinBudgetMb = 64, kMaxBudgetMb = 8192;
+// D-478: larger pictures take at most a quarter of what the system gives the game on this card (0 = not known). Only a
+// card with less than about 4 GB is affected; the picture that does not fit is shown in the game's own size. No fixed
+// minimum: it could be more than a very small card has (D-482).
+constexpr uint64_t LimitBudget(uint64_t wanted, uint64_t card) {
+  return !card || card / 4 >= wanted ? wanted : card / 4;
+}
+
+// D-482: what the pictures may take right now. The system's budget for the game changes while it runs (other programs, a
+// larger window, higher settings), so it is asked again about once a second: `budget` for the whole process, `usage` by
+// the whole process, `ours` the pictures' part of it. An eighth of what is left stays free. Less room counts at once,
+// more room only after ten answers in a row, so pictures are not dropped and prepared again in turns.
+class RoomGuard {
+ public:
+  uint64_t Update(uint64_t limit, uint64_t budget, uint64_t usage, uint64_t ours) {
+    uint64_t now = limit;
+    if (budget) {
+      const uint64_t others = usage > ours ? usage - ours : 0;
+      const uint64_t room = budget > others ? budget - others : 0;
+      now = std::min(limit, room - room / 8);
+    }
+    if (!known_ || now <= current_) {
+      current_ = now;
+      known_ = true;
+      better_ = 0;
+    } else {
+      least_ = better_ ? std::min(least_, now) : now;
+      if (++better_ >= 10) {
+        current_ = least_;
+        better_ = 0;
+      }
+    }
+    return current_;
+  }
+
+ private:
+  uint64_t current_ = 0, least_ = 0;
+  uint32_t better_ = 0;
+  bool known_ = false;
+};
+
+// Test only, hidden runs: R3HD_TEXREPL_TEST_CARD_MB = "MB" or "MB,seconds,MB" stands for the system's answer (the second
+// value from that time on). 0 = not set.
+inline uint64_t TestCardBytes(double seconds) {
+  static const std::array<uint64_t, 3> v = [] {
+    std::array<uint64_t, 3> r{};
+    const char* t = std::getenv("R3HD_NONINTRUSIVE") ? std::getenv("R3HD_TEXREPL_TEST_CARD_MB") : nullptr;
+    unsigned long long a = 0, s = 0, b = 0;
+    const int n = t ? std::sscanf(t, "%llu,%llu,%llu", &a, &s, &b) : 0;
+    if (n == 1) r = {a, UINT64_MAX, a};
+    if (n == 3) r = {a, s, b};
+    return r;
+  }();
+  return (seconds >= double(v[1]) ? v[2] : v[0]) << 20;
+}
 constexpr size_t kMaxManifestBytes = 4u << 20;
 constexpr size_t kMaxPathBytes = 1024;
 

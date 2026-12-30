@@ -84,9 +84,12 @@ class SdkContractTests(unittest.TestCase):
         shell = FakeShell()
         with tempfile.TemporaryDirectory() as d, mock.patch.object(B, "sh", shell):
             result = B.build_sdk(Path(d), 2)
-        configure, build, install = shell.calls
+        configure, build, install = shell.calls[-3:]
         self.assertEqual(configure[:3], ["cmake", "--preset", "linux-amd64"])
         self.assertFalse(any("COMPILER" in a for a in configure))  # The preset's Clang, never overridden.
+        older = [a for a in configure if "libr3hd_older.a" in a]  # D-488: C++ files get the older functions, C files a header
+        self.assertTrue(len(older) == 1 and older[0].startswith("-DCMAKE_CXX_STANDARD_LIBRARIES=") and "--exclude-libs" in older[0])
+        self.assertTrue(any(a.startswith("-DCMAKE_C_FLAGS=") and "older_math.h" in a for a in configure))
         self.assertEqual(build[build.index("--config") + 1], "Release")
         self.assertIn("SDL3_test", build)
         self.assertEqual(install[:2] + install[-2:], ["cmake", "--install", "--config", "Release"])
@@ -239,10 +242,11 @@ class GameTests(unittest.TestCase):
             with mock.patch.object(B, "sh", fake), mock.patch.object(Path, "is_dir", lambda p: True if p == prefix else
                                                                        Path.exists(p) and not Path.is_file(p)):
                 result = B.build_game(Path(d) / "out", tree, 2)
-        configure = shell.calls[0]
+        configure = next(c for c in shell.calls if c[:2] == ["cmake", "-S"])
         self.assertIn("-DCMAKE_CXX_COMPILER=clang++", configure)
+        self.assertTrue(any("libr3hd_older.a" in a for a in configure))  # D-488
         self.assertIn(f"-DR3HD_TREE={tree}", configure)
-        build = shell.calls[1]
+        build = next(c for c in shell.calls if c[:2] == ["cmake", "--build"])
         self.assertEqual(build[build.index("--target") + 1], "r3hd")
         self.assertEqual((result["build_exit"], result["error_count"]), (1, 1))
         self.assertNotIn("elf", result)
@@ -614,7 +618,9 @@ class PatchChainTests(unittest.TestCase):
         steps = B.patch_chain()
         self.assertGreaterEqual(len(steps), 56)
         self.assertEqual(steps[0], "m2_runtime_patch.py")
-        self.assertEqual(steps[-1], "r3hd_posix_wait_patch.py")  # Linux WaitMultiple, last
+        self.assertEqual(steps[-6:], ["g6p245_hud_mask_patch.py", "r3hd_comfort_patch.py", "r3hd_upscale_patch.py", "g6p311_gpu_safety_patch.py",
+                                      "g6p313_vulkan_upstream_patch.py",
+                                      "r3hd_posix_wait_patch.py"])  # D-466 to D-468, then Linux WaitMultiple, last
         self.assertLess(steps.index("r3hd_thread_teardown_patch.py"), steps.index("r3hd_posix_wait_patch.py"))
         self.assertIn("r3hd_vulkan_parity_patch.py", steps)
         self.assertIn("g6p191_native120_patch.py", steps)

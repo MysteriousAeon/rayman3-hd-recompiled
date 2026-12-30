@@ -106,12 +106,18 @@ def main():
         import r3hd_vulkan_parity_patch as parity
         import g6p208_vulkan_scale32_patch as g208
         import g6p210_aspect_patch as g210
+        import g6p221_live_settings_patch as g221
+        import g6p242_msaa_patch as g242
+        import g6p243_live_scale_patch as g243
+        import g6p245_hud_mask_patch as g245
+        import r3hd_comfort_patch as g263
         expected_vulkan = apply(
             vulkan,
-            parity.edits() + parity.red_edits() + g208.EDITS[VULKAN] + g210.VULKAN_CP_EDITS,
-            "Vulkan parity + G6-P208 3:2 + G6-P210 16:10",
+            parity.edits() + parity.red_edits() + g208.EDITS[VULKAN] + g210.VULKAN_CP_EDITS
+            + g221.EDITS[VULKAN] + g242.EDITS[VULKAN] + g243.EDITS[VULKAN] + g245.EDITS[VULKAN] + g263.EDITS[VULKAN],
+            "Vulkan parity + G6-P208 3:2 + G6-P210 16:10 + G6-P235 scale in effect + G6-P242 multisampling + G6-P243 live resolution + G6-P245 HUD mask + G6-P263 brightness",
         )
-        check(work_vulkan == expected_vulkan, "working copy: Vulkan equals pinned + D-020 + HD+ parity + G6-P208 + G6-P210")
+        check(work_vulkan == expected_vulkan, "working copy: Vulkan equals pinned + D-020 + HD+ parity + G6-P208 + G6-P210 + G6-P235 + G6-P242 + G6-P243 + G6-P245 + G6-P263")
         work_d3d12 = (SDK / D3D12).read_text(encoding="utf-8")
         check(work_d3d12.count(GUARD_SKIP) == 1 and work_d3d12.count(GUARD_HIT) == 1, "working copy: D3D12 guards in place")
 

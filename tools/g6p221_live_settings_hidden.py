@@ -57,6 +57,8 @@ def main():
            "-Run", name, "-Seconds", str(sc["seconds"]), "-Schedule", str(schedule.relative_to(ROOT)), "-Play"]
     if sc.get("level"):
         cmd += ["-TestLevel", sc["level"]]
+    if sc.get("user_root"):  # a folder under private/work/m9_profiles: a copy of a test save, never the entry itself
+        cmd += ["-UserRoot", sc["user_root"]]
     if sc.get("args"):
         cmd += ["-ExtraArgs", ",".join(sc["args"])]
     log = RUNS / name / "runtime.log"

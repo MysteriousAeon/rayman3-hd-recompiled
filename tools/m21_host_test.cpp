@@ -206,6 +206,19 @@ static void TimeZoneChecks() {
   Check(bias >= -kMaxBias && bias <= kMaxBias, "host bias in range");
   std::printf("host zone: ok=%d id=%u bias=%d standard=%d daylight=%d effective=%d\n", here.ok, here.id, here.bias,
               here.standard_bias, here.daylight_bias, bias);
+#if !defined(_WIN32)  // G6-P289 (D-518)
+  const time_t winter = 1767268800, summer = 1782907200;  // 2026-01-01 and 2026-07-01, 12:00 UTC
+  const auto at = [](const char* zone, time_t when) {
+    setenv("TZ", zone, 1);
+    const HostZone z = HostZoneAt(when);
+    return z.ok ? EffectiveHostBias(z) : 9999;
+  };
+  Check(at("TRT-3", winter) == -180 && at("TRT-3", summer) == -180, "this system: UTC+03:00");
+  Check(at("IST-5:30", winter) == -330 && at("EST5", winter) == 300 && at("UTC0", summer) == 0, "this system: half-hour zone, west of UTC, UTC");
+  Check(at("CET-1CEST,M3.5.0,M10.5.0/3", winter) == -60 && at("CET-1CEST,M3.5.0,M10.5.0/3", summer) == -120, "this system: daylight time");
+  setenv("TZ", "TRT-3", 1);
+  Check(GuestBias(ParsePolicy(nullptr), QueryHostZone()) == -180 && GuestBias(ParsePolicy("utc"), QueryHostZone()) == 0, "this system: now, and with UTC chosen");
+#endif
 }
 
 int main() {

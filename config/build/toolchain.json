@@ -52,6 +52,27 @@
       "digest": "0f41cf3fb53209656fd531d1cca8b85b8be97a4f1537568773c59b5e366cf2cf"
     }
   },
+  "native_renderer": {
+    "note": "optional (R3HD_NATIVE_RENDERER=1 and the Android and Switch builds); plume and smaa are fetched by tools/native_renderer/fetch.py. dxc makes the shader pack on the player's computer (tools/native_renderer/make_shader_pack.py) and is the only one of the three that a setup package carries",
+    "plume": {
+      "repository": "https://github.com/renderbag/plume",
+      "commit": "7b112a685a30fab8534a4d249995514cd9143dab",
+      "path": "external/plume",
+      "license": "MIT (LICENSE)",
+      "submodules": {
+        "contrib/D3D12MemoryAllocator": "9ef66bc14edd10dee0de3a545b98578363552f66",
+        "contrib/Vulkan-Headers": "2fa203425eb4af9dfc6b03f97ef72b0b5bcb8350",
+        "contrib/VulkanMemoryAllocator": "29b35ea4232688c0f42cdff0c10848290760a417",
+        "contrib/volk": "be3dbd49bf77052665e96b6c7484af855e7e5f67"
+      }
+    },
+    "smaa": {
+      "repository": "https://github.com/iryoku/smaa",
+      "commit": "71c806a838bdd7d517df19192a20f0c61b3ca29d",
+      "path": "external/smaa",
+      "license": "MIT (LICENSE.txt)"
+    }
+  },
   "xenia_reference": {
     "repository": "https://github.com/xenia-project/xenia",
     "commit": "95a5c3ee250f80c3b9d139658649d9ffb6db3eec",

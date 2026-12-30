@@ -1,0 +1,183 @@
+RAYMAN 3 HD RECOMPILED FOR NINTENDO SWITCH - INSTALLATION          (Türkçesi aşağıda)
+
+You need
+- a Switch that can start homebrew (Atmosphere 1.10 or newer),
+- 4 GB free on its memory card,
+- your own copy of Rayman 3 HD for Xbox 360, without a title update. On the console's drive it is the file in the folder
+      Content\0000000000000000\5841123F\000D0000
+  A folder with the extracted game (Default.xex and everything beside it) works as well.
+The game is not part of this program, and nothing is downloaded.
+
+It is always the same two steps:
+1. The setup on a computer or on an Android phone prepares all files in a folder that you choose. You need only one of the two devices.
+2. You copy the folder "switch" from there to the console, in the way you like. The memory card can stay in the console.
+
+On the computer
+1. Unpack this whole archive into a folder.
+2. Windows: double-click "Prepare Switch files.cmd".
+   Linux x86-64: sh prepare_switch_files.sh in a terminal. It needs Python 3.9 or newer and Tk (package python3-tk).
+   macOS and Linux ARM64 are not supported. Use Windows x64, Linux x86-64 or the Android app instead.
+   A small text window opens as well. It belongs to the setup and shows the reason if the setup cannot start.
+3. Your game: choose the file or the folder. It is only read.
+4. Folder for the prepared files: choose any folder on the computer, for example Documents. The setup makes the folder "switch" in it.
+5. Press "First setup". 2.1 GB are written and compared. "Stop" removes what was begun.
+   At the end the setup makes the graphics file for the faster native renderer from your game. It is for you alone: do not give it
+   to others. If that does not work, the game uses the compatible renderer.
+6. Copy the folder "switch" to the console, as described below. "Check the files" compares a prepared folder again at any time.
+
+On an Android phone or tablet, without a computer
+1. Install the Rayman 3 HD Recompiled app for Android (ARM64, Android 11 or newer), open it and bring in your game there once.
+2. Copy this archive to the phone as it is. Do not unpack it.
+3. In the app: "Prepare the files for a Nintendo Switch", then "First setup". Choose this archive, then a folder on the phone, for
+   example Documents. The app makes the folder "switch" in it. The phone needs about 3 GB of free space.
+   The app writes and compares the same files as the setup on a computer. "Stop" keeps what is complete, and the next time it goes on.
+4. Copy that folder "switch" to the console, as described below. Afterwards the folder on the phone can be deleted.
+
+Copying to the console
+The folder "switch" belongs at the top of the console's memory card. If there is a folder "switch" already, let the two merge; do not
+replace it. You can use any of these methods:
+- Over USB, with the card in the console: start Hekate on the Switch, choose Tools, USB Tools, SD Card, connect the computer or a phone that supports USB storage,
+  and copy with a file manager. Eject the drive there before you take the cable out.
+- Over the network or USB with a file program for the Switch that you use already.
+- With the card in a reader. You can then also choose the card itself as the folder in the setup, and nothing is left to copy. On Android
+  choose the folder "switch" on the card (make it first if it is not there), because an app cannot write to the top of a card.
+
+On the Switch
+1. Hold R while you start an installed game. The homebrew menu opens. Choose "Rayman 3 HD Recompiled".
+   Not from the album: a program gets too little memory there. It says so itself if that happens.
+2. The first start prepares shaders and can stand still for a while.
+The setup puts the picture for the menu into your copy of the program, from your own game. If that does not work, the menu shows this
+project's own blue symbol. This copy of r3hd.nro is for you alone as well: do not give it to others.
+
+Settings
+You can play with the default settings. The settings file is switch/r3hd/settings.txt. HD+ is the default, with 4x anisotropic
+filtering, edge smoothing off and 720p internal resolution in both handheld and docked modes. For the native renderer:
+  R3HD_PLUME_HANDHELD_RES=900p   or 1080p: a finer picture in handheld mode, with fewer frames per second. Without the line: 720p.
+  R3HD_PLUME_DOCKED_RES=900p     or 1080p: the same in the dock. Without the line: 720p.
+  R3HD_PLUME_OSD=1               frames per second and resolution on the screen. Without the line: off.
+If numbers are on the screen that you do not want, an earlier settings.txt still has that line: take it out.
+
+Speed
+The native renderer is substantially faster than the compatible renderer, but performance varies by scene and device. At stock clocks,
+particle-heavy scenes can drop well below 30 FPS (around 17 FPS in handheld mode in the Globox scene at the start of Clearleaf Forest).
+Higher clocks can improve performance substantially. Overclocking is optional; this program does not apply it. 60 FPS is not guaranteed.
+
+A new version
+The same steps with the new archive, but choose "Update" instead of "First setup", on the computer and on the phone. It makes a small
+folder "Rayman 3 HD Switch update" with only the new program and the graphics file. Copy the folder "switch" from it to the console and let
+it merge. It has no settings.txt, no saves and no game in it, so it cannot replace yours. The new defaults are in settings_new.txt.
+If you chose the memory card itself, it is renewed in place: the game, your saves and a settings.txt that you changed stay.
+
+The graphics file belongs to one version: "Update" of the new archive makes it again when that is needed.
+
+The two renderers
+If the native renderer does not start once, the next start uses the compatible one by itself. To try the native one
+again, delete switch/r3hd/cache/plume_failed.flag, or choose the memory card itself in the setup and press "First setup". To choose the compatible one yourself, copy settings_xenos.txt over settings.txt. Your saves are the same for both.
+If the native renderer is chosen but cannot be used, the console shows a page with the reason before the game starts.
+
+Known issue
+Opening Achievements from the main menu can freeze the game. Avoid this menu for now. If it happens, close the game from the HOME Menu
+and start it again.
+
+If something is wrong
+The setup says what it is. The lines in grey are for a report. On the console the program writes switch/r3hd/R3HD_REPORT.txt.
+
+To remove it: back up your saves in switch/r3hd/user first, then delete the folder switch/r3hd.
+The licences of all parts are in switch/r3hd/legal.
+
+
+NINTENDO SWITCH İÇİN KURULUM
+
+Gereksinimler
+- Homebrew çalıştırabilen bir Nintendo Switch (Atmosphere 1.10 veya daha yeni).
+- Konsolun SD kartında 4 GB boş alan.
+- Xbox 360 için yasal olarak edindiğiniz Rayman 3 HD kopyası (Title Update uygulanmamış olmalı). Oyun paketi, Xbox 360'ın depolama
+  aygıtında şu klasörde bulunur:
+      Content\0000000000000000\5841123F\000D0000
+  Ayıklanmış oyun dosyalarının bulunduğu klasörü (Default.xex ve diğer dosyalar) de kullanabilirsiniz.
+Oyun bu pakete dahil değildir. Kurulum aracı oyun dosyası indirmez.
+
+Kurulum iki adımdan oluşur:
+1. Bilgisayarınızda veya Android cihazınızda, seçtiğiniz bir klasöre dosyaları hazırlayın. Bu cihazlardan yalnızca biri yeterlidir.
+2. Hazırlanan "switch" klasörünü istediğiniz yöntemle konsola aktarın. SD kartı konsoldan çıkarmanız gerekmez.
+
+Bilgisayarda kurulum
+1. Arşivin tamamını bir klasöre çıkartın.
+2. Windows: "Prepare Switch files.cmd" dosyasına çift tıklayın.
+   Linux x86-64: terminalde sh prepare_switch_files.sh komutunu çalıştırın. Python 3.9 veya daha yeni bir sürüm ve Tk (python3-tk paketi)
+   gereklidir. macOS ve Linux ARM64 desteklenmez. Bu sistemlerin yerine Windows x64, Linux x86-64 veya Android uygulamasını kullanın.
+   Kurulum aracının yanında açılan küçük terminal penceresi, araç başlatılamazsa hata nedenini gösterir.
+3. Oyun paketinizi veya ayıklanmış oyun klasörünü seçin. Kaynak dosyalar değiştirilmez.
+4. Dosyaların hazırlanacağı klasörü seçin (örneğin Belgeler). Kurulum aracı burada "switch" klasörünü oluşturur.
+5. "İlk kurulum" düğmesine basın. Yaklaşık 2,1 GB veri yazılır ve doğrulanır. "Durdur", yarım kalan kurulum dosyalarını kaldırır.
+   Son olarak, daha hızlı yerel görüntüleme için kendi oyununuzdan bir grafik dosyası oluşturulur. Bu dosyayı başkalarıyla paylaşmayın.
+   Oluşturulamazsa oyun uyumlu görüntüleme yöntemini kullanır.
+6. Hazırlanan "switch" klasörünü aşağıda anlatıldığı gibi konsola aktarın. "Dosyaları denetle" ile hazırlanan dosyaları tekrar
+   doğrulayabilirsiniz.
+
+Bilgisayar olmadan Android telefon veya tablet üzerinden kurulum
+1. Rayman 3 HD Recompiled Android uygulamasını (ARM64, Android 11 veya daha yeni) kurun, açın ve kendi oyununuzu uygulamaya aktarın.
+2. Bu kurulum arşivini olduğu gibi Android cihazınıza kopyalayın. Arşivi çıkartmayın.
+3. Uygulamada "Nintendo Switch dosyalarını hazırla", ardından "İlk kurulum" seçeneğini seçin. Önce arşivi, sonra cihazınızda bir
+   klasörü (örneğin Documents) seçin. Uygulama burada "switch" klasörünü oluşturur. Yaklaşık 3 GB boş alan gerekir.
+   Bilgisayardaki kurulumla aynı dosyalar yazılır ve doğrulanır. "Durdur" ile işlem durdurulsa da tamamlanan dosyalar korunur;
+   işlemi yeniden başlatarak devam edebilirsiniz.
+4. "switch" klasörünü aşağıdaki yöntemlerden biriyle konsola aktarın. Aktarım tamamlandıktan sonra hazırlanan klasörü telefonunuzdan
+   silebilirsiniz.
+
+Dosyaları konsola aktarma
+"switch" klasörünü konsolun SD kartının kök dizinine kopyalayın. Kartta zaten "switch" klasörü varsa klasörleri birleştirin;
+mevcut klasörü bütünüyle değiştirmeyin.
+
+- USB ile (kart konsoldayken): Switch'te Hekate'yi başlatın. Tools > USB Tools > SD Card menüsünü açın. Bilgisayarınızı veya USB
+  depolamayı destekleyen Android cihazınızı bağlayın ve dosya yöneticisiyle kopyalayın. Kabloyu çıkarmadan önce sürücüyü güvenle kaldırın.
+- Ağ veya USB üzerinden: Switch için kullandığınız dosya aktarım aracını kullanabilirsiniz.
+- Kart okuyucuyla: SD kartı bilgisayara bağlayın. Kurulum aracında hedef olarak doğrudan kartı da seçebilirsiniz. Android'e doğrudan
+  bağlı kartlarda ise kartın kök dizini yerine "switch" klasörünü seçin (yoksa oluşturun).
+
+Switch'te oyunu başlatma
+1. Kurulu bir oyunu başlatırken R düğmesini basılı tutarak homebrew menüsünü açın. "Rayman 3 HD Recompiled"ı seçin.
+   Albüm üzerinden başlatmayın; bu yöntem oyuna yeterli bellek sağlamaz.
+2. İlk açılışta gölgelendiriciler hazırlanırken görüntü kısa bir süre sabit kalabilir.
+Kurulum aracı kendi oyun kopyanızdaki simgeyi hazırlanan r3hd.nro dosyasına ekler. Bu işlem başarısız olursa projenin mavi simgesi
+gösterilir. Oyunun simgesini içeren kişiselleştirilmiş r3hd.nro dosyasını başkalarıyla paylaşmayın.
+
+Ayarlar
+Oyunu varsayılan ayarlarla oynayabilirsiniz. Ayarlar switch/r3hd/settings.txt dosyasındadır. Varsayılan profil HD+, anizotropik
+filtreleme 4x, kenar yumuşatma kapalı ve dahili çözünürlük hem elde hem TV modunda 720p'dir. Yerel görüntüleme için:
+  R3HD_PLUME_HANDHELD_RES=900p veya 1080p : Elde daha net görüntü, daha fazla GPU yükü. Varsayılan: 720p.
+  R3HD_PLUME_DOCKED_RES=900p   veya 1080p : TV modunda dahili çözünürlük. Varsayılan: 720p.
+  R3HD_PLUME_OSD=1                       : FPS ve dahili çözünürlüğü ekranda gösterir. Varsayılan: kapalı.
+Ekrandaki FPS ve çözünürlük bilgilerini istemiyorsanız eski settings.txt dosyanızdaki R3HD_PLUME_OSD=1 satırını kaldırın.
+
+Performans
+Yerel görüntüleme, uyumlu görüntülemeye göre belirgin ölçüde daha hızlıdır. Yine de performans sahneye ve donanıma göre değişir.
+Standart saat hızlarında yoğun parçacık efektleri içeren sahneler 30 FPS'nin çok altına düşebilir (örneğin Clearleaf Forest'ın
+başındaki Globox sahnesinde, elde yaklaşık 17 FPS). Daha yüksek saat hızları performansı önemli ölçüde artırabilir. Hız aşırtma
+isteğe bağlıdır; program saat hızlarını kendiliğinden değiştirmez. Sabit 60 FPS garanti edilmez.
+
+Güncelleme
+Yeni sürümün arşivini kullanarak bilgisayarda veya Android'de aynı adımları izleyin, ancak "İlk kurulum" yerine "Güncelleme"yi seçin.
+"Rayman 3 HD Switch update" adlı küçük güncelleme klasörü oluşturulur. İçindeki "switch" klasörünü konsola kopyalayıp mevcut klasörle
+birleştirin. Paket settings.txt dosyanızı, kayıtlarınızı veya mevcut oyun dosyalarınızı değiştirmez; yeni varsayılan ayarlar
+settings_new.txt dosyasındadır. Bilgisayardaki kurulumda doğrudan SD kartı hedef seçerseniz mevcut kurulum yerinde güncellenir,
+oyun dosyaları, kayıtlar ve değiştirdiğiniz settings.txt korunur.
+Grafik dosyası sürüme özeldir. Gerektiğinde yeni sürümün "Güncelleme" işlemi dosyayı yeniden oluşturur.
+
+Görüntüleme yöntemleri
+Yerel görüntüleme başlatılamazsa oyun bir sonraki açılışta otomatik olarak uyumlu görüntülemeye geçer. Tekrar denemek için
+switch/r3hd/cache/plume_failed.flag dosyasını silin veya kurulumda kartı doğrudan hedef seçip "İlk kurulum"u kullanın.
+Uyumlu görüntülemeyi kendiniz seçmek için settings.txt dosyasını yedekleyip R3HD_RENDERER=xenos satırını kullanabilir ya da
+settings_xenos.txt dosyasını settings.txt üzerine kopyalayabilirsiniz. Her iki yöntem de aynı oyun kayıtlarını kullanır.
+Yerel görüntüleme seçili olduğu halde kullanılamazsa oyun başlamadan önce nedenini açıklayan bir ekran gösterilir.
+
+Bilinen sorun
+Ana menüden Başarımlar (Achievements) menüsünü açmak oyunun yanıt vermemesine neden olabilir. Şimdilik bu menüyü kullanmayın.
+Bu durumla karşılaşırsanız HOME menüsünden oyunu kapatıp yeniden başlatın.
+
+Bir sorunla karşılaşırsanız
+Kurulum aracı hatanın nedenini gösterir. Gri renkli satırlar hata raporlarında kullanılabilir. Konsoldaki günlük dosyası:
+switch/r3hd/R3HD_REPORT.txt
+
+Kaldırma: Önce switch/r3hd/user klasöründeki kayıtlarınızı yedekleyin, ardından switch/r3hd klasörünü silin.
+Üçüncü taraf lisansları switch/r3hd/legal klasöründedir.

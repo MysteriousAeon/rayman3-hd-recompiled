@@ -1,0 +1,6 @@
+{
+  "note": "public facts only; the key is outside the repository (docs/development/ANDROID_SIGNING.md)",
+  "package": "r3hd.port",
+  "alias": "r3hd-release",
+  "certificate_sha256": "9d1d9b8141eb6c9b5e5e7423ff0342ffbb995b905bfe4c5f6ddaa49921aed2e6"
+}

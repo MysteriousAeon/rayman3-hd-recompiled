@@ -463,13 +463,13 @@ int main() {
     check("panel: the installation's model loads", f.Wait());
     f.panel->HiddenTest("choose", "hud_toggle", "f5");
     f.panel->HiddenTest("choose", "discord_presence", "off");
-    f.panel->HiddenTest("choose", "render_scale", "2");
+    f.panel->HiddenTest("choose", "game_language", "fr");
     check("panel: a choice acts only after Apply", !f.hud && f.Now("hud_toggle") == "off");
     f.panel->HiddenTest("apply", "", "");
     check("panel: Apply acts at once, before the file is written", f.hud && f.discord == 1 && f.Now("hud_toggle") == "f5");
     check("panel: a key for the next start says so and changes nothing",
-          f.State("render_scale") == S::kRestart && f.Now("render_scale") != "2");
-    check("panel: saved", f.Wait() && f.panel->Saved("hud_toggle") == "f5" && f.panel->Saved("render_scale") == "2" &&
+          f.State("game_language") == S::kRestart && f.Now("game_language") != "fr");
+    check("panel: saved", f.Wait() && f.panel->Saved("hud_toggle") == "f5" && f.panel->Saved("game_language") == "fr" &&
                               f.panel->Saved("discord_presence") == "off");
     // G6-P227 acceptance 1 (E-728): after Apply and the reload, without reopening, the rows show what now runs. The
     // panel used to keep the values it opened with (Editor::ReadLive), so this showed Off until it was opened again.
@@ -489,6 +489,39 @@ int main() {
     check("panel: a consumer that has not asked is not called applied", f.State("hud_toggle") == S::kWaiting);
     r3hd_live::Env("R3HD_HUD_TOGGLE");
     check("panel: applied once it asked", f.State("hud_toggle") == S::kApplied);
+
+    // G6-P243 (D-467): the rendering resolution through the panel. The renderer is this test: it reads the wanted scale
+    // from the live table as r3hd_rescale.h does, and answers with the scale that runs or with a reason.
+    auto& runs = r3hd_live::Shared().draw_scale_x2;
+    runs.store(2u << 16 | 2u);
+    f.panel->HiddenTest("choose", "render_scale", "2");
+    check("resolution: a choice acts only after Apply", f.posted.empty() && f.Now("render_scale") != "2");
+    f.panel->HiddenTest("apply", "", "");
+    check("resolution: Apply posts one change and publishes nothing before it runs",
+          f.posted.size() == 1 && r3hd_live::Peek("R3HD_DRAW_SCALE").empty());
+    f.Post();
+    check("resolution: published for the renderer, not called applied before it answers",
+          r3hd_live::Peek("R3HD_DRAW_SCALE") == "2x2" && f.State("render_scale") == S::kWaiting);
+    runs.store(4u << 16 | 4u);
+    check("resolution: the renderer took it", std::string(r3hd_live::Env("R3HD_DRAW_SCALE").c_str()) == "2x2" &&
+                                                  f.State("render_scale") == S::kApplied);
+    check("resolution: saved and shown", f.Wait() && f.panel->Saved("render_scale") == "2" && f.panel->Shown("render_scale") == "2");
+    f.panel->HiddenTest("choose", "render_scale", "3");
+    f.panel->HiddenTest("apply", "", "");
+    f.Post();
+    r3hd_live::Env("R3HD_DRAW_SCALE");
+    r3hd_live::Fail("R3HD_DRAW_SCALE", "memory");
+    check("resolution: refused by the renderer, the one before is named with the reason",
+          f.Now("render_scale") == "2" && f.State("render_scale") == S::kFailed &&
+              f.session.StatusFor("render_scale").reason == "memory");
+    check("resolution: the row shows what runs", f.Wait() && f.panel->Shown("render_scale") == "2");
+    f.panel->HiddenTest("choose", "render_scale", "1");
+    f.panel->HiddenTest("apply", "", "");
+    f.Post();
+    runs.store(2u << 16 | 2u);
+    r3hd_live::Env("R3HD_DRAW_SCALE");
+    check("resolution: the next choice works after a refusal", f.Wait() && f.Now("render_scale") == "1" &&
+                                                                   f.State("render_scale") == S::kApplied && f.posted.empty());
 
     // Rapid changes are one reconnection; without a presenter it fails, everything returns and the panel shows it.
     f.panel->HiddenTest("choose", "display_vsync", "on");

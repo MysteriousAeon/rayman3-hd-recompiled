@@ -78,7 +78,8 @@ LOCK = ".r3hd_install.lock"
 TXN = ".r3hd_txn.json"
 COMPONENTS = ("app", "bin")
 # M33: mods\ = imported data mods; D-114: dev_overlay_config\ = SDK overlay files moved out of bin\ (set_aside_dev_config)
-USER_ITEMS = ("settings.json", "profiles", "save_history", "sessions", "mods", "dev_overlay_config")
+USER_ITEMS = ("settings.json", "profiles", "save_history", "sessions", "mods", "level_editor_draft.r3hdmap.json",
+              "dev_overlay_config")
 DEV_CONFIG = "r3hd.toml"
 UNINSTALLER = ("unins000.exe", "unins000.dat", "unins000.msg")
 RUNTIME_FILES = ("r3hd.exe", "rexruntime.dll", "rexgpu-xenos.dll", "ffmpeg.dll", "mspack.dll")  # M46: the LGPL DLLs (D-084)
@@ -672,8 +673,6 @@ def settings_from_args(preset, base, pairs, allow_exp, home: Path = None, fresh=
         if ui_language not in reg["settings"]["ui_language"]["values"]:
             raise Refusal("USAGE", "ui-language takes en or tr")
         keep["ui_language"] = ui_language
-    if fresh and (base if preset == "custom" else preset) == "hdplus":
-        keep["gameplay_subtitles"] = "all"  # D-090: a fresh HD+ (or Custom on HD+) starts with them; Vanilla does not
     keep_keys = keep_pad = None
     carry = {}
     if not fresh and home is not None and (home / "settings.json").is_file():
@@ -803,6 +802,104 @@ def set_preferences(home: Path, pairs, expect=None) -> dict:
         write_json(home / STATE, st)
     return {"action": "set-preferences", "changed": True, "home": str(home), "preset": settings_state(home),
             "revision": settings_revision(home)}
+
+
+# G6-P276 (D-505): the settings as one small file, to keep or to take to another installation.
+SHARED_MARK, SHARED_LIMIT = "r3hd_settings_export", 256 * 1024
+
+
+def shared_settings(path: Path):
+    """The settings in an exported file, or in a plain settings.json; None when it is something else."""
+    try:
+        if path.stat().st_size > SHARED_LIMIT:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and SHARED_MARK in data:
+        data = data.get("settings")
+    return data if isinstance(data, dict) and "preset" in data and "schema" in data else None
+
+
+def export_settings(home: Path, target: Path) -> dict:
+    home = Path(os.path.abspath(home))
+    try:
+        data = presets.load_settings_file(home / "settings.json")
+        presets.resolve(presets.load_registry(), settings=data)
+    except presets.Refused as e:
+        raise Refusal("SETTINGS_REFUSED", f"{e.code}: {e.detail}")
+    if target.exists() and shared_settings(target) is None:
+        raise Refusal("FILE_EXISTS", f"{target} is another kind of file; choose another name")
+    st = read_state(home) or {}
+    try:
+        write_json(target, {SHARED_MARK: 1, "version": st.get("version", ""), "written": now(), "settings": data})
+    except OSError as e:
+        raise Refusal("FILE_WRITE", f"{target}: {e}")
+    return {"action": "export-settings", "home": str(home), "file": str(target)}
+
+
+def fitting_settings(reg: dict, data: dict):
+    """What of a file's settings this version knows, and the names of what it does not (a file of another version)."""
+    schema = data.get("schema")
+    if isinstance(schema, bool) or schema not in presets.SETTINGS_READ:
+        raise Refusal("SETTINGS_NEWER" if isinstance(schema, int) and schema > max(presets.SETTINGS_READ) else "NOT_SETTINGS",
+                      "the file was written by a newer version" if isinstance(schema, int) else "not a settings file")
+    left = [k for k in data if k not in presets.SETTINGS_FIELDS[schema]]
+    if data.get("preset") not in ("vanilla", "hdplus", "custom"):
+        raise Refusal("NOT_SETTINGS", "not a settings file")
+    known = {}
+    for part in ("overrides", "preferences"):
+        known[part] = {}
+        for key, value in (data.get(part) if isinstance(data.get(part), dict) else {}).items():
+            s = reg["settings"].get(key)
+            if s is not None and value in s["values"] and not (s["category"] == "mandatory" and value != s["vanilla"]):
+                known[part][key] = value
+            else:
+                left.append(key)
+    preset, base = data["preset"], data.get("base") if data.get("base") in ("vanilla", "hdplus") else None
+    prefs = {**{k: v for k, v in known["overrides"].items() if presets.scope(reg["settings"][k]) == "preference"}, **known["preferences"]}
+    pairs = [f"{k}={v}" for k, v in known["overrides"].items() if presets.scope(reg["settings"][k]) != "preference"] if preset == "custom" else []
+    km = presets.load_keymap()
+    pm = presets.load_padmap(km)
+    sections = []
+    for name, check in (("keyboard", lambda v: presets.check_keyboard_section(km, v)), ("controller", lambda v: presets.check_controller_section(pm, v))):
+        section = data.get(name)
+        if section is not None:
+            try:
+                section = check(section)
+            except (presets.Refused, AttributeError, KeyError, TypeError, ValueError):
+                left.append(name)
+                section = None
+        sections.append(section)
+    try:
+        made = presets.make_settings(reg, preset, base if preset == "custom" else None, pairs, data.get("allow_experimental") is True, prefs, *sections)
+    except presets.Refused as e:
+        raise Refusal("SETTINGS_REFUSED", f"{e.code}: {e.detail}")
+    return made, sorted(set(left))
+
+
+def import_settings(home: Path, source: Path, expect=None) -> dict:
+    """Takes the settings of a file. The present ones are kept beside them; saves, mods and game files are not touched."""
+    home = Path(os.path.abspath(home))
+    data = shared_settings(source)
+    if data is None:
+        raise Refusal("NOT_SETTINGS", f"{source} is no settings file of this game")
+    data, left = fitting_settings(presets.load_registry(), data)
+    if not (home / STATE).is_file():
+        raise Refusal("NOT_INSTALLED", str(home))
+    recover_if_needed(home, lambda *_: None)
+    with Lock(home):
+        check_revision(home, expect)
+        st = read_state(home)
+        kept = ""
+        if (home / "settings.json").is_file():
+            kept = home / "settings.json.before-import"
+            shutil.copyfile(home / "settings.json", kept)
+        write_json(home / "settings.json", data)
+        st["settings"] = data
+        st["history"] = (st.get("history", []) + [{"action": "import-settings", "left_out": left, "at": now()}])[-50:]
+        write_json(home / STATE, st)
+    return {"action": "import-settings", "home": str(home), "preset": settings_state(home), "left_out": ", ".join(left), "kept": str(kept)}
 
 
 def set_option(home: Path, key: str, value: str, expect=None) -> dict:
@@ -1720,6 +1817,8 @@ def support_report(home: Path, session: str = "", env=None) -> Path:
                 lines.append("frame_gen_runtime: " + " ".join(parts)[:240])
         if log.get("host_fault_codes"):
             lines.append("host_fault_codes: " + ", ".join(map(str, log["host_fault_codes"])))
+    lines += played_lines(folder)
+    lines += performance_lines(folder)
     crash = folder / "r3hd_crash.txt"
     if crash.is_file():
         lines += ["", "[crash record]"]
@@ -1745,6 +1844,95 @@ def support_report(home: Path, session: str = "", env=None) -> Path:
     return out
 
 
+def session_logs(folder: Path) -> list:
+    """The runtime's logs of a session, oldest first."""
+    rotated = sorted((p for p in folder.glob("runtime.*.log") if p.name.split(".")[1].isdigit()),
+                     key=lambda p: int(p.name.split(".")[1]), reverse=True)
+    return [*rotated, folder / "runtime.log"]
+
+
+def played_lines(folder: Path) -> list:
+    """G6-P297: what worked in the session, from lines the runtime writes anyway: levels opened, saves, sound, buttons.
+    [] when the log has none of them. No names of people and no paths: level names and counts only."""
+    import re
+    levels, saved, failed, loaded, sound, heard_of, buttons = [], 0, [], 0, False, False, 0
+    for f in session_logs(folder):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if "M2 vfs_open path=" in line:
+                        m = re.search(r"GamedataBIN[\\/](\w+)[\\/](\w+)\.lvl result=0{8}\b", line, re.I)
+                        if m and m[1].lower() == m[2].lower() and (not levels or levels[-1] != m[1]):
+                            levels.append(m[1])
+                    elif "M20 save commit result=" in line:
+                        result = line.split("M20 save commit result=", 1)[1].split()[0]
+                        saved, failed = saved + (result == "ok"), failed + ([] if result == "ok" else [result])
+                    elif "XamContentClose caller=820E07F0" in line:   # the game closes a save it has just loaded; nothing else ends there
+                        loaded += line.rstrip().endswith("result=00000000")
+                    elif "M4 audio_output frames=" in line:
+                        m = re.search(r" nonzero=(\d+)", line)
+                        sound, heard_of = sound or bool(m and int(m[1])), True
+                    elif "R3HD input first=" in line:
+                        m = re.search(r" seen=([0-9A-Fa-f]{5})\b", line)
+                        buttons |= int(m[1], 16) if m else 0
+        except OSError:
+            continue
+    out = []
+    if levels:
+        out.append(f"levels: {len(levels)} opened, " + ("the last ones " if len(levels) > 12 else "") + ", ".join(levels[-12:]))
+    if saved or failed:
+        out.append(f"saves: {saved} written" + (f", {len(failed)} FAILED ({_field(failed[-1])[:60]})" if failed else ""))
+    if loaded:
+        out.append(f"loads: {loaded} saved games loaded")
+    if heard_of:
+        out.append("sound: " + ("sent" if sound else "only silence"))
+    if buttons:
+        out.append(f"buttons: {bin(buttons).count('1')} different ones")
+    return ["", "[played]", *out] if out else []
+
+
+def performance_lines(folder: Path) -> list:
+    """G6-P283 (D-512): how fast the game ran and what held it back, from the renderer's own line every ten seconds
+    ("R3HD load", rex/r3hd_rescale.h) and its changes of the resolution. [] when the session has none."""
+    import re
+    rows, changes = [], []
+    for f in session_logs(folder):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if "] R3HD load pictures=" in line:
+                        row = {k: float(v) for k, v in re.findall(r"(\w+)=(\d+(?:\.\d+)?)", line.split("] R3HD load ", 1)[1])}
+                        if row.get("pictures") and row.get("each_ms") and row.get("wanted_ms") and row.get("seconds"):
+                            rows.append(row)
+                    elif "] R3HD rescale frame=" in line:
+                        m = re.search(r" to=(\d+)x(\d+) halves ", line)
+                        if m:
+                            changes.append(f"{int(m[1]) * 640}x{int(m[2]) * 360}")
+        except OSError:
+            continue
+    if not rows:
+        return []
+    total = lambda k: sum(r.get(k, 0) for r in rows)   # noqa: E731
+    seconds, pictures = total("seconds"), total("pictures")
+    slow, card = total("slow_card") + total("slow_other"), total("slow_card")
+    worst = max(rows, key=lambda r: r["each_ms"])
+    timed = [r for r in rows if r.get("gpu_ms")]
+    out = ["", "[performance]", f"measured_s: {seconds:.0f} (loading left out)",
+           f"pictures_per_second: {pictures * 1000 / sum(r['each_ms'] * r['pictures'] for r in rows):.1f} on average, "
+           f"{1000 / worst['each_ms']:.1f} in the slowest ten seconds; wanted {1000 / rows[-1]['wanted_ms']:.0f}",
+           f"slow_seconds: {slow:.0f}" + (f" ({card:.0f} because of the graphics card, {slow - card:.0f} for another reason: "
+                                          "the processor, a film at 30, a short load)" if slow else "")]
+    if timed:
+        out.append(f"graphics_card_ms: {sum(r['gpu_ms'] * r['pictures'] for r in timed) / sum(r['pictures'] for r in timed):.2f} "
+                   f"for a picture, {max(r['gpu_ms'] for r in timed):.2f} in the heaviest ten seconds")
+    if total("budget_mb"):
+        out.append(f"graphics_memory_mb: {max(r.get('memory_mb', 0) for r in rows):.0f} at most; "
+                   f"{min(r['budget_mb'] for r in rows if r.get('budget_mb')):.0f} offered by the system at least")
+    if changes:
+        out.append(f"resolution_changes: {len(changes)}, the last ones to " + ", ".join(changes[-6:]))
+    return out
+
+
 def _field(v) -> str:
     return " ".join(str(v).replace("\t", " ").split())
 
@@ -1754,6 +1942,7 @@ def launcher_model(home: Path, releases=None) -> str:
     Read-only and quick (file presence and sizes, no hashing). Row kinds, in this order:
       R3HD_LAUNCHER_MODEL schema | HOME path | PRODUCT name | VERSION v | INSTALL state | FILES state n first |
       DATA state detail | RUNNING 0/1 | LASTRUN session exit failed(0/1) | SETTINGS state preset base label detail |
+      SAFEGRAPHICS 1 (G6-P281, D-510: only while two failed starts make the next one use basic graphics) |
       REVISION sha256|none (D-139) |
       PRESET key name text |
       GROUP key name | SETTING key group scope category label help note vanilla hdplus current (11 fields) |
@@ -1762,6 +1951,7 @@ def launcher_model(home: Path, releases=None) -> str:
       VALUE_SLIDER key (G6-P199, D-421: a slider over the key's VALUE rows with an entry box for the value) |
       FORCED key value other other_value other2 from to note (G6-P199, D-424: shown as value, disabled, with the note,
       while other = other_value and other2 is from..to; the stored value is kept) |
+      SLOWERPC key value (G6-P284, D-513: what "For a slower computer" chooses) |
       KEYBOARD state layout warnings | KEYLAYOUT key name text | KEYGROUP key name |
       KEYINPUT id group hidden(0/1) required(0/1) pad action | KEYDEFAULT layout id key... |
       KEYBIND id key... | KEYNAME name label scans reserved_reason mouse(0/1) | KEYFALLBACK key input | KEYNOTE text |
@@ -1818,6 +2008,8 @@ def launcher_model(home: Path, releases=None) -> str:
             out = presets.resolve(reg, settings=presets.load_settings_file(f))
             values = out["values"]
             rows.append(("SETTINGS", "ok", out["preset"], out["base"], out["label"], ""))
+            if presets.safe_start(reg, values, home / "sessions")["active"]:
+                rows.append(("SAFEGRAPHICS", 1))
         except presets.Refused as e:
             rows.append(("SETTINGS", "invalid", "vanilla", "vanilla", "vanilla", f"{e.code}: {e.detail}"))
     rows.append(("REVISION", settings_revision(home)))  # D-139: what a writer names as --expect-revision
@@ -1849,6 +2041,7 @@ def launcher_model(home: Path, releases=None) -> str:
             rows.append(("VALUE_SLIDER", o["key"]))
         if o["range"]:  # D-108: shown as a slider over its VALUE rows (min ... max)
             rows.append(("SLIDER", o["key"], o["range"]["min"], o["range"]["max"], o["range"].get("unit", "")))
+    rows += [("SLOWERPC", k, v) for k, v in reg.get("slower_computer", {}).items()]  # G6-P284 (D-513)
     km = presets.load_keymap()
     kb = keyboard_state(home)
     rows.append(("KEYBOARD", kb["state"], kb["layout"], " ".join(kb["warnings"])))
@@ -2004,30 +2197,32 @@ def selftest() -> int:
                   read_json(home / "settings.json")["preset"] == "hdplus" and list(home.glob("settings.json.invalid-*")))
             check("repair with another payload refused", refused(lambda: repair(home, make_fixture(t, "0.30.0", b"v2")[0],
                                                                                 releases=rels, log=quiet), "PAYLOAD_MISMATCH"))
-            check("a new installation starts in fullscreen, a new HD+ one with gameplay subtitles (D-090); repair "
+            check("a new installation starts in fullscreen, HD+ with gameplay subtitles of itself (D-549); repair "
                   "restores that from the record (M31)",
-                  read_json(home / "settings.json")["preferences"] == {"display": "fullscreen", "gameplay_subtitles": "all", **DS})
+                  read_json(home / "settings.json")["preferences"] == {"display": "fullscreen", **DS}
+                  and settings_state(home)["values"]["gameplay_subtitles"] == "all")
             set_preset(home, "hdplus", pairs=["display=windowed"])
             check("choosing the window stores the default (nothing) and resolves windowed (M31)",
-                  read_json(home / "settings.json")["preferences"] == {"gameplay_subtitles": "all", **DS}
+                  read_json(home / "settings.json")["preferences"] == DS
                   and settings_state(home)["values"]["display"] == "windowed")
             # preset change without reinstall
             r = set_preset(home, "custom", "hdplus", ["cursor=visible"])
             s = read_json(home / "settings.json")
             check("set-preset custom; a preference goes to preferences (M30)", s["preset"] == "custom"
-                  and s["overrides"] == {} and s["preferences"] == {"cursor": "visible", "gameplay_subtitles": "all", **DS} and s["schema"] == 3
+                  and s["overrides"] == {} and s["preferences"] == {"cursor": "visible", **DS} and s["schema"] == 3
                   and (home / "bin" / "r3hd.exe").read_bytes() == b"MZ exe v1")
             # M30 (D-067): preferences survive a preset change; custom overrides do not
             set_preset(home, "custom", "vanilla", ["texture_orient=corrected", "render_scale=2"])
             set_preset(home, "hdplus")
             s = read_json(home / "settings.json")
             check("switching to a fixed preset keeps preferences and drops custom overrides", s["preset"] == "hdplus"
-                  and "overrides" not in s and s["preferences"] == {"cursor": "visible", "gameplay_subtitles": "all", "render_scale": "2", **DS})
+                  and "overrides" not in s and s["preferences"] == {"cursor": "visible", "render_scale": "2", **DS})
             set_preset(home, "vanilla", pairs=["render_scale=auto", "display=fullscreen"])
             s = read_json(home / "settings.json")
             check("a preference set back to its default is not stored; a fixed preset takes preferences",
-                  s["preset"] == "vanilla" and s["preferences"] == {"cursor": "visible", "display": "fullscreen",
-                                                                    "gameplay_subtitles": "all", **DS})
+                  s["preset"] == "vanilla" and s["preferences"] == {"cursor": "visible", "display": "fullscreen", **DS}
+                  and settings_state(home)["values"]["gameplay_subtitles"] == "original")
+            set_option(home, "gameplay_subtitles", "all")
             set_option(home, "gameplay_subtitles", "original")
             check("gameplay subtitles turned off on vanilla: the default, not stored (D-090)",
                   read_json(home / "settings.json")["preferences"] == {"cursor": "visible", "display": "fullscreen", **DS})
@@ -2046,6 +2241,11 @@ def selftest() -> int:
                   read_json(home / "settings.json")["preset"] == "hdplus"
                   and settings_state(home)["values"]["gameplay_subtitles"] == "all"
                   and not set_option(home, "gameplay_subtitles", "all")["changed"])
+            set_option(home, "gameplay_subtitles", "original")
+            set_preset(home, "hdplus", pairs=["cursor=visible"])
+            check("gameplay subtitles turned off on HD+ stay off (D-549)",
+                  read_json(home / "settings.json")["preferences"].get("gameplay_subtitles") == "original"
+                  and settings_state(home)["values"]["gameplay_subtitles"] == "original")
             set_preset(home, "custom", "vanilla", ["texture_orient=corrected"])
             set_option(home, "gameplay_subtitles", "original")
             s = read_json(home / "settings.json")
@@ -2065,7 +2265,8 @@ def selftest() -> int:
             set_option(home, "gameplay_subtitles", "all")
             check("its first save migrates it to HD+ with the preference, keeping the others (D-090)",
                   read_json(home / "settings.json") == {"schema": 3, "preset": "hdplus", "preferences":
-                                                        {"display": "fullscreen", "gameplay_subtitles": "all"}})
+                                                        {"display": "fullscreen"}}
+                  and settings_state(home)["values"]["gameplay_subtitles"] == "all")
             set_option(home, "gameplay_subtitles", "original")
             set_preset(home, "vanilla", pairs=["render_scale=auto", "display=fullscreen"])
             (home / "settings.json").write_text('{"schema": 1, "preset": "custom", "base": "hdplus", "overrides": '
@@ -2185,8 +2386,9 @@ def selftest() -> int:
                   and s["overrides"] == {"combo_close": "delayed", "layer_coords": "separate",
                                          "red_correction": "bypass", "texture_orient": "corrected", "sky_clear": "background",
                                          "lit_uv_scroll": "applied", "power_swirl": "restored", "beam_color": "restored",
-                                         "lockon_far_color": "restored", "crown_cutout": "cutout"}  # Enter keeps HD+ values (D-218, D-219, D-221, D-363); seamless_loops equals its Vanilla default (D-457)
-                  and s["preferences"] == {"cursor": "visible", "render_scale": "2", "dualsense_light": "off",
+                                         "lockon_far_color": "restored", "crown_cutout": "cutout",
+                                         "texture_filter": "aniso16", "edge_smoothing": "corrected", "saving_box": "light"}  # Enter keeps HD+ values (D-218, D-219, D-221, D-363); seamless_loops equals its Vanilla default (D-457)
+                  and s["preferences"] == {"cursor": "visible", "render_scale": "2", "gameplay_subtitles": "all", "dualsense_light": "off",
                                            "dualsense_trigger": "off"})  # D-108: a named DualSense option is kept
             check("configure (Custom): Enter keeps seamless loops on, by the shared default (D-457)",
                   presets.resolve(presets.load_registry(), settings=s)["values"]["seamless_loops"] == "seamless")
@@ -2393,15 +2595,16 @@ def selftest() -> int:
             check("D-114: a confirmed removal of the user data removes dev_overlay_config\\ with it",
                   not dev_dir.exists() and "dev_overlay_config" in r["user_data_removed"] and not h11.exists())
             check("describe-options lists the shown adjustable settings only (M31: cursor and save clock hidden)",
-                  [o["key"] for o in describe_options()] == ["display", "window_size", "render_scale", "display_vsync", "frame_rate_limit", "frame_gen", "combo_close", "layer_coords",
+                  [o["key"] for o in describe_options()] == ["display", "window_size", "ultrawide", "render_scale", "msaa", "display_vsync", "frame_rate_limit", "frame_gen", "combo_close", "layer_coords",
                                                              "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
                                                              "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "seamless_loops",  # D-218 / D-219 / D-221 / D-363 / D-447
-                                                             "gameplay_subtitles", "subtitle_background", "hud_toggle", "controller_prompts",
-                                                             "controller_camera_sensitivity", "controller_left_deadzone",
-                                                             "controller_right_deadzone", "mouse_camera", "mouse_sensitivity",
-                                                             "mouse_buttons", "game_language", "discord_presence",
+                                                             "texture_filter", "edge_smoothing", "saving_box",  # G6-P235
+                                                             "gameplay_subtitles", "subtitle_background", "subtitle_size", "hud_toggle", "controller_prompts",
+                                                             "controller_camera_sensitivity", "controller_invert_camera", "controller_left_deadzone",
+                                                             "controller_right_deadzone", "controller_vibration", "mouse_camera", "mouse_sensitivity",
+                                                             "mouse_buttons", "game_language", "field_of_view", "picture_scaling", "brightness", "background_sound", "scale_when_slow", "mono_sound", "discord_presence",
                                                              "dualsense_light", "dualsense_trigger",
-                                                             "dualsense_trigger_strength", "dualsense_speaker",
+                                                             "dualsense_speaker", "dualsense_trigger_strength",
                                                              "dualsense_speaker_volume", "diagnostics"])
             r = install(t / "H10", pl, tree, "vanilla", pairs=["render_scale=2"], releases=rels, log=quiet)
             r = install(t / "H10", pl3, None, "hdplus", releases=rels, log=quiet)
@@ -2557,7 +2760,7 @@ def selftest() -> int:
             h12 = t / "H12"
             install(h12, pl, tree, "custom", "hdplus", ["display=windowed", "window_size=1920x1080"], releases=rels, log=quiet)
             check("an explicit window choice at the first install wins over the install default (M31)",
-                  read_json(h12 / "settings.json")["preferences"] == {"window_size": "1920x1080", "gameplay_subtitles": "all", **DS})
+                  read_json(h12 / "settings.json")["preferences"] == {"window_size": "1920x1080", **DS})
             check("a fresh Vanilla installation starts without gameplay subtitles (D-090); Custom follows its base",
                   "gameplay_subtitles" not in read_json(t / "H10" / "settings.json")["preferences"])
             # M31 (D-068): progress and cancellation.
@@ -2622,6 +2825,36 @@ def selftest() -> int:
                   r["action"] == "update" and read_json(h15 / STATE)["version"] == "0.31.0"
                   and verify(h15, True, rels)["result"] == "healthy")
             cancel.unlink()
+            # G6-P276 (D-505): settings as a file.
+            shared = t / "my settings.json"
+            set_preset(h15, "custom", "hdplus", ["render_scale=3", "brightness=110"], controller={"a": "b", "b": "a"})
+            wanted = read_json(h15 / "settings.json")
+            export_settings(h15, shared)
+            check("a settings file holds the settings and no path or name of this computer",
+                  read_json(shared)["settings"] == wanted and str(t) not in shared.read_text("utf-8"))
+            r = import_settings(h17, shared)
+            check("another installation takes them all: preset, preferences, buttons; its own are kept beside them",
+                  read_json(h17 / "settings.json") == wanted and r["left_out"] == "" and Path(r["kept"]).is_file()
+                  and read_json(h17 / STATE)["settings"] == wanted)
+            import_settings(h17, Path(r["kept"]))
+            check("the kept file brings the earlier settings back", read_json(h17 / "settings.json")["preset"] == "vanilla")
+            odd = json.loads(shared.read_text("utf-8"))
+            odd["settings"]["preferences"]["no_such_setting"] = "on"
+            odd["settings"]["preferences"]["brightness"] = "9000"
+            odd["settings"]["controller"] = {"buttons": {"a": "b"}}
+            shared.write_text(json.dumps(odd), "utf-8")
+            r = import_settings(h17, shared)
+            check("what this version does not know is left out by name, the rest is taken",
+                  r["left_out"] == "brightness, controller, no_such_setting"
+                  and read_json(h17 / "settings.json")["preferences"].get("render_scale") == "3")
+            before = (h17 / "settings.json").read_bytes()
+            shared.write_text("[1]", "utf-8")
+            check("another kind of file is refused both ways and nothing changes",
+                  refused(lambda: import_settings(h17, shared), "NOT_SETTINGS") and refused(lambda: export_settings(h17, shared), "FILE_EXISTS")
+                  and (h17 / "settings.json").read_bytes() == before and shared.read_text("utf-8") == "[1]")
+            odd["settings"]["schema"] = 99
+            shared.write_text(json.dumps(odd), "utf-8")
+            check("a file of a newer version is refused", refused(lambda: import_settings(h17, shared), "SETTINGS_NEWER"))
             uninstall(t / "H10", releases=rels, log=quiet)
             check("uninstall removes the launcher with the other owned files", not (t / "H10" / "app").exists()
                   and (t / "H10" / "settings.json").is_file())
@@ -2655,7 +2888,7 @@ def emit(result: dict, args, code: int):
         lines = [f"RESULT={result.get('result', 'ok')}", f"CODE={result.get('code', '')}",
                  f"MESSAGE={' '.join(str(result.get('message', '')).split())}"]
         for k in ("release", "kind", "display_name", "version", "preset_label", "detail", "desktop_shortcut",
-              "settings_shortcut", "gameplay_subtitles", "changed", "revision"):
+              "settings_shortcut", "gameplay_subtitles", "changed", "revision", "left_out"):
             if result.get(k) is not None:
                 lines.append(f"{k.upper()}={' '.join(str(result[k]).split())}")
         Path(args.result_file).write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
@@ -2665,7 +2898,7 @@ def emit(result: dict, args, code: int):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["check-source", "preflight", "install", "verify", "repair", "set-preset", "set-option",
-                                    "set-preferences",
+                                    "set-preferences", "export-settings", "import-settings",
                                     "status", "uninstall", "describe-options", "configure", "launcher-model", "selftest",
                                     "support-report"])
     ap.add_argument("source_arg", nargs="?")
@@ -2689,6 +2922,7 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--session", help="support-report: the sessions\\ folder name (default: the newest)")
     ap.add_argument("--result-file")
+    ap.add_argument("--file", help="export-settings / import-settings: the settings file (G6-P276)")
     ap.add_argument("--progress", action="store_true", help="install: R3HD_STEP / R3HD_PROGRESS lines on stdout (M31)")
     ap.add_argument("--cancel-file", help="install: stop and discard the staged work when this file appears (M31)")
     ap.add_argument("--desktop-shortcut", choices=["0", "1"], help="install: record the front end's desktop shortcut choice (M31)")
@@ -2779,6 +3013,14 @@ def main() -> int:
             r = set_preferences(Path(a.home), a.pairs, a.expect_revision)
             r["message"] = "changed" if r["changed"] else "unchanged"
             r["changed"] = int(r["changed"])
+        elif a.cmd in ("export-settings", "import-settings"):
+            need("home", "file")
+            if a.cmd == "export-settings":
+                r = export_settings(Path(a.home), Path(os.path.abspath(a.file)))
+                r["message"] = f"settings written: {r['file']}"
+            else:
+                r = import_settings(Path(a.home), Path(os.path.abspath(a.file)), a.expect_revision)
+                r["message"] = "settings taken" + (f"; left out: {r['left_out']}" if r["left_out"] else "")
         elif a.cmd == "configure":
             need("home")
             r = configure(Path(a.home))

@@ -17,7 +17,10 @@ cursor is moved, no input is injected, the active desktop is never switched):
      the runner contains no SwitchDesktop / SendInput / SetCursorPos / keybd_event / mouse_event; AGENTS.md
      states the rule.
 """
+import ast
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,13 +55,69 @@ def isolated(tmp, tag, cmd, extra=()):
     return p.returncode, rec, (log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""), p.stdout
 
 
+# Programs for people: they may open windows. Every other tracked Python file that can must go through the guard (D-519).
+PROGRAMS = {"tools/linux/r3hd_settings_gui.py", "tools/r3hd_level_editor.py", "tools/r3hd_saves_window.py", "tools/r3hd_scene_view.py",
+            "tools/r3hd_workshop.py", "tools/save_converter/convert_gui.py", "tools/portability/setup_device_window.py",
+            "tools/r3hd_scene_gl.py"}   # the last is the library behind the 3D window
+OPENS = re.compile(r"\bTk\(\)|\.Context\(|R3HD_GUI_SMOKE")
+GUARDS = ("r3hd_gui_test.private(", "require_isolated_desktop(", "require_isolation(", "RUNNER")
+# What would act on the person's own desktop. A name that only a check of its absence holds is written there as text.
+FORBIDDEN = ("SendInput", "SetCursorPos", "mouse_event", "keybd_event", "SwitchDesktop", "pyautogui", "SendKeys", "AppActivate",
+             "AttachThreadInput", "SwitchToThisWindow", "SetForegroundWindow")
+
+
+def unguarded(text):
+    return bool(OPENS.search(text)) and not any(g in text for g in GUARDS)
+
+
+def calls(text):
+    """The forbidden functions that this source calls: names and attributes, not words in texts and comments."""
+    found = set()
+    for n in ast.walk(ast.parse(text)):
+        name = n.func.attr if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) else \
+            n.func.id if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) else ""
+        if name in FORBIDDEN:
+            found.add(name)
+    return found
+
+
+def windows():
+    sys.path.insert(0, str(ROOT / "tools"))
+    files = subprocess.run(["git", "ls-files", "tools/*.py"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    text = {f: (ROOT / f).read_text(encoding="utf-8-sig") for f in files if (ROOT / f).is_file()}
+    check("5a every test that can open a window goes through the guard", not (bad := [
+        f for f, s in text.items() if f not in PROGRAMS and unguarded(s)]), bad)
+    check("5b no tool calls a function that moves the pointer, types or takes the focus of the desktop", not (bad := {
+        f: c for f, s in text.items() if (c := calls(s))}), bad)
+    check("5c the check itself finds an unguarded window and a forbidden call",
+          unguarded("import tkinter as tk\nr = tk.Tk()\nr.withdraw()\n") and calls("user32.SetForegroundWindow(h)") == {"SetForegroundWindow"}
+          and not calls("x = 'SetForegroundWindow'"))
+    import r3hd_isolated_run as iso
+    here_input = iso.current_desktop_is_input()
+    with tempfile.TemporaryDirectory(prefix="g6p290_") as t:
+        test = Path(t, "test.py")
+        test.write_text("import sys\nsys.path.insert(0, r'%s')\nimport r3hd_gui_test\nr3hd_gui_test.private(__file__)\n"
+                        "import r3hd_isolated_run as i\nprint('INPUT', i.current_desktop_is_input(), sys.argv[1:])\nsys.exit(7)\n" % (ROOT / "tools"),
+                        encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k not in ("R3HD_ATTENDED_GUI_TEST", "R3HD_GUI_TEST_INSIDE")}
+        p = subprocess.run([sys.executable, str(test), "a b"], capture_output=True, text=True, env=env, timeout=120)
+        check("5d a test started on the person's desktop runs on a private one, with its arguments, output and exit code",
+              p.returncode == 7 and "INPUT False ['a b']" in p.stdout and ("private desktop" in p.stdout) == bool(here_input), p.stdout + p.stderr)
+        if here_input:
+            p = subprocess.run([sys.executable, str(test)], capture_output=True, text=True, env={**env, "R3HD_GUI_TEST_INSIDE": "1"}, timeout=120)
+            check("5e without a private desktop it refuses and starts nothing", p.returncode == 91 and "INPUT" not in p.stdout, (p.returncode, p.stdout))
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="g6p200_focus_") as t:
         tmp = Path(t)
         child = tmp / "tk_child.py"
         child.write_text(TK_CHILD, encoding="utf-8")
 
-        code, rec, _, out = isolated(tmp, "contained", [sys.executable, str(child), "spawn"])
+        for turn in range(3):   # a person who changes windows meanwhile says nothing about the run: then once more
+            code, rec, _, out = isolated(tmp, f"contained{turn or ''}", [sys.executable, str(child), "spawn"])
+            if rec.get("foreground_preserved") is True or code != 0 or any(e["ours"] for e in rec.get("input_foreground_changes", [])):
+                break
         acts = [a for a in rec.get("private_activations", []) if a.get("class") == "TkTopLevel"]
         check("1a isolated run exits 0 with zero violations", code == 0 and rec.get("violations") == [], out)
         check("1b private desktop verified non-input and hooked",
@@ -112,6 +171,7 @@ def main():
     body = code_only.split('"""', 2)[2]
     check("4c the runner never switches desktops, injects input or moves the cursor",
           not any(w in body for w in ("SwitchDesktop", "SendInput", "SetCursorPos", "keybd_event", "mouse_event")))
+    windows()
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     check("4d AGENTS.md states that hidden windows are not focus safety (D-425)",
           "D-425" in agents and "r3hd_isolated_run.py" in agents)

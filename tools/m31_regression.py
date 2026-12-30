@@ -101,7 +101,8 @@ def settings_checks():
     check("registry: the window size is a preference that requires the window mode, default auto",
           rs.scope(S["window_size"]) == "preference" and S["window_size"]["requires"] == {"display": "windowed"}
           and S["window_size"]["vanilla"] == "auto"
-          and S["window_size"]["values"] == ["auto", "1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440", "2560x1600"])
+          and S["window_size"]["values"] == ["auto", "1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440", "2560x1600",
+                                               "1720x720", "2560x720", "2560x1080", "3440x1440"])
     check("registry: diagnostics standard | detailed, default standard",
           S["diagnostics"]["values"] == ["standard", "detailed"] and S["diagnostics"]["vanilla"] == "standard")
     check("registry: rendering resolutions include native 1080p (1.5x, D-371) alongside auto/1/2/3",
@@ -156,6 +157,10 @@ def play_checks():
         ("2560x1440", (2560, 1392, 144, 22, 54), "1920 1080 1280 720 True"),
         ("1920x1080", (1920, 1032, 120, 20, 46), "1600 900 1280 720 True"),
         ("1280x720", (1366, 728, 96, 16, 39), "1222 688 1222 688 True"),
+        ("2560x720", (2560, 1392, 96, 0, 39), "2560 720 2560 720 False"),  # G6-P232: a wide window stays wide
+        ("3440x1440", (2576, 1392, 96, 16, 39), "2560 1070 2560 1070 True"),
+        ("2560x1080", (1920, 1032, 96, 16, 39), "1904 802 1904 802 True"),
+        ("2560x720", (2560, 1392, 96, 16, 39), "2544 714 2544 714 True"),  # 32:9 stays 32:9
         ("auto", (2560, 1392, 144, 22, 54), "1920 1080 0 0 False"),
         ("auto", None, "1280 720 0 0 False"),
         ("1600x900", None, "1600 900 1600 900 False"),

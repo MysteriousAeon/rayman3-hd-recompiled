@@ -6,7 +6,7 @@ workspace volume (`r3hd-noble-work`) so heavy compilation never runs on a Window
 and routine Linux porting/verification does not require dual-booting.
 
 Design guarantees:
-- Pinned Noble ABI floor: GLIBC <= 2.39, GLIBCXX <= 3.4.33, zero GLIBC_PRIVATE.
+- Needs of the programs: GLIBC <= 2.35, GLIBCXX <= 3.4.30, zero GLIBC_PRIVATE (D-488).
 - Resource caps: default --cpus=4, --memory=12g, --jobs=4, --network=none for all builds/tests.
 - Incremental sync: excludes Windows SDK build outputs (`external/rexglue-sdk/out`), `private/`,
   `generated/`, and `.git/`; automatically restores POSIX git symlinks across SDK submodules.
@@ -34,7 +34,7 @@ DEFAULT_VOLUME = "r3hd-noble-work"
 DEFAULT_CPUS = "4"
 DEFAULT_MEMORY = "12g"
 DEFAULT_JOBS = 4
-ABI_CEILINGS = {"GLIBC": (2, 39), "GLIBCXX": (3, 4, 33)}
+ABI_CEILINGS = {"GLIBC": (2, 35), "GLIBCXX": (3, 4, 30)}  # Ubuntu 22.04, Debian 12 (D-488)
 
 CONTAINER_ENV = (
     "export CC=clang CXX=clang++ PYTHONDONTWRITEBYTECODE=1 "
@@ -236,6 +236,8 @@ def cmd_game(args: argparse.Namespace) -> int:
 def cmd_test(args: argparse.Namespace) -> int:
     script = (
         f"set -euo pipefail; {CONTAINER_ENV} cd /work; OUT=/work/out; "
+        "clang++ -std=c++20 -O2 -Wall -Wextra -Werror tools/m21_host_test.cpp -Itools -o $OUT/m21_host_test && $OUT/m21_host_test | tail -1; "
+        "clang++ -std=c++20 -O2 -Wall -Wextra -Werror tools/r3hd_first_shaders_test.cpp -Itools -o $OUT/first_shaders_test && $OUT/first_shaders_test; "
         "clang++ -std=c++23 -O2 -Wall -Wextra -Werror tools/linux/g6p206_posix_unit_test.cpp -Itools/linux/test_stub -Itools -o $OUT/g6p206_sdk_test; "
         "$OUT/g6p206_sdk_test; "
         "clang++ -std=c++23 -O2 -Wall -Wextra -Werror -DR3HD_TEST_HOST_PART tools/linux/g6p206_posix_unit_test.cpp -Itools/linux/test_stub -Itools -o $OUT/g6p206_host_test; "
@@ -244,6 +246,7 @@ def cmd_test(args: argparse.Namespace) -> int:
         "-Itools/linux/test_stub -Itools -Iexternal/rexglue-sdk/include -Iexternal/rexglue-sdk/thirdparty/xxHash -pthread -o $OUT/g6p206_vulkan_texrepl_test; "
         "$OUT/g6p206_vulkan_texrepl_test; "
         "python3 -B tools/linux/posix_wait_test.py; "
+        "python3 -B tools/linux/posix_crash_test.py; "
         "python3 -B tools/r3hd_vulkan_parity_regression.py; "
         "python3 -B tools/g6p206_vulkan_modern_regression.py; "
         "python3 -B tools/g6p208_vulkan_scale32_regression.py; "
@@ -252,6 +255,12 @@ def cmd_test(args: argparse.Namespace) -> int:
         "python3 -B tools/g6p210_aspect_regression.py; "
         "python3 -B tools/g6p211_subtitle_bg_regression.py; "
         "python3 -B tools/g6p218_seamless_loops_regression.py; "
+        "python3 -B tools/g6p232_ultrawide_regression.py; "
+        "python3 -B tools/g6p235_picture_regression.py; "
+        "python3 -B tools/g6p242_msaa_regression.py; "
+        "python3 -B tools/g6p243_live_scale_regression.py; "
+        "python3 -B tools/g6p245_hud_mask_regression.py; "
+        "python3 -B tools/g6p280_view_angle_regression.py; python3 -B tools/g6p295_subtitle_size_regression.py; python3 -B tools/g6p281_safe_graphics_regression.py; python3 -B tools/g6p282_mod_lists_regression.py; python3 -B tools/g6p283_performance_report_regression.py; python3 -B tools/g6p284_slower_computer_regression.py; "
         # G6-P221 (D-450): live settings: the shared value store, the apply rules, texture changes, and the source pins.
         "clang++ -std=c++20 -O2 -Wall -Wextra -Werror tools/r3hd_live_test.cpp -Itools -o $OUT/r3hd_live_test && $OUT/r3hd_live_test | tail -1; "
         "clang++ -std=c++20 -O2 -Wall -Wextra -Werror tools/r3hd_live_textures_test.cpp -Itools -o $OUT/r3hd_live_textures_test && "
@@ -259,15 +268,21 @@ def cmd_test(args: argparse.Namespace) -> int:
         "clang++ -std=c++20 -O1 -Wall -Wextra -Werror tools/r3hd_live_apply_test.cpp -Itools -o $OUT/r3hd_live_apply_test && "
         "$OUT/r3hd_live_apply_test | tail -1; "
         "python3 -B tools/g6p221_live_settings_regression.py $OUT/r3hd_live_apply_test | tail -1; "
-        "python3 -B tools/r3hd_mods.py selftest | tail -1; python3 -B tools/r3hd_modkit.py selftest | tail -1; "
+        "python3 -B tools/r3hd_media.py selftest | tail -1; python3 -B tools/r3hd_mods.py selftest | tail -1; python3 -B tools/r3hd_modkit.py selftest | tail -1; "
+        "python3 -B tools/g6p239_damaged_mods_regression.py; python3 -B tools/g6p301_object_copies_regression.py; python3 -B tools/g6p311_gpu_safety_regression.py; python3 -B tools/g6p312_console_setup_regression.py; "
         "python3 -B tools/mod_prompt_precedence_test.py; python3 -B tools/g6p220_glyphs_regression.py; "
         "python3 -B tools/m5_vb_residency_regression.py; "
         "python3 -B tools/linux/test_red_correction_upload.py --cxx clang++; "
         "python3 -B tools/linux/test_r3hd_host_inputs.py; "
         "python3 -B tools/linux/test_r3hd_linux_package.py --cc clang; "
         "python3 -B tools/linux/test_lgpl_so_check.py --cc clang; "
-        "python3 -B tools/linux/test_r3hd_play.py; "
+        "python3 -B tools/linux/test_r3hd_play.py; python3 -B tools/g6p270_saves_regression.py; "
+        # D-496: Discord through the person's own socket, with a stand-in for the client.
+        "clang++ -std=c++20 -O1 -Wall -Wextra -Werror -isystem external/rexglue-sdk/thirdparty/inja/third_party/include tools/release_discord_test.cpp -Itools "
+        "-o $OUT/r3hd_discord_test && python3 -B tools/release_discord_test.py $OUT/r3hd_discord_test; "
         "python3 -B tools/linux/test_r3hd_settings_gui.py; "
+        "if [ -n \"${DISPLAY:-}\" ]; then python3 -B tools/g6p271_scene_bridge_regression.py --window; python3 -B tools/g6p312_console_setup_regression.py --window; fi; "   # D-498: needs a (virtual) screen
+        "python3 -B tools/linux/test_r3hd_controls.py; "
         "clang++ -std=c++20 -O2 tools/linux/mod_plan_probe.cpp -Itools -o $OUT/mod-plan-probe; "
         "python3 -B tools/linux/test_r3hd_mods.py --probe $OUT/mod-plan-probe; "
         "sh tools/linux/test_m46_ffmpeg_so.sh clang; "
@@ -588,6 +603,11 @@ def main(argv: list[str] | None = None) -> int:
         "prune": cmd_prune,
         "all": cmd_all,
     }
+    if args.cmd in ("image", "sync", "sdk", "game", "package", "all"):  # G6-P251: these fill Docker's disk
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import r3hd_disk_preflight
+        with r3hd_disk_preflight.guard("linux-build") as go:
+            return dispatch[args.cmd](args) if go else 4
     return dispatch[args.cmd](args)
 
 

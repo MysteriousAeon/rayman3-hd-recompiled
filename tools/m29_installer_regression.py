@@ -98,6 +98,8 @@ def main() -> int:
                                                                "app/licenses/libmspack-COPYING.LIB.txt"} <= set(defn["licenses"]["files"]))
     notices = (ROOT / "tools" / "installer" / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
     check("notices name the open licence gap", "disruptorplus" in notices)
+    check("notices: the RenderDoc header's MIT text is there", "Copyright (c) 2015-2016 Baldur Karlsson" in notices
+          and "Permission is hereby granted" in notices)
     # M46 (D-084): FFmpeg and libmspack are their own DLLs; the source / replacement notice is staged.
     check("notices: LGPL code only in ffmpeg.dll / mspack.dll, source notice staged",
           "bin\\ffmpeg.dll" in notices and "bin\\mspack.dll" in notices and "licenses\\LGPL-SOURCE.txt" in notices
@@ -133,7 +135,7 @@ def main() -> int:
           "CreateUninstallRegKey=not IsTestMode" in iss and iss.count("Check: not IsTestMode") == 2
           and "if IsTestMode then Result := ExpandConstant('{param:STARTMENUDIR|}')" in iss
           and "if IsTestMode then Result := ExpandConstant('{param:DESKTOPDIR|}')" in iss
-          and len(re.findall(r"^Name: \"\{code:(MenuDir|DesktopDir)\}", iss, re.M)) == 8  # M32: + Settings on the desktop; Play twice (with or without the local icon); G6-P31: + Level Editor in the menu
+          and len(re.findall(r"^Name: \"\{code:(MenuDir|DesktopDir)\}", iss, re.M)) == 9  # M32: + Settings on the desktop; Play twice (with or without the local icon); G6-P31: + Level Editor in the menu; G6-P262: + Mod Workshop
           and "{userprograms}" not in iss.split("[Code]")[0] and "{userdesktop}" not in iss.split("[Code]")[0])
     # M31: the install run is ExecAndLogOutput (a console program is always hidden there) for its progress lines
     # M48-P: every bundled-Python run writes no bytecode; only the install run (output captured: hidden) is not SW_HIDE

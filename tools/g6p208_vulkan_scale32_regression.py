@@ -22,6 +22,9 @@ SPIRV_DIR = SDK / 'src' / 'graphics' / 'shaders' / 'vulkan_spirv'
 sys.path.insert(0, str(ROOT / 'tools'))
 import g6p208_vulkan_scale32_manifest as manifest  # noqa: E402
 import g6p208_vulkan_scale32_patch as vk_patch  # noqa: E402
+import g6p242_msaa_patch as msaa  # noqa: E402
+import g6p243_live_scale_patch as live_scale  # noqa: E402
+import g6p245_hud_mask_patch as hud_mask  # noqa: E402
 
 
 def parse_u32_header(path: pathlib.Path, symbol: str) -> list[int]:
@@ -33,6 +36,8 @@ def parse_u32_header(path: pathlib.Path, symbol: str) -> list[int]:
 
 def check_spirv_headers() -> None:
     shaders = manifest.MANIFEST['shaders']
+    half = {sym for sym in shaders if 'scaled12' in sym}  # G6-P304: 1:2 has every shader that 3:2 has
+    assert {sym.replace('scaled12', 'scaled32') for sym in half} == set(shaders) - half and half, 'a 1:2 shader is missing'
     for sym, meta in shaders.items():
         hdr = SPIRV_DIR / f'{sym}.h'
         assert hdr.is_file(), f'missing Vulkan 3:2 SPIR-V header: {hdr}'
@@ -43,13 +48,13 @@ def check_spirv_headers() -> None:
         assert len(raw) == meta['bytes'], f'{sym}: bytes {len(raw)} != {meta["bytes"]}'
         digest = hashlib.sha256(raw).hexdigest()
         assert digest == meta['spv_sha256'], f'{sym}: sha256 {digest} != {meta["spv_sha256"]}'
-    print(f'G6-P208 CHECK 1 PASS: {len(shaders)} Vulkan 3:2 SPIR-V headers verified')
+    print(f'G6-P208 CHECK 1 PASS: {len(shaders)} Vulkan 3:2 and 1:2 SPIR-V headers verified')
 
 
 def check_scale32_header() -> None:
     for p in (ROOT / 'tools' / 'g6p89_scale32.h', SDK / 'include' / 'rex' / 'g6p89_scale32.h'):
         txt = p.read_text(encoding='utf-8')
-        assert 'inline void Activate(const char* backend = "d3d12")' in txt, f'{p}: missing backend param'
+        assert 'inline void Activate(const char* backend = "d3d12", uint32_t num = kNum)' in txt, f'{p}: missing backend param'
     print('G6-P208 CHECK 2 PASS: g6p89_scale32.h generalized Activate(backend) present')
 
 
@@ -58,11 +63,15 @@ def check_sdk_hunks() -> None:
         p = SDK / rel
         assert p.is_file(), f'missing SDK file: {p}'
         txt = p.read_text(encoding='utf-8').replace('\r\n', '\n')
+        for later in (hud_mask, live_scale, msaa):  # the patches after this one, the last first: G6-P242 edits one of these lines again
+            for before, after in reversed(later.EDITS.get(rel, [])):
+                assert txt.count(after) == 1, f'{rel}: a hunk of {later.__name__} is missing'
+                txt = txt.replace(after, before)
         for idx, (_before, after) in enumerate(edits):
             assert after in txt, f'{rel}: hunk #{idx} missing'
     # Guard against accidental D3D12-only hardcoding in Vulkan activation
     cp_txt = (SDK / 'src' / 'graphics' / 'vulkan' / 'command_processor.cpp').read_text(encoding='utf-8')
-    assert 'g6p89::Activate("vulkan")' in cp_txt, 'VulkanCommandProcessor missing Activate("vulkan")'
+    assert 'g6p89::Activate("vulkan", num)' in cp_txt, 'VulkanCommandProcessor missing Activate("vulkan")'
     assert 'M15 draw_scale x={} y={} as_requested={}' in cp_txt, 'VulkanCommandProcessor missing M15 draw_scale log'
     rt_txt = (SDK / 'src' / 'graphics' / 'vulkan' / 'render_target_cache.cpp').read_text(encoding='utf-8')
     assert 'resolve_fast_32bpp_1x2xmsaa_scaled32_cs' in rt_txt
@@ -75,6 +84,10 @@ def check_sdk_hunks() -> None:
     assert 'texture_load_32bpb_scaled32_cs' in tc_txt
     assert 'texture_load_depth_unorm_scaled32_cs' in tc_txt
     assert 'draw_scale().AddressExact(start_unscaled)' in tc_txt
+    for sym in manifest.MANIFEST['shaders']:  # each one is included and chosen
+        assert (rt_txt + tc_txt).count(sym) >= 3, f'{sym} is not in use'
+    cache = (SDK / 'src/graphics/pipeline/texture/cache.cpp').read_text(encoding='utf-8')
+    assert '  if (draw_scale_.Scaled()) {  // G6-P304\n    constexpr uint32_t kScaledResolvePageDwordCount' in cache.replace('\r\n', '\n'), 'no record of scaled memory at 1:2'
     print(f'G6-P208 CHECK 3 PASS: all {len(vk_patch.EDITS)} SDK files carry G6-P208 Vulkan 3:2 hunks')
 
 

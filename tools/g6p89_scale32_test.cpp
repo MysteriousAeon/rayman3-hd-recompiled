@@ -188,6 +188,40 @@ static void EnableGate() {
   CHECK(!g6p89::ParseEnable(nullptr, "1", "0"));
 }
 
+// G6-P304: 1:2 (640x360) through the same path.
+static void Half() {
+  g6p89::ActiveFlag().store(1);
+  const g6p89::Scale h = g6p89::ActiveScale(1, 1);
+  CHECK(h.x == 1 && h.den == 2 && h.Rational() && h.Scaled() && h.ScaledX() && g6p89::Num() == 1 && g6p89::GroupHostBytes() == 16);
+  CHECK(h.X(1280) == 640 && h.Y(720) == 360 && h.TileWidthSamples() == 40 && h.TileHeightSamples() == 8 && h.InvX(640) == 1280);
+  CHECK(h.Xf() == 0.5f && h.InvXf() == 2.0f && h.AreaBytes(512ull << 20) == 128ull << 20 && h.AreaBytes(80u * 16u) == 320u);
+  CHECK(h.AddressExact(64) == 16 && h.AddressExact(4096) == 1024);
+  uint64_t f, e;
+  g6p89::Scale::RationalRange(65, 1, f, e);
+  CHECK(f == 16 && e == 32);
+  for (uint32_t w = 1; w <= 256; ++w)
+    for (uint32_t y : {1u, 45u, 90u, 91u, 128u}) {
+      const bool half = g6p89::ResolveExtentExact(w, y);
+      g6p89::ActiveFlag().store(3);
+      CHECK(half == g6p89::ResolveExtentExact(w, y));  // what 3:2 admits, 1:2 admits
+      g6p89::ActiveFlag().store(1);
+    }
+  // the shaders' layout: every host block of a surface has bytes of its own, inside the range of its guest group
+  for (const uint32_t bpb_log2 : {2u, 3u, 4u}) {
+    std::set<uint32_t> seen;
+    const uint32_t unit = (4u - bpb_log2) < 3u ? (4u - bpb_log2) : 3u;
+    for (uint32_t hy = 0; hy < 64; ++hy)
+      for (uint32_t hx = 0; hx < 128; ++hx) {
+        const uint32_t guest = g6p89::TiledOffset2D((hx >> unit) << (unit + 1), hy << 1, 256, bpb_log2);
+        const uint32_t host = (guest >> 2) + ((hx & ((1u << unit) - 1)) << bpb_log2);
+        CHECK(guest % 64 == 0 && host >= h.AddressExact(guest) && host + (1u << bpb_log2) <= h.AddressExact(guest) + 16);
+        CHECK(seen.insert(host).second);
+      }
+  }
+  g6p89::ActiveFlag().store(0);
+  CHECK(g6p89::ActiveScale(1, 1).den == 1);
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && std::strcmp(argv[1], "refuse") == 0) {
     g6p89::Scale r{3, 3, 2};
@@ -207,6 +241,7 @@ int main(int argc, char** argv) {
   ModelR({128, 64, 128, 4});
   NoAliasing();
   ResolveExtent();
+  Half();
   uint64_t c = Checksum();
   std::printf("G6P89_HOST_TEST %s checksum=%016llx failures=%d\n", g_fail ? "FAIL" : "PASS",
               (unsigned long long)c, g_fail);

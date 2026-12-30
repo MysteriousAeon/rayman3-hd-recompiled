@@ -172,6 +172,15 @@ if "--skip-native" not in sys.argv:
     (nav_home / "installer.json").write_text(json.dumps({"schema": 1, "version": "test", "files": {}, "data": {}}),
                                              encoding="utf-8")
     (nav_home / "settings.json").write_text(json.dumps({"schema": 1, "preset": "hdplus"}) + "\n", encoding="utf-8")
+    sys.path.insert(0, str(TOOLS))
+    import r3hd_mods  # G6-P282: two made-up mods and one kept list, for the page's Mods list
+    mods = nav_home / "mods"
+    for i in ("one", "two", "three"):
+        (mods / "installed" / i).mkdir(parents=True)
+        (mods / "installed" / i / "mod.json").write_text(json.dumps({"schema": 1, "id": i, "name": f"The {i}", "version": "1"}), "utf-8")
+    (mods / "state.json").write_text(json.dumps({"schema": r3hd_mods.STATE_SCHEMA, "mods": [
+        {"id": i, "enabled": False} for i in ("one", "two", "three")]}), "utf-8")
+    (mods / "sets.json").write_text(json.dumps({"schema": 1, "sets": {"2": [["two", True], ["gone", True], ["one", False]]}}), "utf-8")
     r = subprocess.run(["cmd", "/c", str(TOOLS / "devenv.bat"), str(TOOLS / "build_hostui_test.bat")], cwd=ROOT,
                        capture_output=True, text=True, errors="replace",
                        env={**os.environ, "R3HD_PCSET_LAYOUT_DIR": str(layout_dir), "R3HD_PCSET_NAV_HOME": str(nav_home),

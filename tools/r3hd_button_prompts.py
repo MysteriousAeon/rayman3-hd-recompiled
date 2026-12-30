@@ -46,6 +46,32 @@ FACES = {0x63: "cross", 0x61: "circle", 0x62: "square", 0x64: "triangle"}
 SHOULDERS = {0x31: "L1", 0x32: "R1", 0x33: "L2", 0x34: "R2"}
 BUTTONS = FACES | SHOULDERS | {0x54: "start"}
 MENU_RECTS = ((44, 456, 160, 572), (644, 492, 760, 628), (748, 620, 804, 952))
+# G6-P236: menu pages whose buttons are painted into the picture. The game's own files hold a PlayStation twin of each
+# page, never shown, and equal to the shown page outside the buttons (measured). The twins confirm with circle and go
+# back with cross; the game here confirms with cross and goes back with circle, so those two discs are exchanged.
+# Everything is taken from the owner's files at launch: (page, SHA-256, twin, SHA-256, copied areas, discs).
+LEADERBOARD = ("menu\\leaderboard_background_ps3.dds", "abe2c1c3c9fb3f7d21ee15c3e9d933ef72ec2ffb13e9085d8d9410899f9e4119")
+# Disc centre and radii, texels, up to the middle of the black rim. Both sources are on the leaderboard twin.
+CROSS, CIRCLE = (786.5, 909.5, 19.5, 36.0), (520.5, 909.5, 19.5, 36.0)
+PAGES = (
+    ("menu\\howtoplay_x360_p1.dds", "20db97396e45ade319c1174348ac72bea060be39f0cc96eec2b5803bc65058c7",
+     "menu\\howtoplay_ps3_p1.dds", "7abc92beeedbacd99a4f9a5b3289c80584cd88f2cc9fedaeb5b7ccc2e83ff9f8",
+     ((64, 448, 144, 576), (848, 496, 928, 624), (764, 868, 812, 952)), ((CROSS, CIRCLE),)),
+    ("menu\\howtoplay_x360_p2.dds", "53b6fc93ab2f018bcd7483ae60f8f30ca575e0814ad1bf50d3fd78e9dabfafe2",
+     "menu\\howtoplay_ps3_p2.dds", "43261ba46044ff65c2b231a5e20907b7abe9befec62009e3483c5459b03a0873",
+     ((64, 448, 144, 576), (848, 496, 928, 624), (764, 868, 812, 952)), ((CROSS, CIRCLE),)),
+    ("artbook\\artbook_x360_background.dds", "8f4880c74dd9672fab23a40a18b78b16a01c46c9b3f089a42572aba4bf7ec8c5",
+     "artbook\\artbook_ps3_background.dds", "fdc5ebf09aea7f627e00e33e9ebb850d93c1854e085859a8a47bd0d7ba027677",
+     ((752, 880, 808, 960),), (((783.0, 917.0, 17.5, 29.5), CIRCLE),)),
+    ("menu\\leaderboard_background.dds", "51e7e4f63e7ae48a31d77c64a76a0124ec9f7b927c7088b90584b909b8120773",
+     *LEADERBOARD,
+     ((96, 864, 160, 952), (320, 864, 368, 952), (496, 864, 544, 952), (592, 144, 688, 224), (764, 864, 812, 952)),
+     ((CROSS, CIRCLE), (CIRCLE, CROSS))),
+    ("artbook\\artbook_lt.dds", "8e6d4bd8ac84346ade8d996b18ec1b9d0239859997ec9e2f0325573d898501ee",
+     "artbook\\artbook_l2.dds", "9cbca832d61ca964be556104c6692f00ed2f73d00ad77e6aeca811329285d672", None, ()),
+    ("artbook\\artbook_rt.dds", "2784f4831be19187c2bf01e95c25b1d6595ca5a2e89d63ffd4697a30eaa74268",
+     "artbook\\artbook_r2.dds", "30275c8f4a36dab268a82b428ef59d7dbf6641b601b0e3d3313fb87b1aa69602", None, ()),
+)
 # D-448: how far a mod's button art may be from the game's and still be the game's: the loss of encoding the page again,
 # per texel, alpha-weighted (measured: largest texel 28, largest cell mean 0.51; an edited cell is far above both).
 SAME_TEXEL, SAME_MEAN = 48, 2.0
@@ -261,14 +287,118 @@ def cell(record, side):
     return (x, y, x + w, y + h) if ok else None
 
 
-def larger_picture(plan, tex):
+def larger_picture(plan, tex, fmt="DXT5"):
     """Whether a mod also replaces this page with a larger picture (D-428). The runtime finds that picture by the hash
     of the bytes the guest reads, so a page whose bytes the mods own must then stay as they made it."""
     manifest = Path(plan).with_name(m.TEXREPL_NAME)
     if not manifest.is_file():
         return False
-    want = ["tex", "DXT5", str(tex[2]), str(tex[3]), f"{m.xxh64(tex[5][0]):016x}"]
+    want = ["tex", fmt, str(tex[2]), str(tex[3]), f"{m.xxh64(m.read_part(tex[5][0], tex[2], tex[3], fmt)):016x}"]
     return any(line.split(" ", 5)[:5] == want for line in manifest.read_text(encoding="utf-8").splitlines())
+
+
+def page_blobs(game, name, sha):
+    """(texture file, entry, width, height, format, levels, (base, mips)) of one page, without decoding it."""
+    bhf, entry, w, h, fmt = m.resolve_texture(game, {"entry": name, "bundles": ["GAMEDATAbin/fix"]})[0]
+    with bhf.with_suffix(".btf").open("rb") as f:
+        f.seek(entry[2]); base = f.read(entry[1])
+        f.seek(entry[4]); mip = f.read(entry[3])
+    if m.sha256_bytes(base + mip) != sha:
+        raise ValueError("menu page identity changed")
+    return bhf.with_suffix(".btf"), entry, w, h, fmt, m.layout(w, h, fmt)[2], (base, mip)
+
+
+def block_at(level, fmt, bx, by):
+    """Place of an upright block in its blob (the storage order is bottom row first, as in sparse_ranges)."""
+    return level[1] + (level[4] + (level[6] + 3) // 4 - 1 - by) * level[2] + (level[3] + bx) * (16 if fmt == "DXT5" else 8)
+
+
+def block_area(page, level, x0, y0, x1, y1):
+    """RGBA of whole blocks [x0, x1) x [y0, y1): the picture a texture of just these blocks would have."""
+    size, blob = 16 if page[4] == "DXT5" else 8, page[6][level[0]]
+    rows = []
+    for by in reversed(range(y0, y1)):
+        at = block_at(level, page[4], x0, by)
+        rows.append(m.swap16(blob[at:at + (x1 - x0) * size]))
+    return bytearray(m.decode_level((x1 - x0) * 4, (y1 - y0) * 4, rows, page[4]))
+
+
+def paint_disc(img, x0, y0, width, height, target, source, source_origin, source_size, scale):
+    """Put the source's disc over the target's (centre, radii in texels of the full page), bilinear, rim untouched."""
+    (tx, ty, trx, tr_y), (sx, sy, srx, sry) = target, source[1]
+    pixels, (ox, oy), (sw, sh) = source[0], source_origin, source_size
+    for y in range(height):
+        for x in range(width):
+            u, v = ((x0 + x + .5) * scale - tx) / trx, ((y0 + y + .5) * scale - ty) / tr_y
+            if u * u + v * v > 1:
+                continue
+            fx, fy = (sx + u * srx) / scale - ox - .5, (sy + v * sry) / scale - oy - .5
+            ix, iy = math.floor(fx + 1e-6), math.floor(fy + 1e-6)
+            ax, ay = max(0., fx - ix), max(0., fy - iy)
+            for c in range(3):
+                def px(i, j):
+                    return pixels[(min(max(j, 0), sh - 1) * sw + min(max(i, 0), sw - 1)) * 4 + c]
+                img[(y * width + x) * 4 + c] = round((px(ix, iy) * (1 - ax) + px(ix + 1, iy) * ax) * (1 - ay) +
+                                                     (px(ix, iy + 1) * (1 - ax) + px(ix + 1, iy + 1) * ax) * ay)
+
+
+def page_ranges(page, twin, areas, discs, leaderboard):
+    """Replacement blocks that turn a page into its PlayStation twin: compressed blocks copied as they are, only the
+    exchanged discs decoded and encoded again."""
+    path, entry, w, h, fmt, levels, blobs = page
+    if (w, h, fmt, len(blobs[0]), len(blobs[1])) != (twin[2], twin[3], twin[4], len(twin[6][0]), len(twin[6][1])):
+        raise ValueError("menu page twin has another layout")
+    start = (entry[2], entry[4])
+    if areas is None:
+        return [(path, start[i], twin[6][i], "r3hd.button-prompts") for i in (0, 1) if twin[6][i]]
+    size, out = 16 if fmt == "DXT5" else 8, []
+    for k, level in enumerate(levels):
+        scale = 1 << k
+        new = {}
+        for x0, y0, x1, y1 in areas:
+            for by in range(y0 // scale // 4, (min(-(-y1 // scale), level[6]) + 3) // 4):
+                for bx in range(x0 // scale // 4, (min(-(-x1 // scale), level[5]) + 3) // 4):
+                    at = block_at(level, fmt, bx, by)
+                    new[at] = twin[6][level[0]][at:at + size]
+        for target, source in discs if k < 5 else ():  # smaller levels: the disc is a texel wide
+            def blocks(e):
+                return (max(0, int((e[0] - e[2]) / scale) // 4), max(0, int((e[1] - e[3]) / scale) // 4),
+                        int((e[0] + e[2]) / scale) // 4 + 1, int((e[1] + e[3]) / scale) // 4 + 1)
+            bx0, by0, bx1, by1 = blocks(target)
+            sx0, sy0, sx1, sy1 = blocks(source)
+            img = block_area(twin, level, bx0, by0, bx1, by1)
+            art = block_area(leaderboard, leaderboard[5][k], sx0, sy0, sx1, sy1)
+            width, height = (bx1 - bx0) * 4, (by1 - by0) * 4
+            paint_disc(img, bx0 * 4, by0 * 4, width, height, target, (art, source), (sx0 * 4, sy0 * 4),
+                       ((sx1 - sx0) * 4, (sy1 - sy0) * 4), scale)
+            for by in range(by0, by1):
+                for bx in range(bx0, bx1):
+                    new[block_at(level, fmt, bx, by)] = m.swap16(
+                        m.encode_block(img, width, height, bx - bx0, by - by0, fmt))
+        out += [(path, start[level[0]] + at, data, "r3hd.button-prompts") for at, data in new.items()
+                if data != blobs[level[0]][at:at + size]]
+    return out
+
+
+def painted_pages(game, mods, mods_plan):
+    """(ranges, {page: "drawn", "mod" or why not}). A page a mod touched in any way stays exactly as the mod made it, and
+    a page that is not the known one stays Xbox: neither may cost the person the other prompts."""
+    ranges, state = [], {}
+    for name, sha, twin, twin_sha, areas, discs in PAGES:
+        try:
+            page = page_blobs(game, name, sha)
+            path, entry, w, h, fmt, _, blobs = page
+            touched = any(offset < entry[i] + len(b) and entry[i] < offset + len(data)
+                          for i, b in ((2, blobs[0]), (4, blobs[1])) for offset, data in mods.get(path.resolve(), ()))
+            if touched or mods_plan and larger_picture(mods_plan, (path, entry, w, h, None, blobs), fmt):
+                state[name] = "mod"
+                continue
+            source = page_blobs(game, *LEADERBOARD) if discs else None
+            ranges += page_ranges(page, page_blobs(game, twin, twin_sha), areas, discs, source)
+            state[name] = "drawn"
+        except (OSError, ValueError, KeyError, IndexError, m.Refusal) as e:
+            state[name] = str(e)
+    return ranges, state
 
 
 def prepare(game, cache, mods_plan=None, shoulder_source=None):
@@ -312,11 +442,67 @@ def prepare(game, cache, mods_plan=None, shoulder_source=None):
             a, b = (y * menu[2] + x0) * 4, (y * menu[2] + x1) * 4
             img[a:b] = ps[-1][a:b]
     ranges += sparse_ranges(menu, img, MENU_RECTS)
-    ranges = coalesce(ranges)
+    pages, state = painted_pages(game, mods, mods_plan)
+    ranges = coalesce(ranges + pages)
     plan = m.write_plan_files({"cache": cache}, cache, ranges, [("r3hd.button-prompts", "1")])
     modded = font is not game_font or menu is not game_menu
-    return {"result": "ok", "plan": plan, "ranges": len(ranges),
+    return {"result": "ok", "plan": plan, "ranges": len(ranges), "pages": state,
             "reason": "launch-time; drawn on the mods' atlas" if modded else "launch-time"}
+
+
+# ------------------------------------------------------------------------------------------------- D-500: the same artwork is drawn once
+
+KEPT = "kept.json"
+
+
+def stamp(path):
+    s = Path(path).stat()
+    return [str(path), s.st_size, s.st_mtime_ns]
+
+
+def inputs(game, cache, mods_plan, source):
+    """Everything the artwork is made from. Our own files by content, the game's and the mods' by place, size and time; the pictures of a mod are
+    named by their content. The runtime compares the game's bytes under every range again, so a stale plan could not show a wrong picture."""
+    source = Path(source or os.environ.get("R3HD_PS3_PROMPT_SOURCE") or ROOT / "assets/playstation_prompts/glyphs.json")
+    own = [Path(__file__).resolve(), Path(m.__file__).resolve(), source, *(source.parent / f"{n}.png" for n in NATIVE_GLYPHS)]
+    mods = []
+    if mods_plan:
+        for line in Path(mods_plan).read_text(encoding="utf-8").splitlines():
+            if not line.startswith("#"):   # the first line of notes holds the time
+                mods.append([line, stamp(line.split(" ", 7)[7])[1:]] if line.startswith("range ") else line)
+        larger = Path(mods_plan).with_name(m.TEXREPL_NAME)
+        mods.append(larger.read_text(encoding="utf-8") if larger.is_file() else "")
+    return m.sha256_bytes(json.dumps([str(cache), [m.sha256_bytes(f.read_bytes()) for f in own],
+                                      [stamp(game / "GAMEDATAbin" / n) for n in ("fix.lvl", "fix.bhf", "fix.btf")], mods]).encode())
+
+
+def whole(plan):
+    """Whether the plan and every picture it names are still there, in their right size."""
+    sizes = {e.name: e.stat().st_size for e in os.scandir(Path(plan).parent / "ranges")}
+    text = Path(plan).read_bytes()
+    rows = [line.split(" ", 7) for line in text.decode("utf-8").splitlines() if line.startswith("range ")]
+    return m.sha256_bytes(text), bool(rows) and all(sizes.get(Path(r[7]).name) == int(r[3]) for r in rows)
+
+
+def prepare_once(game, cache, mods_plan=None, shoulder_source=None):
+    """prepare(), or what it made at an earlier start from the same things. Drawing takes seconds, at every start."""
+    record, key = cache / KEPT, inputs(game, cache, mods_plan, shoulder_source)
+    try:
+        old = json.loads(record.read_text(encoding="utf-8"))
+        if old["key"] == key and (not old["result"]["plan"] or whole(old["result"]["plan"]) == (old["plan"], True)):
+            return old["result"] | {"kept": True}
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    record.unlink(missing_ok=True)
+    result = prepare(game, cache, mods_plan, shoulder_source)
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        temp = record.with_name(f"{KEPT}.{os.getpid()}")
+        temp.write_text(json.dumps({"key": key, "plan": whole(result["plan"])[0] if result["plan"] else "", "result": result}), encoding="utf-8")
+        os.replace(temp, record)
+    except OSError:
+        pass   # it is drawn again next time
+    return result
 
 
 if __name__ == "__main__":
@@ -328,7 +514,7 @@ if __name__ == "__main__":
                     help="native glyph manifest; else R3HD_PS3_PROMPT_SOURCE, then installed resources")
     args = ap.parse_args()
     try:
-        result = prepare(args.game_dir.resolve(), args.cache.resolve(), args.mods_plan, args.shoulder_source)
+        result = prepare_once(args.game_dir.resolve(), args.cache.resolve(), args.mods_plan, args.shoulder_source)
     except (OSError, ValueError, KeyError, IndexError, m.Refusal) as e:
         result = {"result": "refused", "plan": "", "reason": str(e)}
     print(json.dumps(result))

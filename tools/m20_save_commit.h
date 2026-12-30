@@ -54,6 +54,8 @@ enum class Fault : int {
   kCleanup,           // the staging directory cannot be removed after a successful commit
   kExitAfterCreate,   // the process ends right after the content was created (old or new write path)
   kExitBeforeCommit,  // the process ends at close, after the flush and before the first rename
+  kExitAfterBackup,   // the process ends after moving the old live file to .r3hd_prev, before placing the new one
+  kExitAfterPlace,    // the process ends after placing the new live file, before unlinking .r3hd_prev
 };
 
 enum class Result : int {
@@ -132,6 +134,8 @@ inline Fault ParseFault(const std::string& name) {
       {"header_replace", Fault::kHeaderReplace},
       {"exit_after_create", Fault::kExitAfterCreate},
       {"exit_before_commit", Fault::kExitBeforeCommit},
+      {"exit_after_backup", Fault::kExitAfterBackup},
+      {"exit_after_place", Fault::kExitAfterPlace},
   };
   for (const auto& row : table) {
     if (name == row.name) return row.fault;
@@ -529,6 +533,7 @@ inline Result Commit(Stage& stage) {
 //     the spelling that already exists in the live tree (ResolveCase), the way a Windows rename keeps the old
 //     directory spelling. Without that a case-sensitive file system would get a second "keep" beside "Keep".
 //   * Paths are narrow std::filesystem paths; OpenFileW keeps its name and also takes a wchar_t mode.
+#include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -562,6 +567,8 @@ enum class Fault : int {
   kCleanup,           // the staging directory cannot be removed after a successful commit
   kExitAfterCreate,   // the process ends right after the content was created (old or new write path)
   kExitBeforeCommit,  // the process ends at close, after the flush and before the first rename
+  kExitAfterBackup,   // the process ends after moving the old live file to .r3hd_prev, before placing the new one
+  kExitAfterPlace,    // the process ends after placing the new live file, before unlinking .r3hd_prev
 };
 
 enum class Result : int {
@@ -597,6 +604,7 @@ struct Stage {
 };
 
 constexpr const char* kStagingDirName = ".staging";
+constexpr const char* kBackupSuffix = ".r3hd_prev";
 constexpr int kExitCode = 0x4D20;  // "M20": a process ended by a kExit* fault (status & 0xFF on POSIX)
 
 struct State {
@@ -640,6 +648,8 @@ inline Fault ParseFault(const std::string& name) {
       {"header_replace", Fault::kHeaderReplace},
       {"exit_after_create", Fault::kExitAfterCreate},
       {"exit_before_commit", Fault::kExitBeforeCommit},
+      {"exit_after_backup", Fault::kExitAfterBackup},
+      {"exit_after_place", Fault::kExitAfterPlace},
   };
   for (const auto& row : table) {
     if (name == row.name) return row.fault;
@@ -687,8 +697,11 @@ inline bool Fire(Fault point) {
 // Ends the process at a kExit* point, without unwinding: what a crash or a kill at that point leaves on disk.
 inline void FaultExit(Fault point) {
   if (!Fire(point)) return;
-  Log(std::string("M20 save fault=exit point=") +
-      (point == Fault::kExitAfterCreate ? "after_create" : "before_commit"));
+  const char* name = "before_commit";
+  if (point == Fault::kExitAfterCreate) name = "after_create";
+  else if (point == Fault::kExitAfterBackup) name = "after_backup";
+  else if (point == Fault::kExitAfterPlace) name = "after_place";
+  Log(std::string("M20 save fault=exit point=") + name);
   ::_exit(kExitCode & 0xFF);
 }
 
@@ -704,16 +717,147 @@ inline bool IsStageName(const std::string& name, uint32_t* pid_out) {
 }
 
 inline bool ProcessAlive(uint32_t pid) {
+#ifdef __SWITCH__
+  (void)pid;
+  return false;  // single homebrew process; any non-active stage in Sweep() is stale (kill() returns ENOSYS)
+#else
   if (pid == uint32_t(::getpid())) return true;
   if (pid == 0 || pid > uint32_t(INT_MAX)) return false;  // never a real process; must not reach kill()
   if (::kill(pid_t(pid), 0) == 0) return true;
   // No such process -> dead. Anything else (EPERM): assume alive and leave its files alone.
   return errno != ESRCH;
+#endif
 }
+
+inline void RemoveTree(const std::filesystem::path& path, std::error_code& ec) {
+#if defined(__SWITCH__) || defined(R3HD_TEST_SWITCH_FS)
+  ec.clear();
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) {
+    if (errno != ENOENT) ec.assign(errno, std::generic_category());
+    return;
+  }
+  if (!S_ISDIR(st.st_mode)) {
+    if (::unlink(path.c_str()) != 0 && errno != ENOENT) ec.assign(errno, std::generic_category());
+    return;
+  }
+  // Collect child names and close DIR* before deleting children (required on Horizon OS sdmc:).
+  std::vector<std::string> names;
+  if (DIR* dir = ::opendir(path.c_str())) {
+    while (struct dirent* ent = ::readdir(dir)) {
+      if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+      names.emplace_back(ent->d_name);
+    }
+    ::closedir(dir);
+  } else {
+    if (errno != ENOENT) ec.assign(errno, std::generic_category());
+    return;
+  }
+  for (const auto& name : names) {
+    std::error_code child_ec;
+    RemoveTree(path / name, child_ec);
+    if (child_ec && !ec) ec = child_ec;
+  }
+  if (::rmdir(path.c_str()) != 0 && errno != ENOENT && !ec) {
+    ec.assign(errno, std::generic_category());
+  }
+#else
+  std::filesystem::remove_all(path, ec);
+#endif
+}
+
+inline void RemoveEmptyDir(const std::filesystem::path& path, std::error_code& ec) {
+#if defined(__SWITCH__) || defined(R3HD_TEST_SWITCH_FS)
+  ec.clear();
+  if (::rmdir(path.c_str()) != 0 && errno != ENOENT) ec.assign(errno, std::generic_category());
+#else
+  std::filesystem::remove(path, ec);
+#endif
+}
+
+// fsync of a file or (with O_DIRECTORY) a directory, by path.
+// Note: on Horizon OS (libnx fsdev / sdmc:), fsdev_open() only opens regular files via fsFsOpenFile
+// and fsdev_fsync() calls fsFileFlush(). Opening a directory with O_DIRECTORY fails harmlessly (-1)
+// and is a best-effort no-op on Switch; directory metadata durability on sdmc: depends on Horizon OS
+// fs sysmodule IPC (fsFsRenameFile / fsFsDeleteFile) rather than POSIX directory fsync.
+inline bool FsyncPath(const std::filesystem::path& path, int flags) {
+  int fd = ::open(path.c_str(), flags | O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  bool ok = ::fsync(fd) == 0;
+  ::close(fd);
+  return ok;
+}
+
+inline bool FlushFile(const std::filesystem::path& path) { return FsyncPath(path, 0); }
+
+#ifndef R3HD_POSIX_RENAME
+#define R3HD_POSIX_RENAME ::rename
+#endif
+
+#if defined(__SWITCH__) || defined(R3HD_TEST_SWITCH_FS)
+// Recovers or cleans up any `<live>.r3hd_prev` backup files left beside live save/header files if the
+// process terminated abruptly during the Switch EEXIST two-step rename. Must run before deleting stale
+// stages so a backup is never lost. Safe and idempotent when called repeatedly.
+inline size_t RecoverBackups(const std::filesystem::path& dir) {
+  if (dir.empty()) return 0;
+  struct stat st {};
+  if (::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+  std::vector<std::string> names;
+  if (DIR* d = ::opendir(dir.c_str())) {
+    while (struct dirent* ent = ::readdir(d)) {
+      if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+      if (std::strcmp(ent->d_name, kStagingDirName) == 0) continue;
+      names.emplace_back(ent->d_name);
+    }
+    ::closedir(d);
+  } else {
+    return 0;
+  }
+  const size_t suffix_len = std::strlen(kBackupSuffix);
+  size_t handled = 0;
+  for (const auto& name : names) {
+    const std::filesystem::path entry = dir / name;
+    struct stat est {};
+    if (::stat(entry.c_str(), &est) != 0) continue;
+    if (S_ISDIR(est.st_mode)) {
+      handled += RecoverBackups(entry);
+      continue;
+    }
+    if (!S_ISREG(est.st_mode)) continue;
+    if (name.size() <= suffix_len ||
+        name.compare(name.size() - suffix_len, suffix_len, kBackupSuffix) != 0) {
+      continue;
+    }
+    const std::filesystem::path live = dir / name.substr(0, name.size() - suffix_len);
+    struct stat lst {};
+    if (::stat(live.c_str(), &lst) != 0 && errno == ENOENT) {
+      if (R3HD_POSIX_RENAME(entry.c_str(), live.c_str()) == 0) {
+        FsyncPath(dir, O_DIRECTORY);
+        ++handled;
+        Log("M20 save recover restored=" + Utf8(live.filename()));
+      } else {
+        Log("M20 save recover restore_failed=" + Utf8(live.filename()) + " errno=" + std::to_string(errno));
+      }
+    } else if (::stat(live.c_str(), &lst) == 0) {
+      if (::unlink(entry.c_str()) == 0 || errno == ENOENT) {
+        FsyncPath(dir, O_DIRECTORY);
+        ++handled;
+        Log("M20 save recover cleaned=" + Utf8(entry.filename()));
+      }
+    }
+  }
+  return handled;
+}
+#endif
 
 // Removes stage directories left by a process that no longer exists (or by this process, when not in use).
 // Touches only entries of `staging_root` named <digits>.<digits>; returns how many it removed.
 inline size_t Sweep(const std::filesystem::path& staging_root) {
+#if defined(__SWITCH__) || defined(R3HD_TEST_SWITCH_FS)
+  // Always recover any interrupted two-step replacement backups beside live files BEFORE removing
+  // stale stage directories (and even if staging_root does not exist).
+  RecoverBackups(staging_root.parent_path());
+#endif
   std::error_code ec;
   if (!std::filesystem::is_directory(staging_root, ec)) return 0;
   std::vector<std::filesystem::path> stale;
@@ -732,7 +876,7 @@ inline size_t Sweep(const std::filesystem::path& staging_root) {
   size_t removed = 0;
   for (const auto& path : stale) {
     std::error_code rec;
-    std::filesystem::remove_all(path, rec);
+    RemoveTree(path, rec);
     if (!rec && !std::filesystem::exists(path, rec)) {
       ++removed;
       Log("M20 save sweep removed=" + Utf8(path.filename()));
@@ -740,7 +884,7 @@ inline size_t Sweep(const std::filesystem::path& staging_root) {
       Log("M20 save sweep kept=" + Utf8(path.filename()) + " error=" + rec.message());
     }
   }
-  std::filesystem::remove(staging_root, ec);  // only when empty
+  RemoveEmptyDir(staging_root, ec);  // only when empty
   return removed;
 }
 
@@ -778,7 +922,7 @@ inline bool Begin(const std::filesystem::path& staging_root, Stage* out) {
       continue;
     }
     if (!std::filesystem::create_directory(base / "content", ec) || ec) {
-      std::filesystem::remove_all(base, ec);
+      RemoveTree(base, ec);
       drop();
       return false;
     }
@@ -823,32 +967,57 @@ inline void Release(const Stage& stage) {
 inline void Abort(Stage& stage) {
   if (!stage.valid()) return;
   std::error_code ec;
-  std::filesystem::remove_all(stage.base, ec);
+  RemoveTree(stage.base, ec);
   Release(stage);
-  std::filesystem::remove(stage.base.parent_path(), ec);  // only when empty
+  RemoveEmptyDir(stage.base.parent_path(), ec);  // only when empty
   stage = Stage{};
 }
 
-// fsync of a file or (with O_DIRECTORY) a directory, by path.
-inline bool FsyncPath(const std::filesystem::path& path, int flags) {
-  int fd = ::open(path.c_str(), flags | O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
-  bool ok = ::fsync(fd) == 0;
-  ::close(fd);
-  return ok;
-}
-
-inline bool FlushFile(const std::filesystem::path& path) { return FsyncPath(path, 0); }
-
 // Atomic rename(2) onto `to` (replacing it), then fsync of the directories involved. `error` is errno.
 inline bool ReplaceFile_(const std::filesystem::path& from, const std::filesystem::path& to, uint32_t* error) {
-  if (::rename(from.c_str(), to.c_str()) != 0) {
+#if defined(__SWITCH__) || defined(R3HD_TEST_SWITCH_FS)
+  const std::filesystem::path backup = to.parent_path() / (to.filename().string() + kBackupSuffix);
+#endif
+  if (R3HD_POSIX_RENAME(from.c_str(), to.c_str()) != 0) {
+#if defined(__SWITCH__) || defined(R3HD_TEST_SWITCH_FS)
+    if (errno == EEXIST) {
+      // Horizon OS fsFsRenameFile refuses an existing target with EEXIST. Keep the previous live copy
+      // BESIDE `to` (outside `.staging/`) as `<target>.r3hd_prev` so stale-stage cleanup can never
+      // delete the only valid copy, and startup RecoverBackups() restores it if power is lost between
+      // moving `to` aside and placing `from`.
+      ::unlink(backup.c_str());  // safe: `to` exists on disk (EEXIST)
+      if (R3HD_POSIX_RENAME(to.c_str(), backup.c_str()) != 0) {
+        *error = uint32_t(errno);
+        return false;
+      }
+      FsyncPath(to.parent_path(), O_DIRECTORY);
+      FaultExit(Fault::kExitAfterBackup);
+      if (R3HD_POSIX_RENAME(from.c_str(), to.c_str()) != 0) {
+        const int saved_err = errno;
+        R3HD_POSIX_RENAME(backup.c_str(), to.c_str());
+        FsyncPath(to.parent_path(), O_DIRECTORY);
+        *error = uint32_t(saved_err);
+        return false;
+      }
+      FsyncPath(to.parent_path(), O_DIRECTORY);
+      FaultExit(Fault::kExitAfterPlace);
+      ::unlink(backup.c_str());
+      *error = 0;
+      FsyncPath(to.parent_path(), O_DIRECTORY);
+      if (from.parent_path() != to.parent_path()) FsyncPath(from.parent_path(), O_DIRECTORY);
+      return true;
+    }
+#endif
     *error = uint32_t(errno);
     return false;
   }
   *error = 0;
   // Best effort: the rename has happened and cannot be undone.
   FsyncPath(to.parent_path(), O_DIRECTORY);
+#if defined(__SWITCH__) || defined(R3HD_TEST_SWITCH_FS)
+  // `to` is now live and flushed; remove any stale backup left from an earlier interrupted run.
+  if (::unlink(backup.c_str()) == 0) FsyncPath(to.parent_path(), O_DIRECTORY);
+#endif
   if (from.parent_path() != to.parent_path()) FsyncPath(from.parent_path(), O_DIRECTORY);
   return true;
 }
@@ -937,7 +1106,7 @@ inline Result Commit(Stage& stage) {
     Log(std::string("M20 save commit result=") + Name(r) + " " + detail);
     if (live_created) {
       std::error_code rec;
-      std::filesystem::remove(stage.live, rec);  // a first save that failed leaves no empty slot; only if empty
+      RemoveEmptyDir(stage.live, rec);  // a first save that failed leaves no empty slot; only if empty
     }
     Abort(stage);
     return r;
@@ -1029,7 +1198,7 @@ inline Result Commit(Stage& stage) {
     }
   }
   for (const auto& path : extra) {
-    std::filesystem::remove_all(path, ec);
+    RemoveTree(path, ec);
     Log("M20 save commit removed_old=" + Utf8(path.filename()) + (ec ? " error=" + ec.message() : ""));
   }
 

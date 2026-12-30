@@ -282,6 +282,26 @@ int main() {
     CHECK(gs.cadence_streak_ == 0, "G6P196 lock reset");
   }
 
+  // G6-P296: no room for the pictures after a change of the resolution
+  {
+    r3hd_rate::Room room;
+    const auto t = r3hd_rate::Room::Clock::now();
+    const auto s = [&](int n) { return t + std::chrono::seconds(n); };
+    CHECK(room.Try(1280, 720, t), "G6P296 the first try");
+    room.Failed(3840, 2160, t);
+    CHECK(!room.Try(3840, 2160, s(4)) && room.Try(3840, 2160, s(5)), "G6P296 the same size again after 5 s");
+    CHECK(room.Try(2560, 1440, t) && room.Try(3840, 1440, t), "G6P296 another size at once");
+    room.Failed(3840, 2160, s(5));
+    CHECK(!room.Try(3840, 2160, s(14)) && room.Try(3840, 2160, s(15)), "G6P296 then 10 s");
+    for (int i = 0; i < 5; ++i) room.Failed(3840, 2160, s(15));
+    CHECK(!room.Try(3840, 2160, s(74)) && room.Try(3840, 2160, s(75)), "G6P296 never longer than 60 s");
+    room.Failed(2560, 1440, s(75));
+    CHECK(room.Try(2560, 1440, s(80)) && room.Try(3840, 2160, s(75)), "G6P296 each size starts with 5 s");
+    room.Made();
+    CHECK(room.Try(2560, 1440, s(75)), "G6P296 success forgets it");
+    CHECK(!r3hd_rate::Room::Refused(), "G6P296 nothing is refused without the test switch");
+  }
+
   std::printf("G6P183_FRAMEGEN_UNIT_TEST %s checks=%d failures=%d\n",
               g_fails == 0 ? "PASS" : "FAIL", g_checks, g_fails);
   return g_fails == 0 ? 0 : 1;

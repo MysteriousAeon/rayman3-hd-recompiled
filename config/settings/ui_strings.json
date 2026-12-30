@@ -31,16 +31,61 @@
     "C&lassic / Advanced Editor...": {"en": "C&lassic / Advanced Editor...", "tr": "K&lasik / Gelişmiş Düzenleyici..."},
     "The Experimental 3D Level Viewer is opening in its own window. Install its exported mod here, then play.": {"en": "The Experimental 3D Level Viewer is opening in its own window. Install its exported mod here, then play.", "tr": "Deneysel 3B Bölüm Görüntüleyici kendi penceresinde açılıyor. Dışa aktardığı modu buradan yükleyin, sonra oynayın."},
     "The Experimental 3D Level Viewer could not start: ": {"en": "The Experimental 3D Level Viewer could not start: ", "tr": "Deneysel 3B Bölüm Görüntüleyici başlatılamadı: "},
+    "Vibration Strength": {"en": "Vibration Strength", "tr": "Titreşim Gücü"},
+    "How strongly controllers vibrate. 0% turns vibration off; 100% is the game's own strength.": {"en": "How strongly controllers vibrate. 0% turns vibration off; 100% is the game's own strength.", "tr": "Oyun kumandalarının ne kadar güçlü titreyeceği. %0 titreşimi kapatır; %100 oyunun kendi gücüdür."},
+    "Lower Resolution When Slow": {"en": "Lower Resolution When Slow", "tr": "Yavaşlayınca Çözünürlüğü Düşür"},
+    "Lowers the resolution for a while when your graphics card cannot keep up, instead of slowing the game down.": {"en": "Lowers the resolution for a while when your graphics card cannot keep up, instead of slowing the game down.", "tr": "Ekran kartınız yetişemediğinde oyunu yavaşlatmak yerine çözünürlüğü bir süreliğine düşürür."},
+    "Your graphics card was too slow: a lower resolution is in use for now.": {"en": "Your graphics card was too slow: a lower resolution is in use for now.", "tr": "Ekran kartınız yetişemedi: şimdilik daha düşük bir çözünürlük kullanılıyor."},
+    "Picture Scaling": {"en": "Picture Scaling", "tr": "Görüntü Ölçekleme"},
+    "How a picture smaller than your screen is enlarged. Sharp shows clearer outlines.": {"en": "How a picture smaller than your screen is enlarged. Sharp shows clearer outlines.", "tr": "Ekranınızdan küçük bir görüntünün nasıl büyütüleceği. Keskin, kenarları daha net gösterir."},
+    "Smooth": {"en": "Smooth", "tr": "Yumuşak"},
+    "Sharp": {"en": "Sharp", "tr": "Keskin"},
+    "Very Sharp": {"en": "Very Sharp", "tr": "Çok Keskin"},
+    "Brightness": {"en": "Brightness", "tr": "Parlaklık"},
+    "Makes the dark parts of the picture lighter or darker. Black and white stay as they are, so nothing is cut off. 100% is the original picture.": {"en": "Makes the dark parts of the picture lighter or darker. Black and white stay as they are, so nothing is cut off. 100% is the original picture.", "tr": "Görüntünün karanlık yerlerini açar veya koyulaştırır. Siyah ve beyaz olduğu gibi kalır, hiçbir ayrıntı kaybolmaz. %100 özgün görüntüdür."},
+    "Mono Sound": {"en": "Mono Sound", "tr": "Mono Ses"},
+    "Plays the same sound on both sides, so nothing is missed with one ear, one earphone or one speaker.": {"en": "Plays the same sound on both sides, so nothing is missed with one ear, one earphone or one speaker.", "tr": "İki yandan da aynı sesi verir; böylece tek kulakla, tek kulaklıkla veya tek hoparlörle hiçbir ses kaçmaz."},
+    "In the Background": {"en": "In the Background", "tr": "Arka Planda"},
+    "What the game does while another window is in front. Pause saves power.": {"en": "What the game does while another window is in front. Pause saves power.", "tr": "Başka bir pencere öndeyken oyunun ne yapacağı. Duraklat, güç tasarrufu sağlar."},
+    "Goes on": {"en": "Goes on", "tr": "Devam eder"},
+    "Goes on, silent": {"en": "Goes on, silent", "tr": "Sessizce devam eder"},
+    "&Earlier saves...": {"en": "&Earlier saves...", "tr": "Ö&nceki kayıtlar..."},
+    "Settings as a f&ile...": {"en": "Settings as a f&ile...", "tr": "Ayarlar &dosyası..."},
+    "&Save my settings to a file...": {"en": "&Save my settings to a file...", "tr": "Ayarlarımı bir dosyaya &kaydet..."},
+    "&Use settings from a file...": {"en": "&Use settings from a file...", "tr": "Bir dosyadaki ayarları k&ullan..."},
+    "Save my settings to a file": {"en": "Save my settings to a file", "tr": "Ayarlarımı bir dosyaya kaydet"},
+    "Use settings from a file": {"en": "Use settings from a file", "tr": "Bir dosyadaki ayarları kullan"},
+    "Settings file (*.json)": {"en": "Settings file (*.json)", "tr": "Ayar dosyası (*.json)"},
+    "Use the settings in this file? Your present settings are kept as settings.json.before-import in the installation folder.": {"en": "Use the settings in this file? Your present settings are kept as settings.json.before-import in the installation folder.", "tr": "Bu dosyadaki ayarlar kullanılsın mı? Şimdiki ayarlarınız kurulum klasöründe settings.json.before-import adıyla saklanır."},
+    "This file was written by a newer version of the game's port. Update first.": {"en": "This file was written by a newer version of the game's port. Update first.", "tr": "Bu dosya daha yeni bir sürümle yazılmış. Önce güncelleyin."},
+    "The settings file could not be written. Choose another name or folder.": {"en": "The settings file could not be written. Choose another name or folder.", "tr": "Ayar dosyası yazılamadı. Başka bir ad veya klasör seçin."},
+    "This is not a settings file of Rayman 3 HD Recompiled. Nothing was changed.": {"en": "This is not a settings file of Rayman 3 HD Recompiled. Nothing was changed.", "tr": "Bu, Rayman 3 HD Recompiled'ın bir ayar dosyası değil. Hiçbir şey değiştirilmedi."},
+    "Your settings were saved to the file.": {"en": "Your settings were saved to the file.", "tr": "Ayarlarınız dosyaya kaydedildi."},
+    "The settings of the file are used from the next start of the game.": {"en": "The settings of the file are used from the next start of the game.", "tr": "Dosyadaki ayarlar oyunun bir sonraki başlatılışından itibaren kullanılır."},
+    "The settings of the file are used. Left out, unknown to this version: {names}": {"en": "The settings of the file are used. Left out, unknown to this version: {names}", "tr": "Dosyadaki ayarlar kullanılıyor. Bu sürümün tanımadığı için dışarıda bırakılanlar: {names}"},
+    "Earlier Saves is opening in its own window.": {"en": "Earlier Saves is opening in its own window.", "tr": "Önceki Kayıtlar kendi penceresinde açılıyor."},
+    "Earlier Saves could not start: ": {"en": "Earlier Saves could not start: ", "tr": "Önceki Kayıtlar başlatılamadı: "},
+    "Mod &Workshop...": {"en": "Mod &Workshop...", "tr": "Mod &Atölyesi..."},
+    "The Mod Workshop is opening in its own window. \"Use in the game\" there puts your mod into this list.": {"en": "The Mod Workshop is opening in its own window. \"Use in the game\" there puts your mod into this list.", "tr": "Mod Atölyesi kendi penceresinde açılıyor. Oradaki \"Use in the game\" düğmesi modunuzu bu listeye koyar."},
+    "The Mod Workshop could not start: ": {"en": "The Mod Workshop could not start: ", "tr": "Mod Atölyesi başlatılamadı: "},
     "The level editor could not start: ": {"en": "The level editor could not start: ", "tr": "Bölüm düzenleyici başlatılamadı: "},
     "The level editor is opening in its own window. Install its exported mod here, then play.": {"en": "The level editor is opening in its own window. Install its exported mod here, then play.", "tr": "Bölüm düzenleyici kendi penceresinde açılıyor. Dışa aktardığı modu buradan yükleyin, sonra oynayın."},
     "Xbox": {"en": "Xbox", "tr": "Xbox"},
     "Subtitle background": {"en": "Subtitle background", "tr": "Altyazı arka planı"},
+    "Subtitle size": {"en": "Subtitle size", "tr": "Altyazı boyutu"},
+    "Enlarges the subtitles of play, cutscenes and movies as far as they fit. The game's Subtitles option still applies.": {"en": "Enlarges the subtitles of play, cutscenes and movies as far as they fit. The game's Subtitles option still applies.", "tr": "Oyun, ara sahne ve film altyazılarını ekrana sığdığı ölçüde büyütür. Oyunun Altyazılar seçeneği yine geçerlidir."},
+    "Large (125%)": {"en": "Large (125%)", "tr": "Büyük (%125)"},
+    "Very large (150%)": {"en": "Very large (150%)", "tr": "Çok büyük (%150)"},
     "Controls the dark box behind gameplay, cutscene and movie subtitles. Subtle lowers its opacity to 50%; Off removes it.": {"en": "Controls the dark box behind gameplay, cutscene and movie subtitles. Subtle lowers its opacity to 50%; Off removes it.", "tr": "Oynanış, ara sahne ve video altyazılarının arkasındaki koyu arka planı ayarlar. Yarı Saydam seçeneği opaklığı %50'ye düşürür. Kapalı seçeneği arka planı tamamen kaldırır."},
     "On (Original)": {"en": "On (Original)", "tr": "Açık (Orijinal)"},
     "Subtle (50%)": {"en": "Subtle (50%)", "tr": "Yarı Saydam (%50)"},
     "1280 x 800 (16:10)": {"en": "1280 x 800 (16:10)", "tr": "1280 x 800 (16:10)"},
     "1920 x 1200 (16:10)": {"en": "1920 x 1200 (16:10)", "tr": "1920 x 1200 (16:10)"},
     "2560 x 1600 (16:10)": {"en": "2560 x 1600 (16:10)", "tr": "2560 x 1600 (16:10)"},
+    "1720 x 720 (21:9)": {"en": "1720 x 720 (21:9)", "tr": "1720 x 720 (21:9)"},
+    "2560 x 720 (32:9)": {"en": "2560 x 720 (32:9)", "tr": "2560 x 720 (32:9)"},
+    "2560 x 1080 (21:9)": {"en": "2560 x 1080 (21:9)", "tr": "2560 x 1080 (21:9)"},
+    "3440 x 1440 (21:9)": {"en": "3440 x 1440 (21:9)", "tr": "3440 x 1440 (21:9)"},
     "Restore Power-Up Spiral": {"en": "Restore Power-Up Spiral", "tr": "Güç Sarmalını Geri Getir"},
     "Restores the colored spiral around Rayman when a power-up is acquired or expires.": {"en": "Restores the colored spiral around Rayman when a power-up is acquired or expires.", "tr": "Rayman bir güç kazandığında veya gücü sona erdiğinde etrafında beliren renkli sarmalı geri getirir."},
     "Restore Power-Up Canister Colors": {"en": "Restore Power-Up Canister Colors", "tr": "Güç Kutusu Renklerini Geri Getir"},
@@ -262,6 +307,29 @@
     },
     "Seamless Music and Sound Loops": {"en": "Seamless Music and Sound Loops", "tr": "Kesintisiz Müzik ve Ses Döngüleri"},
     "Removes the short silence the HD release adds when music and looping sounds repeat.": {"en": "Removes the short silence the HD release adds when music and looping sounds repeat.", "tr": "HD sürümünün müzik ve döngülü sesler tekrarlanırken eklediği kısa sessizliği kaldırır."},
+    "Ultrawide View (Experimental)": {"en": "Ultrawide View (Experimental)", "tr": "Ultra Geniş Görünüm (Deneysel)"},
+    "Shows more of the level at both sides on 21:9 to 32:9 screens instead of black bars. Menus, text and movies keep their shape. The scenes were made for 16:9, so some may show unfinished edges.": {"en": "Shows more of the level at both sides on 21:9 to 32:9 screens instead of black bars. Menus, text and movies keep their shape. The scenes were made for 16:9, so some may show unfinished edges.", "tr": "21:9 ile 32:9 arası ekranlarda siyah çubuklar yerine bölümün iki yanını da gösterir. Menüler, yazılar ve filmler oranlarını korur. Sahneler 16:9 için hazırlandığından bazılarında bitmemiş kenarlar görülebilir."},
+    "Field of View": {"en": "Field of View", "tr": "Görüş Alanı"},
+    "Shows more of the scene while you play. Cutscenes keep their own view. Needs a little more power.": {"en": "Shows more of the scene while you play. Cutscenes keep their own view. Needs a little more power.", "tr": "Oynarken sahnenin daha fazlasını gösterir. Ara sahneler kendi görünümünü korur. Biraz daha fazla güç ister."},
+    "Original": {"en": "Original", "tr": "Orijinal"},
+    "10% Wider": {"en": "10% Wider", "tr": "%10 Daha Geniş"},
+    "20% Wider": {"en": "20% Wider", "tr": "%20 Daha Geniş"},
+    "30% Wider": {"en": "30% Wider", "tr": "%30 Daha Geniş"},
+    "Texture Filtering": {"en": "Texture Filtering", "tr": "Doku Filtreleme"},
+    "Draws ground, walls and other surfaces clear and steady at a distance and at an angle. The HD release leaves them grainy by mistake.": {"en": "Draws ground, walls and other surfaces clear and steady at a distance and at an angle. The HD release leaves them grainy by mistake.", "tr": "Zemini, duvarları ve diğer yüzeyleri uzaktan ve açılı bakıldığında net ve sabit çizer. HD sürümü bunları yanlışlıkla kumlu bırakır."},
+    "Trilinear": {"en": "Trilinear", "tr": "Trilinear"},
+    "Anisotropic 4x": {"en": "Anisotropic 4x", "tr": "Anizotropik 4x"},
+    "Anisotropic 8x": {"en": "Anisotropic 8x", "tr": "Anizotropik 8x"},
+    "Anisotropic 16x": {"en": "Anisotropic 16x", "tr": "Anizotropik 16x"},
+    "Edge Smoothing": {"en": "Edge Smoothing", "tr": "Kenar Yumuşatma"},
+    "The game smooths edges in the finished picture. The original leaves notches and does almost nothing above 720p; Corrected repairs both. Off keeps painted lines sharpest and goes well with Multisampling.": {"en": "The game smooths edges in the finished picture. The original leaves notches and does almost nothing above 720p; Corrected repairs both. Off keeps painted lines sharpest and goes well with Multisampling.", "tr": "Oyun, kenarları bitmiş görüntü üzerinde yumuşatır. Özgün hâli çentik bırakır ve 720p üzerinde neredeyse hiçbir işe yaramaz; Düzeltilmiş ikisini de onarır. Kapalı, boyanmış çizgileri en net hâlde bırakır ve Çoklu Örnekleme ile iyi uyuşur."},
+    "Original (as on Xbox 360)": {"en": "Original (as on Xbox 360)", "tr": "Özgün (Xbox 360'taki gibi)"},
+    "Corrected": {"en": "Corrected", "tr": "Düzeltilmiş"},
+    "Off (sharpest)": {"en": "Off (sharpest)", "tr": "Kapalı (en net)"},
+    "Multisampling (4x MSAA)": {"en": "Multisampling (4x MSAA)", "tr": "Çoklu Örnekleme (4x MSAA)"},
+    "Smooths the edges of characters, scenery, leaves and grass. Needs more graphics power and memory.": {"en": "Smooths the edges of characters, scenery, leaves and grass. Needs more graphics power and memory.", "tr": "Karakterlerin, ortamın, yaprakların ve otların kenarlarını yumuşatır. Daha fazla ekran kartı gücü ve belleği gerektirir."},
+    "Lighter Saving Box": {"en": "Lighter Saving Box", "tr": "Daha Açık Kayıt Kutusu"},
+    "Makes the dark box behind the \"Saving...\" message more transparent.": {"en": "Makes the dark box behind the \"Saving...\" message more transparent.", "tr": "\"Saving...\" iletisinin arkasındaki koyu kutuyu daha saydam yapar."},
     "Gameplay subtitles": {
       "en": "Gameplay subtitles",
       "tr": "Oynanış altyazıları"
@@ -1002,6 +1070,78 @@
       "en": "&Save",
       "tr": "&Kaydet"
     },
+    "My &lists...": {
+      "en": "My &lists...",
+      "tr": "&Listelerim..."
+    },
+    "These mods are kept as list {number}.": {
+      "en": "These mods are kept as list {number}.",
+      "tr": "Bu modlar {number}. liste olarak saklandı."
+    },
+    "List {number} is in use.": {
+      "en": "List {number} is in use.",
+      "tr": "{number}. liste kullanılıyor."
+    },
+    "all mods off": {
+      "en": "all mods off",
+      "tr": "bütün modlar kapalı"
+    },
+    " ({count} no longer installed)": {
+      "en": " ({count} no longer installed)",
+      "tr": " ({count} mod artık kurulu değil)"
+    },
+    "Use list &{number}: {mods}": {
+      "en": "Use list &{number}: {mods}",
+      "tr": "&{number}. listeyi kullan: {mods}"
+    },
+    "List &{number}": {
+      "en": "List &{number}",
+      "tr": "&{number}. liste"
+    },
+    "List &{number}, instead of: {mods}": {
+      "en": "List &{number}, instead of: {mods}",
+      "tr": "&{number}. liste, şunun yerine: {mods}"
+    },
+    "&Keep the present mods and their order as": {
+      "en": "&Keep the present mods and their order as",
+      "tr": "Şimdiki modları ve sıralarını &sakla"
+    },
+    "For a slo&wer computer...": {
+      "en": "For a slo&wer computer...",
+      "tr": "Daha &yavaş bilgisayar için..."
+    },
+    "These options will be chosen:": {
+      "en": "These options will be chosen:",
+      "tr": "Şu seçenekler ayarlanacak:"
+    },
+    "Nothing else changes, and nothing is kept until you press Save.": {
+      "en": "Nothing else changes, and nothing is kept until you press Save.",
+      "tr": "Başka hiçbir şey değişmez ve Kaydet'e basana kadar hiçbir şey saklanmaz."
+    },
+    "My lists": {
+      "en": "My lists",
+      "tr": "Listelerim"
+    },
+    "List {number}: {mods}": {
+      "en": "List {number}: {mods}",
+      "tr": "{number}. liste: {mods}"
+    },
+    "every mod off": {
+      "en": "every mod off",
+      "tr": "bütün modlar kapalı"
+    },
+    "Turns on the mods of this list, in its order, and the others off. Counts after Apply, the next time the game starts. Lists are kept in the Settings app.": {
+      "en": "Turns on the mods of this list, in its order, and the others off. Counts after Apply, the next time the game starts. Lists are kept in the Settings app.",
+      "tr": "Bu listedeki modları listenin sırasıyla açar, diğerlerini kapatır. Uygula'dan sonra, oyunun bir sonraki başlatılışında geçerli olur. Listeler Ayarlar uygulamasında saklanır."
+    },
+    "Graphics card: {percent} % busy": {
+      "en": "Graphics card: {percent} % busy",
+      "tr": "Ekran kartı: %{percent} meşgul"
+    },
+    "Graphics memory: {used} of {all} GB in use": {
+      "en": "Graphics memory: {used} of {all} GB in use",
+      "tr": "Ekran kartı belleği: {all} GB'ın {used} GB'ı kullanılıyor"
+    },
     "&Up": {
       "en": "&Up",
       "tr": "&Yukarı"
@@ -1017,6 +1157,30 @@
     "Larger textures: {count}": {
       "en": "Larger textures: {count}",
       "tr": "Yüksek çözünürlüklü dokular: {count}"
+    },
+    "Invert Camera": {
+      "en": "Invert Camera",
+      "tr": "Kamerayı Ters Çevir"
+    },
+    "Turns the stick's direction around while it moves the camera: the right stick in gameplay, the left stick in Look Mode. Menus and Rayman's own movement are unchanged.": {
+      "en": "Turns the stick's direction around while it moves the camera: the right stick in gameplay, the left stick in Look Mode. Menus and Rayman's own movement are unchanged.",
+      "tr": "Çubuk kamerayı hareket ettirirken yönünü ters çevirir: oyun sırasında sağ çubuk, Bakış Modu'nda sol çubuk. Menüler ve Rayman'in hareketi değişmez."
+    },
+    "Left and right": {
+      "en": "Left and right",
+      "tr": "Sağ ve sol"
+    },
+    "Up and down": {
+      "en": "Up and down",
+      "tr": "Yukarı ve aşağı"
+    },
+    "Both": {
+      "en": "Both",
+      "tr": "Her ikisi"
+    },
+    "Covered by a mod above it: {count}": {
+      "en": "Covered by a mod above it: {count}",
+      "tr": "Üstteki mod tarafından geçersiz kılınanlar: {count}"
     },
     "Active (partly covered by a mod above it)": {
       "en": "Active (partly covered by a mod above it)",
@@ -1297,6 +1461,10 @@
     "The last session ended unexpectedly. Logs and support_report.txt: sessions\\{session}": {
       "en": "The last session ended unexpectedly. Logs and support_report.txt: sessions\\{session}",
       "tr": "Son oturum beklenmedik şekilde sona erdi. Kayıtlar ve support_report.txt: sessions\\{session}"
+    },
+    "The game failed twice with your graphics settings. It starts with basic graphics until you change them.": {
+      "en": "The game failed twice with your graphics settings. It starts with basic graphics until you change them.",
+      "tr": "Oyun, grafik ayarlarınızla iki kez başarısız oldu. Bu ayarları değiştirene kadar temel grafiklerle başlar."
     },
     "The game couldn't be started. Check the latest support report for details.": {
       "en": "The game couldn't be started. Check the latest support report for details.",

@@ -83,7 +83,7 @@ check(refused(lambda s: s["frame_gen"].update({"slider": True})), "slider refuse
 check(refused(lambda s: s["frame_rate_limit"].update({"slider": "yes"})), "slider is true or absent")
 check(refused(lambda s: s["mouse_sensitivity"].update({"slider": True})), "slider refuses a range setting (D-108 has its own)")
 check(refused(lambda s: s["display_vsync"].update({"ui": "left_column"})), "at most two left-column check boxes")
-check(refused(lambda s: s["display"].update({"ui": "left_column"})), "at most one left-column value")
+check(refused(lambda s: s["display"].update({"ui": "left_column"})), "at most one left-column drop-down")
 check(refused(lambda s: s["frame_rate_limit"]["narrow_when"]["frame_gen"].update({"on": {"from": "360", "to": "120"}})),
       "narrow_when refuses a reversed span")
 check(refused(lambda s: s["frame_rate_limit"]["narrow_when"].update({"no_such": {"on": {"from": "120", "to": "360"}}})),
@@ -270,8 +270,8 @@ with tempfile.TemporaryDirectory() as d:
     check(narrow == [["NARROW", "frame_rate_limit", "frame_gen", "on", "120", "360"]], "model: one NARROW row")
     check([r for r in rows if r[0] == "VALUE_SLIDER"] == [["VALUE_SLIDER", "frame_rate_limit"]],
           "model: the limit is the one VALUE_SLIDER (a slider with an entry box, not a 302-entry list)")
-    check(sorted(r[1] for r in rows if r[0] == "LEFT_COLUMN") == ["frame_gen", "frame_rate_limit", "hud_toggle"],
-          "model: the score HUD key, the limit and Frame Generation are the left column")
+    check(sorted(r[1] for r in rows if r[0] == "LEFT_COLUMN") == ["frame_gen", "frame_rate_limit", "hud_toggle", "subtitle_size"],
+          "model: the score HUD key, the subtitle size, the limit and Frame Generation are the left column")
     check(order.index("display_vsync") < order.index("frame_rate_limit") < order.index("frame_gen"),
           "model: V-Sync, Frame Rate Limit, Frame Generation in that order")
     check([r for r in rows if r[0] == "FORCED"] ==

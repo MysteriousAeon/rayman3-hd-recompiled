@@ -44,6 +44,24 @@ def main() -> int:
     for odd in ("libSDL3.so.0", "libz.so.1", "libX11.so.5", "libxcb-xkb.so.1", "libwayland-cursor.so.0",
                 "libvulkan.so.1", "libavcodec.so.61"):
         check(f"runtime: unexpected {odd} is refused", P.unexpected_needed("bin/librexruntime.so", [odd], shipped) == [odd])
+    # G6-P248 (D-471): the notices and the shipped licence texts are the same set; no Windows text, no missing file.
+    import json
+    payload = json.loads((P.ROOT / "config/release/payload.json").read_bytes())
+    lock = json.loads((P.ROOT / "config/release/linux-1.1.0.json").read_bytes())
+    texts = {n: (P.ROOT / s).read_bytes() for n, s in P.LINUX_TEXTS.items()}
+    names = [n for n in (*payload["app_files"], *payload["licenses"]["files"], *lock["license_additions"])
+             if n.startswith("app/licenses/")] + ["app/licenses/LGPL-SOURCE.txt"]
+    whole = {**texts, **{n: b"" for n in names}}
+    check("notices name exactly the shipped licence texts", P.notice_problems(whole) == [], P.notice_problems(whole))
+    arm, page = P.lgpl_page("aarch64"), P.lgpl_page()
+    check("the ARM64 page names its own libraries and archive, the x86-64 page is the tracked file",   # D-541
+          b"x86" not in arm and b"r3hd-lgpl-source-arm64.zip" in arm and b"libffmpeg.so" in arm
+          and page == (P.ROOT / "tools/linux/LGPL-SOURCE-LINUX.txt").read_bytes().replace(b"\r\n", b"\n"))
+    check("a missing licence text is refused",
+          P.notice_problems({n: v for n, v in whole.items() if n != "app/licenses/glslang-LICENSE.txt"})
+          == ["app/licenses/glslang-LICENSE.txt is named but not shipped"])
+    windows = (P.ROOT / "tools/installer/THIRD_PARTY_NOTICES.txt").read_bytes()
+    check("the Windows notices are refused", len(P.notice_problems({**whole, "app/THIRD_PARTY_NOTICES.txt": windows})) > 7)
     # B7 (E-378): the floor comes from the exact symbol needs; the baselines name what blocks each system; the
     # portable preparation refuses an older system early with both versions.
     reqs = {"bin/r3hd": {"GLIBC_2.2.5": ["memcpy"], "GLIBC_2.44": ["new_fn"], "GLIBCXX_3.4.36": ["_ZNew"]},
@@ -147,6 +165,11 @@ def main() -> int:
 
         good_src = source_zip(f"r3hd-lgpl-source-{version}-linux-x86_64.zip")
         r = P.build(t / "bin", t / "lib", t / "with-source.tar.gz", "lx-test", good_src)
+        first = (t / "with-source.tar.gz").read_bytes()
+        import time
+        time.sleep(1.1)   # the wrapper's time counts whole seconds
+        P.build(t / "bin", t / "lib", t / "again.tar.gz", "lx-test", good_src)
+        check("the same files give the same archive, whenever and under whatever name", (t / "again.tar.gz").read_bytes() == first)
         with tarfile.open(t / "with-source.tar.gz") as z:
             pj = json.loads(z.extractfile(P.TOP + "/portable.json").read())
             notice = z.extractfile(P.TOP + "/app/licenses/LGPL-SOURCE.txt").read()

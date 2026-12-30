@@ -1,4 +1,4 @@
-"""G6-P208: metadata manifest for 3:2 Vulkan SPIR-V shader headers (zero shader bytes)."""
+"""G6-P208, G6-P304: metadata manifest for 3:2 and 1:2 Vulkan SPIR-V shader headers (zero shader bytes)."""
 
 MANIFEST = {
   "source_revision": "0b2ffa31485318f18838afa142cdb51cf1b35213",
@@ -38,6 +38,42 @@ MANIFEST = {
       "bytes": 6308,
       "spv_sha256": "a0778d870bc9881b6c19d984a5349ede2cd96fdf7fe339b3adb6e951c2e3c85e",
       "header_sha256": "edde7142951a7fb9054d28294b97146eca8c1bba2801090cd442d7df52d78340"
+    },
+    "resolve_fast_32bpp_1x2xmsaa_scaled12_cs": {
+      "words": 5259,
+      "bytes": 21036,
+      "spv_sha256": "56faf25f541d7ebcc64e497f6ebeba47c9b965f381a76e9d1d26836dc82b9037",
+      "header_sha256": "9314362758d20a6df56016dc1b3b27bf9f04b0b2f23b15d8f10dea4f6eb9c8e2"
+    },
+    "texture_load_32bpb_scaled12_cs": {
+      "words": 2940,
+      "bytes": 11760,
+      "spv_sha256": "89d00395aa9b6785fdf43649dc91be7c24e115ea4f4fd414acab2b906a9e9fd2",
+      "header_sha256": "56877443f6adadec535f5c0fbaaaa50ad3cd9b7596fc3168b03803dd4b7ec28c"
+    },
+    "texture_load_depth_unorm_scaled12_cs": {
+      "words": 3080,
+      "bytes": 12320,
+      "spv_sha256": "21b56d0ef3790389a91a98f444a33d0c8b74f19d33716146c245c3bda75cf130",
+      "header_sha256": "3224f07834bfab9d702f3c15ce141ad46802452ffd5d0f033588dfe3ca467933"
+    },
+    "host_depth_store_1xmsaa_scaled12_cs": {
+      "words": 1459,
+      "bytes": 5836,
+      "spv_sha256": "c19a45d0767b4bb49d58358aac65e5f06bda3e478da7a3cae31da584cad10be4",
+      "header_sha256": "467fab51c6ff6faf9f913359c6c69326cd76b2b84e8e346d9d346ba6f9ca051c"
+    },
+    "host_depth_store_2xmsaa_scaled12_cs": {
+      "words": 1664,
+      "bytes": 6656,
+      "spv_sha256": "5113588c27daef7b7e7752d84e54e04e0c153eb5520c9e5580ed9944094166e9",
+      "header_sha256": "ef49a4d9e3bf39546ce8c8b799d8b878e3f44d0509163e3cbf11d30c268107af"
+    },
+    "host_depth_store_4xmsaa_scaled12_cs": {
+      "words": 1573,
+      "bytes": 6292,
+      "spv_sha256": "3421406b2e859a5b1168e9b0d8bb97e23297b9b3c2d02b0d15bfa98537c7a478",
+      "header_sha256": "8941f35bbb08025e1db52a86ec78198384741d4b59886dfe548c5b0267fe6302"
     }
   }
 }

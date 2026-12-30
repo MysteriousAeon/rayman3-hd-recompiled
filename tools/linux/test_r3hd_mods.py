@@ -213,6 +213,10 @@ class ModsParity(unittest.TestCase):
             drain()
             error.assert_called_once()
             self.assertIn("Not done:", status.get())
+            with mock.patch.object(G.subprocess, "Popen") as start:   # G6-P262: a program of its own, for this home
+                view.buttons["workshop"].invoke()
+            self.assertEqual(start.call_args[0][0][-3:], [str(G.TOOLS / "r3hd_workshop.py"), "--home", str(self.home)])
+            self.assertTrue(Path(start.call_args[0][0][-3]).is_file())
 
     @unittest.skipIf(os.name == "nt", "requires case-sensitive Linux filesystem")
     def test_case_distinct_game_file_is_not_silently_substituted(self):
@@ -246,6 +250,8 @@ class ModsParity(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    import r3hd_gui_test  # D-519: windows only on a private desktop
+    r3hd_gui_test.private(__file__)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--turkish", type=Path)
     parser.add_argument("--game-dir", type=Path)

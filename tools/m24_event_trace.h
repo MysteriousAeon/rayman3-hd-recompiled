@@ -214,8 +214,19 @@ inline void FenceFrame() {
   b = FenceBurst{};
 }
 
+// G6-P297: the first time each button or trigger reaches the game, once in a session, also in normal play. It says that a
+// controller, keyboard or touch screen works, and never what somebody pressed when: at most 18 lines, no repeats.
+inline void FirstPress(uint32_t buttons, uint32_t triggers) {
+  static std::atomic<uint32_t> seen{0};
+  const uint32_t now = (buttons & 0xFFFF) | ((triggers >> 8) > 30 ? 0x10000u : 0u) | ((triggers & 0xFF) > 30 ? 0x20000u : 0u);
+  if (!(now & ~seen.load(std::memory_order_relaxed))) return;
+  const uint32_t before = seen.fetch_or(now);
+  if (now & ~before) REXLOG_INFO("R3HD input first={:05X} seen={:05X}", now & ~before, before | now);
+}
+
 // Pad state and vibration are polled every frame: only a change is an event.
 inline void Buttons(uint32_t buttons, uint32_t triggers) {
+  FirstPress(buttons, triggers);
   if (!Enabled()) return;
   static std::atomic<uint64_t> last{~0ull};
   const uint64_t value = (uint64_t(buttons) << 32) | triggers;

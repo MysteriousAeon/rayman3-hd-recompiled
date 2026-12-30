@@ -73,7 +73,7 @@ param(
     # (it multiplies by the scaling) and reduced to the largest that fits the primary display's work area. It never
     # changes the guest video mode (m31_runtime_patch.py) or the rendering resolution. -Width / -Height (logical
     # pixels, developer use) win over it.
-    [ValidateSet('auto', '1280x720', '1280x800', '1600x900', '1920x1080', '1920x1200', '2560x1440', '2560x1600')][string]$WindowSize = 'auto',
+    [ValidateSet('auto', '1280x720', '1280x800', '1600x900', '1920x1080', '1920x1200', '2560x1440', '2560x1600', '1720x720', '2560x720', '2560x1080', '3440x1440')][string]$WindowSize = 'auto',
     [ValidateSet('auto', '1', '1.5', '2', '3')][string]$RenderScale = 'auto',
     # M31 (D-068): 'standard' bounds what a session records: at most two rotated runtime logs (5 MB each) beside the
     # current one, repetitive known runtime lines sampled (R3HD_PLAY sessions), and in an installed home the 10
@@ -103,8 +103,15 @@ param(
     # camera sensitivity (percent of the title's own turn rate, 100 = the original and its fastest); physical pads
     # only, read once at game start (R3HD_PAD_LEFT_DEADZONE / R3HD_PAD_RIGHT_DEADZONE / R3HD_PAD_CAMERA).
     [ValidateRange(20, 100)][int]$ControllerCameraSensitivity = 100,
+    [ValidateSet('off', 'horizontal', 'vertical', 'both')][string]$ControllerInvertCamera = 'off',  # G6-P258 (D-479)
     [ValidateRange(5, 60)][int]$ControllerLeftDeadzone = 30,
     [ValidateRange(5, 60)][int]$ControllerRightDeadzone = 30,
+    [ValidateRange(0, 100)][int]$ControllerVibration = 100,  # G6-P263 (D-490): percent of the game's own strength
+    [ValidateRange(50, 150)][int]$Brightness = 100,
+    [ValidateSet('off', 'on')][string]$ScaleWhenSlow = 'off',  # G6-P273 (D-502)
+    [ValidateSet('smooth', 'sharp', 'very_sharp')][string]$PictureScaling = 'smooth',  # G6-P272 (D-501)
+    [ValidateSet('off', 'on')][string]$MonoSound = 'off',  # G6-P269 (D-495)
+    [ValidateSet('on', 'off', 'pause')][string]$BackgroundSound = 'on',
     # M16 (D-043): 'precise' delivers the guest vblank at its deadline (regular frame starts); 'pinned' keeps
     # the SDK's millisecond polling. Default precise since M17 (D-046): it gives the title the constant 16 ms
     # simulation step of an exact 60 Hz vblank; 'pinned' remains for comparison.
@@ -153,6 +160,17 @@ param(
     [ValidateSet('original', 'cutout')][string]$CrownCutout = 'original',
     # D-447: HD+ music and sound loops play the region their banks declare, without the XMA padding. Off here (the vanilla column).
     [ValidateSet('original', 'seamless')][string]$SeamlessLoops = 'seamless',
+    # G6-P235: texture filtering of the world, the title's own edge smoothing, the box behind "Saving..."
+    # (tools/m2_host/r3hd_picture.h). Off here (the vanilla column).
+    [ValidateSet('original', 'trilinear', 'aniso4', 'aniso8', 'aniso16')][string]$TextureFilter = 'original',
+    [ValidateSet('original', 'corrected', 'off')][string]$EdgeSmoothing = 'original',
+    [ValidateSet('original', 'light')][string]$SavingBox = 'original',
+    # G6-P232: a wider 3D view on 21:9 to 32:9 screens (tools/m2_host/r3hd_ultrawide.h).
+    [ValidateSet('off', 'on')][string]$Ultrawide = 'off',
+    # G6-P280: how much of the scene the camera shows while the player has control (tools/m2_host/r3hd_view_angle.h).
+    [ValidateSet('original', 'wide10', 'wide20', 'wide30')][string]$FieldOfView = 'original',
+    # G6-P242 (D-466): 4x multisampling of the world (tools/r3hd_msaa.h).
+    [ValidateSet('off', 'on')][string]$Msaa = 'off',
     # D-220: host display V-Sync (D3D12 Present sync interval 1, launch-time preference). Not the SDK's `vsync`
     # cvar (guest vblank scheduling, E-265). Off keeps the pinned Present(0) with tearing allowed.
     [ValidateSet('off', 'on')][string]$VSync = 'off',
@@ -178,6 +196,8 @@ param(
     [ValidateSet('original', 'all')][string]$GameplaySubtitles = 'original',
     # G6-P211 (D-438, Issue #18): 'original' keeps Subtitle_dark_frame.tga at 100%, 'subtle' lowers opacity to 50%, 'off' hides it.
     [ValidateSet('original', 'subtle', 'off')][string]$SubtitleBackground = 'original',
+    # G6-P295 (D-525): larger subtitles.
+    [ValidateSet('original', 'large', 'larger')][string]$SubtitleSize = 'original',
     # Issue #6 (D-301): 'f5' lets F5 hide / show the score and Combo Meter during ordinary gameplay (consumed by the
     # game window, never passed to a gameplay binding); 'off' registers nothing and leaves the HUD as the title draws it.
     [ValidateSet('off', 'f5')][string]$HudToggle = 'off',
@@ -442,14 +462,26 @@ function Get-AutoRenderScale($Width, $Height) {
     return [int][Math]::Min([long]3, [Math]::Max([long]1, [Math]::Min($nw, $nh)))
 }
 
+function Get-WideColumns([int]$Scale, $Width, $Height, [bool]$Auto) {
+    # G6-P232: with the ultrawide view the same 1280 columns cover a wider picture. The factor for the columns that keeps
+    # them as fine as the rows (a hair of tolerance: 3440x1440 is not exactly 21:9), at most 4; Auto takes no more than the
+    # screen shows. $Scale itself on 16:9 and narrower targets. Pure: tools\g6p232_ultrawide_regression.py.
+    if ($Width -le 0 -or $Height -le 0) { return $Scale }
+    $aspect = [Math]::Min(32.0 / 9.0, $Width / [double]$Height)
+    if ($aspect -lt 1.85) { return $Scale }
+    $columns = [Math]::Min(4, [Math]::Ceiling($Scale * $aspect * 9.0 / 16.0 - 0.05))
+    if ($Auto) { $columns = [Math]::Min($columns, [Math]::Ceiling($Width / 1280.0)) }
+    return [int][Math]::Max($Scale, $columns)
+}
+
 function Get-WindowPlan([string]$Size, $Area) {
     # M31 (D-068): the client size in physical pixels for -WindowSize, fitted to the work area, and the logical size
     # the runtime is given (it multiplies by the display scaling, SDL_GetWindowDisplayScale). Pure: tested by
     # tools\m31_regression.py with made-up work areas.
     $sizes169 = @('2560x1440', '1920x1080', '1600x900', '1280x720')
     $sizes1610 = @('2560x1600', '1920x1200', '1280x800')
-    $is1610 = $sizes1610 -contains $Size
-    $sizes = if ($is1610) { $sizes1610 } else { $sizes169 }
+    $sizesWide = @('3440x1440', '2560x1080', '2560x720', '1720x720')  # G6-P232
+    $sizes = if ($sizes1610 -contains $Size) { $sizes1610 } elseif ($sizesWide -contains $Size) { $sizesWide } else { $sizes169 }
     $dpi = if ($Area) { [int]$Area.dpi } else { 96 }
     if ($Size -eq 'auto') {
         $w = [int][Math]::Round(1280 * $dpi / 96.0); $h = [int][Math]::Round(720 * $dpi / 96.0)
@@ -462,7 +494,16 @@ function Get-WindowPlan([string]$Size, $Area) {
         $fits = { param($s) $p = $s -split 'x'; ([int]$p[0] + $Area.frame_width) -le $Area.width -and ([int]$p[1] + $Area.frame_height) -le $Area.height }
         if (-not (& $fits $pick)) {
             $fitted = $true
-            $pick = $sizes | Where-Object { [int](($_ -split 'x')[0]) -lt [int](($Size -split 'x')[0]) -and (& $fits $_) } | Select-Object -First 1
+            $pick = $null
+            if ($sizesWide -contains $Size) {
+                # G6-P232: a wide window keeps its shape: the largest that fits, not the next listed one (often 21:9 for 32:9).
+                $p = $Size -split 'x'; $sw = [int]$p[0]; $sh = [int]$p[1]
+                $w = [int][Math]::Min($Area.width - $Area.frame_width, [Math]::Floor(($Area.height - $Area.frame_height) * $sw / $sh)); $w -= $w % 2
+                $h = [int][Math]::Floor($w * $sh / $sw); $h -= $h % 2
+                $pick = "${w}x$h"
+            } else {
+                $pick = $sizes | Where-Object { [int](($_ -split 'x')[0]) -lt [int](($Size -split 'x')[0]) -and (& $fits $_) } | Select-Object -First 1
+            }
             if (-not $pick) {
                 # Nothing listed fits (a small or very scaled screen): the largest 16:9 client that does.
                 $h = [Math]::Min($Area.height - $Area.frame_height, [Math]::Floor(($Area.width - $Area.frame_width) * 9 / 16))
@@ -716,10 +757,11 @@ $controller = $null
 # -SettingsFile its preset values are the parameter defaults above (m27_settings_regression.py keeps them equal).
 if ($true) {
     $settingParams = [ordered]@{ Revisit = 'revisit'; Pacing = 'pacing'; Display = 'display'; Cursor = 'cursor'; SaveClock = 'save_clock'; GameLanguage = 'game_language';
-        RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; SeamlessLoops = 'seamless_loops'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; FrameRateLimit = 'frame_rate_limit'; WindowSize = 'window_size'; ComboClose = 'combo_close';
-        Diagnostics = 'diagnostics'; GameplaySubtitles = 'gameplay_subtitles'; SubtitleBackground = 'subtitle_background'; HudToggle = 'hud_toggle'; DiscordPresence = 'discord_presence'; DualSenseLight = 'dualsense_light'; DualSenseTrigger = 'dualsense_trigger';
+        Ultrawide = 'ultrawide'; FieldOfView = 'field_of_view'; Msaa = 'msaa'; RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; SeamlessLoops = 'seamless_loops'; TextureFilter = 'texture_filter'; EdgeSmoothing = 'edge_smoothing'; SavingBox = 'saving_box'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; FrameRateLimit = 'frame_rate_limit'; WindowSize = 'window_size'; ComboClose = 'combo_close';
+        Diagnostics = 'diagnostics'; GameplaySubtitles = 'gameplay_subtitles'; SubtitleBackground = 'subtitle_background'; SubtitleSize = 'subtitle_size'; HudToggle = 'hud_toggle'; DiscordPresence = 'discord_presence'; DualSenseLight = 'dualsense_light'; DualSenseTrigger = 'dualsense_trigger';
         DualSenseTriggerStrength = 'dualsense_trigger_strength'; DualSenseSpeaker = 'dualsense_speaker'; DualSenseSpeakerVolume = 'dualsense_speaker_volume'; MouseCamera = 'mouse_camera'; MouseSensitivity = 'mouse_sensitivity'; MouseButtons = 'mouse_buttons'; ButtonPrompts = 'controller_prompts';
-        ControllerCameraSensitivity = 'controller_camera_sensitivity'; ControllerLeftDeadzone = 'controller_left_deadzone'; ControllerRightDeadzone = 'controller_right_deadzone' }
+        ControllerCameraSensitivity = 'controller_camera_sensitivity'; ControllerInvertCamera = 'controller_invert_camera'; ControllerLeftDeadzone = 'controller_left_deadzone'; ControllerRightDeadzone = 'controller_right_deadzone';
+        ControllerVibration = 'controller_vibration'; Brightness = 'brightness'; PictureScaling = 'picture_scaling'; ScaleWhenSlow = 'scale_when_slow'; MonoSound = 'mono_sound'; BackgroundSound = 'background_sound' }
     $resolverArgs = @((Join-Path $PSScriptRoot 'r3hd_settings.py'), 'resolve')
     if ($Preset) { $resolverArgs += @('--preset', $Preset) }
     if ($SettingsFile) { $resolverArgs += @('--settings', $SettingsFile) }
@@ -727,6 +769,8 @@ if ($true) {
         ForEach-Object { "$($settingParams[$_])=$(Get-Variable -Name $_ -ValueOnly)" })
     if ($explicit.Count) { $resolverArgs += '--explicit'; $resolverArgs += $explicit }
     if ($KeyLayout) { $resolverArgs += @('--key-layout', $KeyLayout) }
+    # G6-P281 (D-510): only an installation's own settings can fall back to basic graphics after two failed starts.
+    if ($homeSettings -and $SettingsFile -eq $homeSettings) { $resolverArgs += @('--sessions', $sessions) }
     # M29 (D-066): an installed copy (HOME\app\tools\play.ps1) carries its own Python runtime in HOME\app\python; a
     # repository has none there and uses Python from PATH, as before.
     $bundledPython = Join-Path $repo 'python\python.exe'
@@ -877,10 +921,12 @@ $prune = if ($installed) { @(Get-SessionsToPrune $sessions ($sessionLimit - 1)) 
 $scale32 = $false
 if ($RenderScale -eq 'auto') { $scale = Get-AutoRenderScale $target.width $target.height } elseif ($RenderScale -eq '1.5') { $scale = 1; $scale32 = $true } else { $scale = [int]$RenderScale }
 $arguments += "--resolution_scale=$scale"
+$columns = if ($Ultrawide -eq 'on' -and -not $scale32) { Get-WideColumns $scale $target.width $target.height ($RenderScale -eq 'auto') } else { $scale }
+if ($columns -ne $scale) { $arguments += "--draw_resolution_scale_x=$columns" }
 $arguments += $keyArgs
 $gameLanguageId = @{ en = 1; fr = 4; es = 5; it = 6; de = 3 }[$GameLanguage]
 $arguments += "--user_language=$gameLanguageId"
-$renderW = if ($scale32) { 1920 } else { 1280 * $scale }
+$renderW = if ($scale32) { 1920 } else { 1280 * $columns }
 $renderH = if ($scale32) { 1080 } else { 720 * $scale }
 $scaleRecord = if ($scale32) { 1.5 } else { $scale }
 $renderText = "${renderW}x${renderH} internal image (scale $scaleRecord, -RenderScale $RenderScale), shown in $($target.width)x$($target.height) ($($target.source))"
@@ -975,6 +1021,7 @@ if ($DryRun) {
     Write-Host "lockon far : $LockonColor"
     Write-Host "crown cut  : $CrownCutout"
     Write-Host "loops      : $SeamlessLoops"
+    Write-Host "picture    : filter=$TextureFilter edges=$EdgeSmoothing saving box=$SavingBox ultrawide=$Ultrawide view=$FieldOfView msaa=$Msaa scaling=$PictureScaling lower when slow=$ScaleWhenSlow"
     Write-Host ("v-sync     : $VSync" + $(if ($vsyncForced -and $storedVSync -ne $VSync) { " (stored $storedVSync; off while Frame Generation is above 120 FPS)" } else { '' }))
     Write-Host ("rate env   : " + $(if ($rateSource -eq 'settings') { (@($rateEnv.Keys | ForEach-Object { "$_=$(if ($null -eq $rateEnv[$_]) { '(unset)' } else { $rateEnv[$_] })" }) -join ' ') } else { 'inherited (-DiagnosticRateEnvironment / research switch)' }))
     Write-Host ("frame rate : limit=$FrameRateLimit mode=$rateMode" + $(if ($rateSource -eq 'settings') { " output=$($ratePlan.output_fps) source=$($ratePlan.source_fps)" } else { ' (inherited R3HD_EXP_* rate variables)' }))
@@ -985,7 +1032,8 @@ if ($DryRun) {
     Write-Host "mouse      : camera=$MouseCamera sensitivity=$MouseSensitivity buttons=$MouseButtons"
     Write-Host "keyboard   : $keyText"
     Write-Host "controller : $padText"
-    Write-Host "sticks     : left_deadzone=$ControllerLeftDeadzone right_deadzone=$ControllerRightDeadzone camera=$ControllerCameraSensitivity"
+    Write-Host "sticks     : left_deadzone=$ControllerLeftDeadzone right_deadzone=$ControllerRightDeadzone camera=$ControllerCameraSensitivity invert=$ControllerInvertCamera"
+    Write-Host "comfort    : vibration=$ControllerVibration brightness=$Brightness mono_sound=$MonoSound background_sound=$BackgroundSound"
     Write-Host "button prompts: $ButtonPrompts (artwork preference; applies on next launch)"
     Write-Host "mods       : $modsText"
     Write-Host "pc settings: $pcsetText"
@@ -1008,33 +1056,32 @@ New-Item -ItemType Directory -Path $session, $user, $cache -Force | Out-Null
 # Written before the launch so the selected licence mode is on record even if this script is interrupted.
 # G6-P177 (D-393): supervisor_pid is this script's own process, so the RecompLauncher Settings relay can follow the
 # exact session supervisor of this home (r3hd_portable.py recomplauncher_settings) instead of any r3hd.exe.
-[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; seamless_loops = $SeamlessLoops; display_vsync = $VSync; display_vsync_preference = $storedVSync; frame_gen = $effectiveFrameGen; frame_rate_limit = $FrameRateLimit; frame_rate_mode = $rateMode; frame_rate_output_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.output_fps } else { $null }); frame_rate_source_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.source_fps } else { $null }); frame_gen_output_fps = $(if ($ExperimentalHybridFrameGen) { if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 } } else { $null }); combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_left_deadzone = $ControllerLeftDeadzone; controller_right_deadzone = $ControllerRightDeadzone; controller_camera_sensitivity = $ControllerCameraSensitivity; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
+[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; seamless_loops = $SeamlessLoops; texture_filter = $TextureFilter; edge_smoothing = $EdgeSmoothing; saving_box = $SavingBox; ultrawide = $Ultrawide; msaa = $Msaa; display_vsync = $VSync; display_vsync_preference = $storedVSync; frame_gen = $effectiveFrameGen; frame_rate_limit = $FrameRateLimit; frame_rate_mode = $rateMode; frame_rate_output_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.output_fps } else { $null }); frame_rate_source_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.source_fps } else { $null }); frame_gen_output_fps = $(if ($ExperimentalHybridFrameGen) { if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 } } else { $null }); combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_left_deadzone = $ControllerLeftDeadzone; controller_right_deadzone = $ControllerRightDeadzone; controller_camera_sensitivity = $ControllerCameraSensitivity; controller_vibration = $ControllerVibration; brightness = $Brightness; picture_scaling = $PictureScaling; scale_when_slow = $ScaleWhenSlow; mono_sound = $MonoSound; background_sound = $BackgroundSound; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $session 'launch.json') -Encoding UTF8
 $testOnly = 'R3HD_NONINTRUSIVE', 'R3HD_TEST_SECONDS', 'R3HD_INPUT_SCHEDULE', 'R3HD_INPUT_FOLLOW', 'R3HD_M5_CAPTURE',
     'R3HD_FRAME_REQUEST', 'R3HD_AUDIO_CAPTURE', 'R3HD_AUDIO_AFTER', 'R3HD_M5_VB_RESIDENCY_CACHE', 'R3HD_PLAY', 'R3HD_TRIAL',
     'R3HD_FRAME_TRACE', 'R3HD_VBLANK_SPIN_US', 'R3HD_TEST_WORLD_END', 'R3HD_TEST_COMBO_CLOSE', 'R3HD_TEST_COMBO_PLAYTEST', 'R3HD_TEST_COMBO_CAPTURE', 'R3HD_TEST_SKY_CLEAR', 'R3HD_TEST_CROWN_BLEND', 'R3HD_TEST_G6P89_SCALE_3_2', 'R3HD_TEST_VK_NO_D24S8', 'R3HD_HUD_INPUT_TEST',
     'R3HD_SAVE_FAULT', 'R3HD_SAVE_COMMIT', 'R3HD_CURSOR', 'R3HD_TIMEZONE',
-    'R3HD_M22_DRAW_TRACE', 'R3HD_M22_AUDIO', 'R3HD_AUDIO_AUDIBLE', 'R3HD_M24_EVENTS', 'R3HD_DIAGNOSTICS', 'R3HD_KEYMAP_TEST', 'R3HD_PADMAP_TEST', 'R3HD_PAD_MAP', 'R3HD_PADTUNE_TEST', 'R3HD_PADTUNE_TEST_DUTY', 'R3HD_PAD_LEFT_DEADZONE', 'R3HD_PAD_RIGHT_DEADZONE', 'R3HD_PAD_CAMERA', 'R3HD_DISCORD', 'R3HD_DS_LIGHT', 'R3HD_DS_TRIGGER', 'R3HD_DS_TRIGGER_STRENGTH', 'R3HD_DS_SPEAKER', 'R3HD_DS_SPEAKER_VOLUME', 'R3HD_ACH_TEXT',
-    'R3HD_LIVE_TEST', 'R3HD_PCSET_TEST', 'R3HD_PCSET_HOME', 'R3HD_PCSET_PYTHON', 'R3HD_PCSET_TOOLS', 'R3HD_PCSET_SESSION', 'R3HD_PCSET_SETTINGS_APP', 'R3HD_PCSET_REVISION', 'R3HD_BUTTON_PROMPTS', 'R3HD_BUTTON_PROMPTS_PLAN', 'R3HD_BUTTON_PROMPTS_TEST', 'R3HD_BUTTON_PROMPTS_EFFECTIVE',
+    'R3HD_M22_DRAW_TRACE', 'R3HD_M22_AUDIO', 'R3HD_AUDIO_AUDIBLE', 'R3HD_M24_EVENTS', 'R3HD_DIAGNOSTICS', 'R3HD_KEYMAP_TEST', 'R3HD_PADMAP_TEST', 'R3HD_PAD_MAP', 'R3HD_PADTUNE_TEST', 'R3HD_PADTUNE_TEST_DUTY', 'R3HD_PAD_LEFT_DEADZONE', 'R3HD_PAD_RIGHT_DEADZONE', 'R3HD_PAD_CAMERA', 'R3HD_PAD_INVERT', 'R3HD_VIBRATION', 'R3HD_BRIGHTNESS', 'R3HD_UPSCALE', 'R3HD_SCALE_WHEN_SLOW', 'R3HD_SOUND_MONO', 'R3HD_SOUND_BACKGROUND', 'R3HD_DISCORD', 'R3HD_DS_LIGHT', 'R3HD_DS_TRIGGER', 'R3HD_DS_TRIGGER_STRENGTH', 'R3HD_DS_SPEAKER', 'R3HD_DS_SPEAKER_VOLUME', 'R3HD_ACH_TEXT',
+    'R3HD_DRAW_SCALE', 'R3HD_HUD_MASK', 'R3HD_TEST_RESCALE_FAIL', 'R3HD_TEST_AWAY', 'R3HD_LIVE_TEST', 'R3HD_PCSET_TEST', 'R3HD_PCSET_HOME', 'R3HD_PCSET_PYTHON', 'R3HD_PCSET_TOOLS', 'R3HD_PCSET_SESSION', 'R3HD_PCSET_SETTINGS_APP', 'R3HD_PCSET_REVISION', 'R3HD_BUTTON_PROMPTS', 'R3HD_BUTTON_PROMPTS_PLAN', 'R3HD_BUTTON_PROMPTS_TEST', 'R3HD_BUTTON_PROMPTS_EFFECTIVE',
     'R3HD_EXP_FRAMEGEN_CAPTURE_DIR', 'R3HD_EXP_FRAMEGEN_CAPTURE_MIDPOINT', 'R3HD_EXP_FRAMEGEN_MODE', 'R3HD_FG_SPIN_US',
     'R3HD_EXP_NATIVE_120_CAPTURE_DIR', 'R3HD_EXP_NATIVE_120_CAPTURE_START', 'R3HD_EXP_NATIVE_120_CAPTURE_COUNT',
-    'R3HD_XMA_STREAM_END', 'R3HD_MUSIC_SPLICE', 'R3HD_DEV_MOVIES'
+    'R3HD_XMA_STREAM_END', 'R3HD_MUSIC_SPLICE'
 $saved = @{}
 foreach ($name in $testOnly) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null) }
 $env:R3HD_PLAY = '1'
 $env:R3HD_DISCORD = $DiscordPresence
 $env:R3HD_BUTTON_PROMPTS = $ButtonPrompts
 $buttonPromptsPlan = ''
-if ($ButtonPrompts -ne 'xbox') {
-    $promptArgs = @((Join-Path $PSScriptRoot 'r3hd_button_prompts.py'), '--game-dir', $game, '--cache', (Join-Path $cache 'button_prompts'))
-    if ($modsPlan) { $promptArgs += @('--mods-plan', $modsPlan) }
-    $promptOut = $null
-    try { $promptOut = (& $python @promptArgs | Out-String) | ConvertFrom-Json } catch { $promptOut = $null }
-    if ($LASTEXITCODE -eq 0 -and $promptOut -and $promptOut.result -eq 'ok' -and $promptOut.plan) {
-        $buttonPromptsPlan = [string]$promptOut.plan
-    } else {
-        Write-Warning "Button prompts: existing artwork retained ($(if ($promptOut) { $promptOut.reason } else { 'artwork plan unavailable' }))."
-    }
+# G6-P272 (D-500): also with Xbox prompts, so that PC Settings can change to PlayStation while the game runs. Drawn once, then kept.
+$promptArgs = @((Join-Path $PSScriptRoot 'r3hd_button_prompts.py'), '--game-dir', $game, '--cache', (Join-Path $cache 'button_prompts'))
+if ($modsPlan) { $promptArgs += @('--mods-plan', $modsPlan) }
+$promptOut = $null
+try { $promptOut = (& $python @promptArgs | Out-String) | ConvertFrom-Json } catch { $promptOut = $null }
+if ($LASTEXITCODE -eq 0 -and $promptOut -and $promptOut.result -eq 'ok' -and $promptOut.plan) {
+    $buttonPromptsPlan = [string]$promptOut.plan
+} elseif ($ButtonPrompts -ne 'xbox') {
+    Write-Warning "Button prompts: existing artwork retained ($(if ($promptOut) { $promptOut.reason } else { 'artwork plan unavailable' }))."
 }
 $env:R3HD_BUTTON_PROMPTS_PLAN = $(if ($buttonPromptsPlan) { $buttonPromptsPlan } else { $null })
 $env:R3HD_DS_LIGHT = $DualSenseLight
@@ -1046,6 +1093,13 @@ $env:R3HD_PAD_MAP = $padMap  # D-115 (empty: the variable stays unset, the origi
 $env:R3HD_PAD_LEFT_DEADZONE = [string]$ControllerLeftDeadzone  # G6-P205 (D-432)
 $env:R3HD_PAD_RIGHT_DEADZONE = [string]$ControllerRightDeadzone
 $env:R3HD_PAD_CAMERA = [string]$ControllerCameraSensitivity
+$env:R3HD_PAD_INVERT = $ControllerInvertCamera
+$env:R3HD_VIBRATION = [string]$ControllerVibration  # G6-P263 (D-490)
+$env:R3HD_BRIGHTNESS = [string]$Brightness
+$env:R3HD_UPSCALE = $PictureScaling  # G6-P272 (D-501)
+$env:R3HD_SCALE_WHEN_SLOW = $ScaleWhenSlow
+$env:R3HD_SOUND_MONO = $MonoSound  # G6-P269 (D-495)
+$env:R3HD_SOUND_BACKGROUND = $BackgroundSound
 # D-139: what the in-game PC Settings panel needs (decided above; empty values leave the variables unset).
 $env:R3HD_PCSET_SESSION = (@($settingParams.Keys | ForEach-Object { "$($settingParams[$_])=$(Get-Variable -Name $_ -ValueOnly)" }) -join ';')
 if ($pcsetHome) {
@@ -1083,8 +1137,23 @@ $savedCrownCutout = $env:R3HD_CROWN_CUTOUT
 $env:R3HD_CROWN_CUTOUT = $CrownCutout
 $savedSeamlessLoops = $env:R3HD_SEAMLESS_LOOPS
 $env:R3HD_SEAMLESS_LOOPS = $SeamlessLoops
+$savedTextureFilter = $env:R3HD_TEXTURE_FILTER
+$env:R3HD_TEXTURE_FILTER = $TextureFilter
+$savedEdgeSmoothing = $env:R3HD_EDGE_SMOOTHING
+$env:R3HD_EDGE_SMOOTHING = $EdgeSmoothing
+$savedSavingBox = $env:R3HD_SAVING_BOX
+$env:R3HD_SAVING_BOX = $SavingBox
+$savedUltrawide = $env:R3HD_ULTRAWIDE
+$env:R3HD_ULTRAWIDE = $Ultrawide
+$savedFieldOfView = $env:R3HD_FIELD_OF_VIEW
+$env:R3HD_FIELD_OF_VIEW = $FieldOfView
+$savedMsaa = $env:R3HD_MSAA
+$env:R3HD_MSAA = $Msaa
 $savedDisplayVSync = $env:R3HD_DISPLAY_VSYNC
 $env:R3HD_DISPLAY_VSYNC = $VSync
+# G6-P311 (D-540): Windows' records of the graphics card's work, for a week after a start that lost the card.
+$savedGpuRecords = $env:R3HD_GPU_RECORDS
+$env:R3HD_GPU_RECORDS = $(if ($resolved -and $resolved.gpu_records) { '1' } else { $savedGpuRecords })
 $savedRateEnv = @{}
 foreach ($name in $rateEnvNames + $rateDiagNames) { $savedRateEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
 if ($rateSource -eq 'settings') {
@@ -1101,6 +1170,8 @@ $savedGameplaySubs = $env:R3HD_GAMEPLAY_SUBTITLES
 $env:R3HD_GAMEPLAY_SUBTITLES = $GameplaySubtitles
 $savedSubtitleBg = $env:R3HD_SUBTITLE_BACKGROUND
 $env:R3HD_SUBTITLE_BACKGROUND = $SubtitleBackground
+$savedSubtitleSize = $env:R3HD_SUBTITLE_SIZE
+$env:R3HD_SUBTITLE_SIZE = $SubtitleSize
 $savedHudToggle = $env:R3HD_HUD_TOGGLE
 $env:R3HD_HUD_TOGGLE = $HudToggle
 $savedRenderScale32 = $env:R3HD_RENDER_SCALE_3_2
@@ -1202,11 +1273,19 @@ try {
     $env:R3HD_LOCKON_COLOR = $savedLockonColor
     $env:R3HD_CROWN_CUTOUT = $savedCrownCutout
     $env:R3HD_SEAMLESS_LOOPS = $savedSeamlessLoops
+    $env:R3HD_TEXTURE_FILTER = $savedTextureFilter
+    $env:R3HD_EDGE_SMOOTHING = $savedEdgeSmoothing
+    $env:R3HD_SAVING_BOX = $savedSavingBox
+    $env:R3HD_ULTRAWIDE = $savedUltrawide
+    $env:R3HD_FIELD_OF_VIEW = $savedFieldOfView
+    $env:R3HD_MSAA = $savedMsaa
     $env:R3HD_DISPLAY_VSYNC = $savedDisplayVSync
+    $env:R3HD_GPU_RECORDS = $savedGpuRecords
     foreach ($name in $savedRateEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedRateEnv[$name]) }
     $env:R3HD_COMBO_CLOSE = $savedComboClose
     $env:R3HD_GAMEPLAY_SUBTITLES = $savedGameplaySubs
     $env:R3HD_SUBTITLE_BACKGROUND = $savedSubtitleBg
+    $env:R3HD_SUBTITLE_SIZE = $savedSubtitleSize
     $env:R3HD_HUD_TOGGLE = $savedHudToggle
     $env:R3HD_RENDER_SCALE_3_2 = $savedRenderScale32
     $env:R3HD_MODS_PLAN = $savedModsPlan
@@ -1290,6 +1369,12 @@ if ($startError) {
         lockon_far_color = $LockonColor
         crown_cutout = $CrownCutout
         seamless_loops = $SeamlessLoops
+        texture_filter = $TextureFilter
+        edge_smoothing = $EdgeSmoothing
+        saving_box = $SavingBox
+        ultrawide = $Ultrawide
+        field_of_view = $FieldOfView
+        msaa = $Msaa
         display_vsync = $VSync
         frame_gen = $effectiveFrameGen
         frame_rate_limit = $FrameRateLimit
@@ -1297,6 +1382,7 @@ if ($startError) {
         combo_close = $ComboClose
         gameplay_subtitles = $GameplaySubtitles
         subtitle_background = $SubtitleBackground
+        subtitle_size = $SubtitleSize
         hud_toggle = $HudToggle
         mods = $modsText
         dev_overlay = $devText
@@ -1310,6 +1396,7 @@ if ($startError) {
         save_snapshots = $(if ($keeper) { $keeper.Index } else { 0 })
         save_history = $(if ($keeper -and $keeper.Index) { $(if ($legacyPlay) { "private/play/save_history/$stamp" } else { Join-Path $play "save_history/$stamp" }) } else { $null })
         executable_sha256 = Get-FileSha256 $exe
+        safe_graphics = $resolved.safe_graphics
         arguments = $arguments
         log = $census
     }
@@ -1347,7 +1434,7 @@ Write-Host "Session $stamp ended after $($result.seconds) s, exit code $exitCode
 Write-Host "Licence mode: $License (configured mask $licenseMask; the title received: $(if ($census.guest_license_masks.Count) { $census.guest_license_masks -join ', ' } else { 'no query logged' }))."
 Write-Host "Log: $($census.lines) lines, $($census.warning) warnings, $($census.error) errors, $($census.critical) critical, $($census.stub_imports) stubbed imports first reached."
 if ($census.draw_scale -and $census.draw_scale.as_requested -eq $false) {
-    Write-Host "Rendering resolution: graphics device did not support requested scale ${scale}x${scale} ($(1280 * $scale)x$(720 * $scale), -RenderScale $RenderScale); renderer used $($census.draw_scale.x)x$($census.draw_scale.y) ($(1280 * $census.draw_scale.x)x$(720 * $census.draw_scale.y))."
+    Write-Host "Rendering resolution: graphics device did not support requested scale ${columns}x${scale} ($(1280 * $columns)x$(720 * $scale), -RenderScale $RenderScale); renderer used $($census.draw_scale.x)x$($census.draw_scale.y) ($(1280 * $census.draw_scale.x)x$(720 * $census.draw_scale.y))."
 }
 if ($result.crash_report) { Write-Host 'CRASH RECORD:'; Get-Content -LiteralPath $crash | ForEach-Object { Write-Host "  $_" } }
 elseif ($exitCode -ne 0) { Write-Host 'Abnormal exit without a crash record; the last log lines are in session.json.' }

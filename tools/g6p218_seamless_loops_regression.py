@@ -69,7 +69,8 @@ def patch_checks() -> None:
 # --- 2. title -----------------------------------------------------------------------------------------------------
 def title_checks() -> None:
     compat, trace = text(ROOT / "config/rexglue/r3hd_compat.toml"), text(TOOLS / "m2_host/m2_trace.cpp")
-    body = trace[trace.index("static r3hd_seamless::Region SeamlessRegion"):trace.index("static r3hd_subbg::Mode SubtitleBgModeOnce")]
+    end_mark = "REX_EXTERN(__imp__sub_82196290)" if "REX_EXTERN(__imp__sub_82196290)" in trace else "static r3hd_subbg::Mode SubtitleBgModeOnce"
+    body = trace[trace.index("static r3hd_seamless::Region SeamlessRegion"):trace.index(end_mark)]
     for name, site in (("SeamlessPlayRegion", "0x82173534"), ("SeamlessLoopBegin", "0x82173548"), ("SeamlessLoopLength", "0x82173550"),
                        ("SeamlessFormatLoopBegin", "0x8217404C"), ("SeamlessFormatLoopLength", "0x82174050"),
                        ("SeamlessFormatLoopCount", "0x82174054")):
@@ -186,8 +187,6 @@ def settings_checks() -> None:
           and "if (stop == Stop::kIgnore) return;" in stop, "a stop is ignored only for a sound that plays out (E-735)")
     check("'R3HD_MUSIC_SPLICE'" in play.split("$saved = @{}")[0] and '"R3HD_MUSIC_SPLICE"' in linux,
           "play sessions never inherit the splice's diagnostic switch")
-    check("'R3HD_DEV_MOVIES'" in play.split("$saved = @{}")[0] and '"R3HD_DEV_MOVIES"' in linux,
-          "play sessions never inherit the movie prototype's switch (G6-P223)")
 
 
 # --- 5. data ------------------------------------------------------------------------------------------------------

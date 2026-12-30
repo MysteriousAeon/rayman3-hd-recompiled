@@ -36,19 +36,19 @@ class TestDockerLinuxTooling(unittest.TestCase):
 
     def test_abi_ceilings_pass_and_refuse(self):
         good = (
-            "0x0000: Name: GLIBC_2.38\n"
-            "0x0010: Name: GLIBCXX_3.4.32\n"
+            "0x0000: Name: GLIBC_2.35\n"
+            "0x0010: Name: GLIBCXX_3.4.30\n"
             " 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]\n"
         )
         row = D.parse_abi_ceilings(good)
-        self.assertEqual(row["GLIBC"], "2.38")
-        self.assertEqual(row["GLIBCXX"], "3.4.32")
+        self.assertEqual(row["GLIBC"], "2.35")
+        self.assertEqual(row["GLIBCXX"], "3.4.30")
         self.assertEqual(row["needed"], ["libc.so.6"])
 
         with self.assertRaises(RuntimeError):
-            D.parse_abi_ceilings("Name: GLIBC_2.40\n")
+            D.parse_abi_ceilings("Name: GLIBC_2.36\n")
         with self.assertRaises(RuntimeError):
-            D.parse_abi_ceilings("Name: GLIBCXX_3.4.34\n")
+            D.parse_abi_ceilings("Name: GLIBCXX_3.4.31\n")
         with self.assertRaises(RuntimeError):
             D.parse_abi_ceilings("Name: GLIBC_PRIVATE\n")
 

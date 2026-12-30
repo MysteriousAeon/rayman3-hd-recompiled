@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rayman 3 HD Recompiled (Android). Holds no game data; package ID r3hd.port preserved for upgrade/save compatibility. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="r3hd.port" android:versionCode="20000" android:versionName="2.0.0">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <application android:label="Rayman 3 HD Recompiled" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:hasCode="true" android:extractNativeLibs="true" android:allowBackup="false"
+        android:appCategory="game" android:largeHeap="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name="r3hd.port.StartActivity" android:exported="true"
+            android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="r3hd.port.SettingsActivity" android:exported="false" />
+        <activity android:name="r3hd.port.GameActivity" android:process=":game" android:exported="false" android:launchMode="singleInstance" android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|density|fontScale|colorMode|mcc|mnc"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
+    </application>
+</manifest>

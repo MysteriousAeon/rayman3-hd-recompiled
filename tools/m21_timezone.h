@@ -107,7 +107,21 @@ inline HostZone QueryHostZone() {
 
 }  // namespace m21tz
 #elif !defined(M21_TIMEZONE_NO_HOST)
+#include <time.h>
+
 namespace m21tz {
-inline HostZone QueryHostZone() { return {}; }  // other hosts keep the pinned answer
+
+// G6-P289 (D-518): Linux, Android and macOS. The offset at that moment holds the daylight state already, so there is no zone id.
+inline HostZone HostZoneAt(time_t when) {
+  HostZone z;
+  tm local{};
+  tzset();  // localtime_r alone need not read the zone
+  if (!localtime_r(&when, &local)) return z;
+  z.ok = true;
+  z.bias = int32_t(-local.tm_gmtoff / 60);
+  return z;
+}
+inline HostZone QueryHostZone() { return HostZoneAt(time(nullptr)); }
+
 }  // namespace m21tz
 #endif

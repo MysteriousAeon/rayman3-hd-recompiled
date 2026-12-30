@@ -59,6 +59,8 @@ def main() -> int:
                 "g6p206_vulkan_modern_patch.py", "g6p208_vulkan_scale32_patch.py", "g6p209_framegen_vulkan_patch.py",
                 "g6p210_aspect_patch.py", "g6p215_renderdoc_noload_patch.py",
                 "g6p218_xma_stream_end_patch.py", "r3hd_adreno_patch.py", "g6p221_live_settings_patch.py",
+                "g6p242_msaa_patch.py", "g6p243_live_scale_patch.py", "g6p245_hud_mask_patch.py", "r3hd_comfort_patch.py",
+                "r3hd_upscale_patch.py", "g6p311_gpu_safety_patch.py", "g6p313_vulkan_upstream_patch.py",
                 "r3hd_posix_wait_patch.py"]
     tail = [c.split("\\")[1].split()[0] for c in chain[-len(expected_tail):]]
     if tail != expected_tail:

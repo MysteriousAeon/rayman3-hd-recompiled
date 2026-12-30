@@ -8,6 +8,7 @@ One product: the package is the portable home of the Windows ZIP (tools/r3hd_por
   bin/        r3hd, librexruntime.so, librexgpu-xenos.so, libffmpeg.so, libmspack.so (LGPL, replaceable: D-084/B3)
   app/        config/release/payload.json's app files and licences, minus the Windows-only entry points, plus
               app/tools/r3hd_portable.py and app/tools/linux/r3hd_play.py (the play.ps1 counterpart)
+  recomplauncher.json, RecompLauncher.sh   the same file as in the Windows ZIP, and the program it starts here (D-547)
   Play.sh / Settings.sh   -> python3 app/tools/r3hd_portable.py play|settings (prepare: the person's own game data,
               intake, settings.json with the installation defaults, installer.json; then the launcher / configure)
   payload.json, portable.json   the engine's payload and the portable manifest, exactly as on Windows
@@ -19,6 +20,7 @@ changes reviewed notices/metadata only, and audits a fresh release directory. It
 Never overwrites an output; never publishes. Technical checks only: NOT a legal clearance.
 """
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -33,17 +35,29 @@ TOOLS = Path(__file__).resolve().parents[1]
 ROOT = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
 import r3hd_installer as engine  # noqa: E402
+import r3hd_portable_zip as portable_zip  # noqa: E402
 import r3hd_release_audit as audit  # noqa: E402
 
 TOP = "Rayman3HDRecompiled-Linux"
+# G6-P259: a private development package may hold ARM64 programs (tools/portability/linux_arm64.sh). Releases are x86-64 only.
+ARCHES = {"x86_64": {"name": "x86-64", "machine": 62, "loader": "ld-linux-x86-64.so.2"},
+          "aarch64": {"name": "ARM64", "machine": 183, "loader": "ld-linux-aarch64.so.1"}}
 MTIME = 315532800  # 1980-01-01, as the Windows ZIP's fixed date
 BINARIES = {"bin/r3hd": "bin", "bin/librexgpu-xenos.so": "bin", "bin/librexruntime.so": "lib",
             "bin/libffmpeg.so": "lib", "bin/libmspack.so": "lib"}
-EXECUTABLE = {"bin/r3hd", "Play.sh", "Settings.sh"}
+EXECUTABLE = {"bin/r3hd", "Play.sh", "Settings.sh", portable_zip.RECOMPLAUNCHER_LINUX}
+# Beside app/ and bin/; not part of the payload.
+TOP_FILES = {"payload.json", "Play.sh", "Settings.sh", portable_zip.RECOMPLAUNCHER, portable_zip.RECOMPLAUNCHER_LINUX}
 WINDOWS_ONLY = {"app/tools/play.ps1", "app/tools/play_savekeeper.ps1", "app/play.cmd", "app/settings.cmd"}
 LINUX_APP = {"app/tools/r3hd_portable.py": "tools/r3hd_portable.py",
+             "app/tools/r3hd_scene_x11.py": "tools/r3hd_scene_x11.py",   # D-498: the 3D window's drawing
              "app/tools/linux/r3hd_play.py": "tools/linux/r3hd_play.py",
+             "app/tools/linux/r3hd_controls.py": "tools/linux/r3hd_controls.py",
              "app/tools/linux/r3hd_settings_gui.py": "tools/linux/r3hd_settings_gui.py"}
+# G6-P248 (D-471): texts of the Windows package that are wrong here (they name r3hd.exe, DLLs, Tcl/Tk, Play.cmd)
+LINUX_TEXTS = {"app/THIRD_PARTY_NOTICES.txt": "tools/linux/THIRD_PARTY_NOTICES.txt",
+               "app/README.txt": "tools/linux/README-LINUX.txt",
+               "app/README-LINUX.txt": "tools/linux/README-LINUX.txt"}
 KEY_BOUNDARY = {"bin/librexruntime.so": {"xe_xex2_retail_key": 1}}  # the same material as bin/rexruntime.dll (R-01)
 
 
@@ -61,6 +75,22 @@ def entry_script(action):
             "exec python3 -B \"$HERE/app/tools/r3hd_portable.py\" " + action + " \"$@\"\n").encode()
 
 
+def recomplauncher_script():
+    """The Linux program of recomplauncher.json (D-547). RecompLauncher passes the arguments of the packaged Windows Python, so this runs the
+    system's Python with them. Without them (Easy Setup skipped, or started by hand) it is Play.sh."""
+    return (b"""#!/bin/sh
+# Rayman 3 HD Recompiled (Linux Experimental): the start RecompLauncher uses (recomplauncher.json). By hand, use Play.sh or Settings.sh.
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+[ "${1-}" = -I ] || exec "$HERE/Play.sh" "$@"
+export PYTHONDONTWRITEBYTECODE=1
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+  echo "Rayman 3 HD Recompiled needs Python 3.10 or newer (python3). Install it with your system's software manager, then try again."
+  exit 2
+fi
+exec python3 "$@"
+""")
+
+
 # Libraries every supported Linux desktop provides; anything else a packaged binary needs must be in bin/.
 SYSTEM_LIBS = {"libc.so.6", "libm.so.6", "libstdc++.so.6", "libgcc_s.so.1", "libdl.so.2", "libpthread.so.0",
                "librt.so.1", "ld-linux-x86-64.so.2"}
@@ -73,10 +103,11 @@ DESKTOP_SESSION_LIBS = {"bin/librexruntime.so": {"libX11.so.6", "libX11-xcb.so.1
                                                  "libwayland-client.so.0"}}
 
 
-def unexpected_needed(rel, libs, shipped):
+def unexpected_needed(rel, libs, shipped, arch="x86_64"):
     """The DT_NEEDED entries of one packaged binary that are neither packaged, system nor (for that binary) a
     desktop-session library."""
-    return sorted(set(libs or ()) - set(shipped) - SYSTEM_LIBS - DESKTOP_SESSION_LIBS.get(rel, set()))
+    system = SYSTEM_LIBS - {ARCHES["x86_64"]["loader"]} | {ARCHES[arch]["loader"]}
+    return sorted(set(libs or ()) - set(shipped) - system - DESKTOP_SESSION_LIBS.get(rel, set()))
 
 
 def needed(path):
@@ -145,12 +176,53 @@ def baseline_report(reqs):
     return report
 
 
-def elf_ok(data):
+def elf_ok(data, arch="x86_64"):
     return len(data) > 20 and data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1 and \
-        int.from_bytes(data[18:20], "little") == 62
+        int.from_bytes(data[18:20], "little") == ARCHES[arch]["machine"]
 
 
-def definition_files():
+def vulkan_licenses():
+    """The Vulkan components inside librexgpu-xenos.so (glslang, VMA, the Vulkan and SPIR-V headers) are not in the
+    Windows licence list. Sources and hashes: the reviewed list of the v1.1.0 release."""
+    rows = json.loads((ROOT / "config/release/linux-1.1.0.json").read_bytes())["license_additions"]
+    files = {}
+    for dest, row in rows.items():
+        raw = (ROOT / row["source"]).read_bytes().replace(b"\r\n", b"\n")
+        if digest(raw) != row["sha256"]:
+            raise ValueError("pinned license differs: " + dest)
+        files[dest] = raw
+    return files
+
+
+def notice_problems(files):
+    """The notices name every shipped licence text and nothing that is missing."""
+    text = files["app/THIRD_PARTY_NOTICES.txt"].decode("utf-8")
+    named = {"app/licenses/" + n for n in re.findall(r"licenses[/\\\\]([\w.+-]+\w)", text)}
+    shipped = {n for n in files if n.startswith("app/licenses/")}
+    out = [f"{n} is named but not shipped" for n in sorted(named - shipped)]
+    out += [f"{n} is shipped but not named" for n in sorted(shipped - named)]
+    readme = files["app/README-LINUX.txt"].decode("utf-8")
+    out += [f"{w} is named" for t in (text, readme) for w in ("BUILDINFO", ".exe", ".dll", "Play.cmd") if w in t]
+    return out
+
+
+# G6-P312 (D-541): what the page about the LGPL libraries says differently in the ARM64 study package. (text, new text, how often)
+ARM64_PAGE = (("Linux x86-64", "Linux ARM64", 4), ("config_linux_x86_64.h", "config_linux_aarch64.h", 1), (" -DCMAKE_C_FLAGS=-march=x86-64-v2", "", 1),
+              ("r3hd-lgpl-source-<version>-linux-x86_64.zip", "r3hd-lgpl-source-arm64.zip", 1), ("=" * 94, "=" * 93, 1))
+
+
+def lgpl_page(arch="x86_64"):
+    page = (ROOT / "tools/linux/LGPL-SOURCE-LINUX.txt").read_bytes().replace(b"\r\n", b"\n")
+    for old, new, times in ARM64_PAGE if arch == "aarch64" else ():
+        if page.count(old.encode()) != times:
+            raise ValueError(f"LGPL-SOURCE-LINUX.txt changed: {old!r} is there {page.count(old.encode())} times")
+        page = page.replace(old.encode(), new.encode())
+    if arch == "aarch64" and b"x86" in page:
+        raise ValueError("the ARM64 page still names x86")
+    return page
+
+
+def definition_files(arch="x86_64"):
     d = json.loads((ROOT / "config/release/payload.json").read_bytes())
     sdk = ROOT / "external/rexglue-sdk"  # the pinned checkout the licences come from (payload.json "licenses")
     files = {}
@@ -167,15 +239,19 @@ def definition_files():
         files[dest] = (sdk / src).read_bytes()
     for dest, src in LINUX_APP.items():
         files[dest] = (ROOT / src).read_bytes().replace(b"\r\n", b"\n")
-    files["app/README-LINUX.txt"] = (ROOT / "tools/linux/README-LINUX.txt").read_bytes().replace(b"\r\n", b"\n")
+    for dest, src in LINUX_TEXTS.items():
+        files[dest] = (ROOT / src).read_bytes().replace(b"\r\n", b"\n")
+    files.update(vulkan_licenses())
     # E-379: the application's neutral icons (r3hd.exe / Settings shortcut artwork, MIT Fluent, drawn by
     # make_r3hd_icon.py) for the desktop entries when no game-derived icon exists. No game artwork is shipped.
     import make_r3hd_icon as icons
     files["app/icons/rayman3hd-recompiled.png"] = icons.png(256, icons.render(256, "game"))
     files["app/icons/rayman3hd-recompiled-settings.png"] = icons.png(256, icons.render(256, "settings"))
     # B3b (E-378): the LGPL notice names the Linux libraries and the Linux corresponding-source archive.
-    files["app/licenses/LGPL-SOURCE.txt"] = (ROOT / "tools/linux/LGPL-SOURCE-LINUX.txt").read_bytes() \
-        .replace(b"\r\n", b"\n")
+    files["app/licenses/LGPL-SOURCE.txt"] = lgpl_page(arch)
+    problems = notice_problems(files)
+    if problems:
+        raise ValueError("notices: " + "; ".join(problems))
     return d, files
 
 
@@ -203,7 +279,10 @@ def lgpl_source(path, version):
     return {"archive": path.name, "sha256": digest(path.read_bytes()), "files": len(man["files"]), "commits": commits}
 
 
-def build(bin_dir, lib_dir, out, development_id, lgpl_source_zip=None):
+def build(bin_dir, lib_dir, out, development_id, lgpl_source_zip=None, arch="x86_64"):
+    name = ARCHES[arch]["name"]
+    if arch != "x86_64" and lgpl_source_zip:
+        raise ValueError("the LGPL source archive is made for the x86-64 release only")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", development_id):
         raise ValueError("Use a short development identifier, not a release version")
     if out.exists() or Path(str(out) + ".partial").exists():
@@ -214,23 +293,25 @@ def build(bin_dir, lib_dir, out, development_id, lgpl_source_zip=None):
     import r3hd_linux_build as lb
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            stale = lb.host_input_problems(bin_dir.resolve(), Path(tmp) / "stale.log")
+            # The stamp of host_input_problems belongs to the native build; a cross build is asked through Ninja alone.
+            stale = lb.host_input_problems(bin_dir.resolve(), Path(tmp) / "stale.log") if arch == "x86_64" else \
+                [f"Ninja would still rebuild {t}" for t in lb.ninja_pending(bin_dir.resolve(), Path(tmp) / "stale.log")]
         except lb.Fail as e:
             stale = [str(e)]
     if stale:
         raise ValueError("game build is not current with its host inputs: " + "; ".join(stale))
-    d, files = definition_files()
+    d, files = definition_files(arch)
     shipped = {r.split("/", 1)[1] for r in BINARIES}
     deps, baseline, reqs = {}, {"glibc": [], "glibcxx": []}, {}
     for rel, where in BINARIES.items():
         source = (bin_dir if where == "bin" else lib_dir) / rel.split("/", 1)[1]
         data = source.read_bytes()
-        if not elf_ok(data):
-            raise ValueError(f"{rel}: not a Linux x86-64 ELF")
+        if not elf_ok(data, arch):
+            raise ValueError(f"{rel}: not a Linux {name} ELF")
         files[rel] = data
         deps[rel] = needed(source)
         reqs[rel] = symbol_requirements(source)
-        missing = unexpected_needed(rel, deps[rel], shipped)
+        missing = unexpected_needed(rel, deps[rel], shipped, arch)
         if missing:
             raise ValueError(f"{rel} needs libraries that are neither packaged nor system libraries: {missing}")
         for k, v in symbol_versions(data).items():
@@ -246,9 +327,9 @@ def build(bin_dir, lib_dir, out, development_id, lgpl_source_zip=None):
                for r, b in sorted(files.items())}
     pid = digest("".join(f"{r}\t{e['size']}\t{e['sha256']}\n" for r, e in entries.items()).encode())
     payload = {"schema": engine.SCHEMA, "product": engine.PRODUCT, "version": d["version"] + "-linux-experimental",
-               "publishable": False, "payload_id": pid, "platform": "linux-x86_64",
+               "publishable": False, "payload_id": pid, "platform": "linux-" + arch,
                "requires": {"release": rel0["id"], "executable_sha256": rel0["executable"]["sha256"],
-                            "manifest_sha256": rel0["content"]["manifest_sha256"], "linux": "x86-64, glibc, Vulkan",
+                            "manifest_sha256": rel0["content"]["manifest_sha256"], "linux": name + ", glibc, Vulkan",
                             "glibc": floor["glibc"], "glibcxx": floor["glibcxx"],
                             "python": "python3 3.10+ (system)"},
                "files": entries,
@@ -257,15 +338,19 @@ def build(bin_dir, lib_dir, out, development_id, lgpl_source_zip=None):
     files["payload.json"] = encoded(payload)
     files["Play.sh"] = entry_script("play")
     files["Settings.sh"] = entry_script("settings")
+    files[portable_zip.RECOMPLAUNCHER_LINUX] = recomplauncher_script()
+    files[portable_zip.RECOMPLAUNCHER] = portable_zip.RECOMPLAUNCHER_SOURCE.read_bytes().replace(b"\r\n", b"\n")
     files["portable.json"] = encoded({
         "schema": 1, "data_model": "beside-application", "publishable": False, "development_id": development_id,
-        "application_version": payload["version"], "payload_id": pid, "platform": "linux-x86_64",
-        "prerequisites": {"linux": "x86-64 with Vulkan 1.2+ drivers", "python": "python3 3.10+"},
+        "application_version": payload["version"], "payload_id": pid, "platform": "linux-" + arch,
+        "prerequisites": {"linux": name + " with Vulkan 1.2+ drivers", "python": "python3 3.10+"},
         "lgpl": {"replaceable": sorted(r for r in BINARIES if "ffmpeg" in r or "mspack" in r),
                  "corresponding_source": lgpl or "pending (B3b): required before any public release"},
         "files": {r: {"size": len(b), "sha256": digest(b)} for r, b in sorted(files.items())}})
     partial = Path(str(out) + ".partial")
-    with tarfile.open(partial, "w:gz", format=tarfile.PAX_FORMAT) as t:
+    # No name and no time in the wrapper either: the same files give the same archive, byte for byte.
+    with open(partial, "wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz, \
+            tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as t:
         for rel, data in sorted(files.items()):
             info = tarfile.TarInfo(TOP + "/" + rel)
             info.size, info.mtime, info.uid, info.gid, info.uname, info.gname = len(data), MTIME, 0, 0, "", ""
@@ -310,18 +395,27 @@ def check(path):
     _, expected = definition_files()
     if set(payload["files"]) != set(expected) | set(BINARIES):
         raise ValueError("Payload differs from the release definition (Linux)")
-    if set(manifest["files"]) != set(payload["files"]) | {"payload.json", "Play.sh", "Settings.sh"}:
+    if set(manifest["files"]) != set(payload["files"]) | TOP_FILES:
         raise ValueError("Unexpected package contents (including possible user data)")
+    portable_zip.check_recomplauncher(files[portable_zip.RECOMPLAUNCHER], files, platform="linux")
+    if files[portable_zip.RECOMPLAUNCHER_LINUX] != recomplauncher_script():
+        raise ValueError("RecompLauncher.sh differs from the release definition")
+    glibc = json.loads(files[portable_zip.RECOMPLAUNCHER])["system"]["linux"]["glibc"]
+    if vtuple(payload["requires"].get("glibc") or "0") > vtuple(glibc):
+        raise ValueError(f"recomplauncher.json promises glibc {glibc}, the programs need {payload['requires']['glibc']}")
     if manifest.get("publishable") or payload.get("publishable"):
         raise ValueError("A Linux package is not publishable before B3b and a separate release decision")
+    arch = str(manifest.get("platform", "")).removeprefix("linux-")
+    if arch not in ARCHES or payload.get("platform") != manifest["platform"]:
+        raise ValueError("Unknown or contradicting platform")
     game = audit.GameHashes([audit.DEFAULT_MANIFEST], audit.DEFAULT_RELEASES)
     for rel in payload["files"]:
         data = files[rel]
         if digest(data) in game.hashes:
             raise ValueError(f"Game data in archive: {rel}")
         if rel in BINARIES:
-            if not elf_ok(data):
-                raise ValueError(f"{rel}: not a Linux x86-64 ELF")
+            if not elf_ok(data, arch):
+                raise ValueError(f"{rel}: not a Linux {ARCHES[arch]['name']} ELF")
             if audit.binary_dev_paths(data):
                 raise ValueError(f"Developer path in archived binary: {rel}")
     keys = key_hits({rel: files[rel] for rel in BINARIES})
@@ -359,6 +453,7 @@ def main():
     b.add_argument("--development-id", required=True)
     b.add_argument("--lgpl-source", type=Path,
                    help="B3b: r3hd-lgpl-source-<version>-linux-x86_64.zip, distributed beside the package (recorded)")
+    b.add_argument("--arch", choices=sorted(ARCHES), default="x86_64", help="aarch64: a private study package only")
     c = sub.add_parser("check")
     c.add_argument("archive", type=Path)
     c.add_argument("--public-release", action="store_true", help="Audit the reviewed public Linux distribution")
@@ -373,7 +468,7 @@ def main():
     a = ap.parse_args()
     try:
         if a.cmd == 'build':
-            report = build(a.bin, a.lib, a.out, a.development_id, a.lgpl_source)
+            report = build(a.bin, a.lib, a.out, a.development_id, a.lgpl_source, a.arch)
         elif a.cmd == 'check' and not a.public_release:
             if a.lgpl_source:
                 raise ValueError('--lgpl-source for check requires --public-release')

@@ -13,6 +13,7 @@ every path here returns the launch value, as before.
    the binding strings are never written while a poll reads them.
 5. The presenter can take another V-Sync / frame generation / frame rate choice: it disconnects from the window with the
    old one, moves the epoch that all its users follow, and connects again. The vblank worker re-selects its loop.
+6. Both renderers publish the drawing scale in effect (G6-P235).
 """
 from __future__ import annotations
 
@@ -20,6 +21,27 @@ from m16_runtime_patch import install
 from m8_runtime_patch import patch_once
 
 EDITS: dict[str, list[tuple[str, str]]] = {
+    # G6-P235: the title-side corrections need the scale in effect, after the device's own limits.
+    'src/graphics/d3d12/command_processor.cpp': [
+        (
+            '#include <rex/memory/utils.h>\n',
+            '#include <rex/memory/utils.h>\n#include <rex/r3hd_live.h>\n',
+        ),
+        (
+            '    REXGPU_ERROR("Failed to initialize the render target cache");\n    return false;\n  }\n',
+            '    REXGPU_ERROR("Failed to initialize the render target cache");\n    return false;\n  }\n  r3hd_live::Shared().draw_scale_x2.store(  // G6-P235: what the clamps above left\n      (g6p89::Active() ? 1u : 2u) * (draw_resolution_scale_x << 16 | draw_resolution_scale_y));\n',
+        ),
+    ],
+    'src/graphics/vulkan/command_processor.cpp': [
+        (
+            '#include <rex/memory/utils.h>\n',
+            '#include <rex/memory/utils.h>\n#include <rex/r3hd_live.h>\n',
+        ),
+        (
+            '    REXGPU_ERROR("Failed to initialize the render target cache");\n    return false;\n  }\n',
+            '    REXGPU_ERROR("Failed to initialize the render target cache");\n    return false;\n  }\n  r3hd_live::Shared().draw_scale_x2.store(  // G6-P235: what the clamps above left\n      (g6p89::Active() ? 1u : 2u) * (draw_resolution_scale_x << 16 | draw_resolution_scale_y));\n',
+        ),
+    ],
     'src/kernel/xboxkrnl/xboxkrnl_video.cpp': [
         (
             'extern "C" void R3HDFGRecordScene(uint32_t reasons) {\n',

@@ -1,0 +1,21 @@
+# Study image: cross compilers and QEMU's user mode beside the Linux build tools of the project, plus Ubuntu's own ARM64
+# libraries so that the ARM64 game can also be started there (drawing with the processor). Open source packages only.
+FROM r3hd-noble:24.04 AS cross
+RUN dpkg --add-architecture arm64 \
+ && sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources \
+ && printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates noble-security\nComponents: main universe\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' > /etc/apt/sources.list.d/arm64.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends qemu-user-static g++-13-aarch64-linux-gnu libc6-dev-arm64-cross \
+      g++-13-arm-linux-gnueabihf libc6-dev-armhf-cross \
+      libx11-dev:arm64 libx11-xcb-dev:arm64 libxcb1-dev:arm64 libwayland-dev:arm64 libstdc++6:arm64 \
+      libvulkan1:arm64 mesa-vulkan-drivers:arm64 libxext6:arm64 libxcursor1:arm64 libxi6:arm64 libxrandr2:arm64 libxss1:arm64 \
+      libxkbcommon0:arm64 libasound2t64:arm64
+# SDL asks for the development files of the same list as on x86-64.
+RUN apt-get install -y --no-install-recommends libxcursor-dev:arm64 libxi-dev:arm64 libxrandr-dev:arm64 libxss-dev:arm64 \
+      libxfixes-dev:arm64 libxext-dev:arm64 libxtst-dev:arm64 libxkbcommon-dev:arm64 libasound2-dev:arm64 libvulkan-dev:arm64
+RUN apt-get install -y --no-install-recommends xvfb
+# QEMU 8.2.2 of Ubuntu 24.04 ends with an internal SIGSEGV as soon as the game's threads run; a newer one beside it.
+FROM debian:trixie-slim AS newer
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-user
+FROM cross
+COPY --from=newer /usr/bin/qemu-aarch64 /opt/qemu/qemu-aarch64

@@ -794,6 +794,80 @@ int main() {
     }
   }
 
+  // 30. PR #30 (Kerekkilb9): lock-on ring and enemy sign render-only draw gating & 132-byte entry preservation.
+  {
+    constexpr uint32_t kCount = 800, kSize = 132, kUsed = 0x01000000u, kSign = 17u, kSwirl = 14u;
+    std::vector<uint8_t> pool(kCount * kSize, 0u);
+    auto init_entry = [&](uint32_t idx, uint32_t header_word, uint8_t fill) {
+      uint8_t* e = pool.data() + idx * kSize;
+      std::memset(e, fill, kSize);
+      StoreBE32(e, 0, header_word);
+    };
+    auto hook_82196290 = [&](Mode mode, bool render_only, int& update_calls, int& draw_only_calls) {
+      if (IsDecoupledMode(mode) && render_only) {
+        ++draw_only_calls;
+      } else {
+        ++update_calls;
+      }
+    };
+    auto hook_8218C338 = [&](Mode mode, bool render_only, uint32_t idx, uint32_t& seen_word_in_draw, int& passthrough_calls) {
+      if (idx >= kCount || !IsDecoupledMode(mode) || !render_only) {
+        ++passthrough_calls;
+        if (idx < kCount) {
+          uint8_t* e = pool.data() + idx * kSize;
+          seen_word_in_draw = LoadBE32(e, 0);
+          StoreBE32(e, 0, seen_word_in_draw | kUsed);
+          e[131] ^= 0x5Au;
+        }
+        return;
+      }
+      uint8_t* e = pool.data() + idx * kSize;
+      uint8_t before[kSize];
+      std::memcpy(before, e, kSize);
+      const uint32_t word = LoadBE32(before, 0);
+      if ((word & 0xFFu) == kSign) StoreBE32(e, 0, word & ~kUsed);
+      seen_word_in_draw = LoadBE32(e, 0);
+      // Simulate guest draw mutating header + payload bytes.
+      StoreBE32(e, 0, seen_word_in_draw | kUsed);
+      e[16] ^= 0xFFu;
+      e[131] ^= 0x5Au;
+      std::memcpy(e, before, kSize);
+    };
+
+    // (a) 60 FPS (non-decoupled) and decoupled simulation frame: ordinary update+draw and persistent mutations.
+    int upd = 0, draw_only = 0, pass = 0;
+    uint32_t seen = 0;
+    init_entry(5, kSign, 0x33);
+    hook_82196290(Mode::kOff, true, upd, draw_only);
+    hook_82196290(Mode::kDecoupled, false, upd, draw_only);
+    Check(upd == 2 && draw_only == 0, "pr30_sim_and_60fps_run_update");
+    hook_8218C338(Mode::kDecoupled, false, 5, seen, pass);
+    Check(pass == 1 && seen == kSign && LoadBE32(pool.data() + 5 * kSize, 0) == (kUsed | kSign),
+          "pr30_sim_frame_persists_used_bit");
+
+    // (b) Decoupled render-only frame (including reflective floor + main viewport calls):
+    // sub_82196290 redirects to sub_821947E0; used type-17 sign draws with kUsed cleared, then restores all 132 bytes.
+    hook_82196290(Mode::kDecoupled, true, upd, draw_only);
+    hook_82196290(Mode::kDecoupled, true, upd, draw_only);
+    Check(upd == 2 && draw_only == 2, "pr30_render_only_redirects_both_reflection_and_main");
+    std::vector<uint8_t> snap(pool.begin() + 5 * kSize, pool.begin() + 6 * kSize);
+    hook_8218C338(Mode::kDecoupled, true, 5, seen, pass);
+    Check((seen & kUsed) == 0 && (seen & 0xFFu) == kSign, "pr30_render_only_clears_used_for_type17_sign");
+    Check(std::memcmp(pool.data() + 5 * kSize, snap.data(), kSize) == 0, "pr30_render_only_restores_all_132_bytes_type17");
+
+    // (c) Used non-sign entry (type 14 power swirl): kUsed stays set during draw, and all 132 bytes are restored.
+    init_entry(9, kUsed | kSwirl, 0x77);
+    std::vector<uint8_t> snap9(pool.begin() + 9 * kSize, pool.begin() + 10 * kSize);
+    hook_8218C338(Mode::kDecoupled, true, 9, seen, pass);
+    Check((seen & kUsed) == kUsed && (seen & 0xFFu) == kSwirl, "pr30_render_only_keeps_used_for_non_sign");
+    Check(std::memcmp(pool.data() + 9 * kSize, snap9.data(), kSize) == 0, "pr30_render_only_restores_all_132_bytes_non_sign");
+
+    // (d) Out-of-range index passes through safely without touching pool memory.
+    const int pass_before = pass;
+    hook_8218C338(Mode::kDecoupled, true, kCount, seen, pass);
+    Check(pass == pass_before + 1, "pr30_out_of_range_index_passthrough");
+  }
+
   std::printf("G6P191_NATIVE120_TEST %s pass=%d fail=%d\n", g_fail == 0 ? "PASS" : "FAIL", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

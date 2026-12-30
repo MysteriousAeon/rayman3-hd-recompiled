@@ -18,6 +18,7 @@
     "mouse": "Mouse",
     "advanced": "Troubleshooting"
   },
+  "slower_computer": {"render_scale": "1", "msaa": "off", "ultrawide": "off", "frame_gen": "off", "scale_when_slow": "on", "picture_scaling": "sharp"},
   "settings": {
     "revisit": {
       "label": "Revisit-mode progression fix",
@@ -62,14 +63,35 @@
       "group": "display",
       "category": "platform",
       "scope": "preference",
-      "values": ["auto", "1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440", "2560x1600"],
-      "value_labels": {"auto": "Default (1280 x 720)", "1280x720": "1280 x 720", "1280x800": "1280 x 800 (16:10)", "1600x900": "1600 x 900", "1920x1080": "1920 x 1080", "1920x1200": "1920 x 1200 (16:10)", "2560x1440": "2560 x 1440", "2560x1600": "2560 x 1600 (16:10)"},
+      "values": ["auto", "1280x720", "1280x800", "1600x900", "1920x1080", "1920x1200", "2560x1440", "2560x1600", "1720x720", "2560x720", "2560x1080", "3440x1440"],
+      "value_labels": {"auto": "Default (1280 x 720)", "1280x720": "1280 x 720", "1280x800": "1280 x 800 (16:10)", "1600x900": "1600 x 900", "1920x1080": "1920 x 1080", "1920x1200": "1920 x 1200 (16:10)", "2560x1440": "2560 x 1440", "2560x1600": "2560 x 1600 (16:10)", "1720x720": "1720 x 720 (21:9)", "2560x720": "2560 x 720 (32:9)", "2560x1080": "2560 x 1080 (21:9)", "3440x1440": "3440 x 1440 (21:9)"},
       "vanilla": "auto",
       "hdplus": "auto",
       "requires": {"display": "windowed"},
       "launcher": "WindowSize",
       "decision": "D-068",
       "why": "the SDL window's client size in physical pixels; the guest video mode stays 1280x720 and the rendering resolution is a separate setting"
+    },
+    "ultrawide": {
+      "label": "Ultrawide View (Experimental)",
+      "help": "Shows more of the level at both sides on 21:9 to 32:9 screens instead of black bars. Menus, text and movies keep their shape. The scenes were made for 16:9, so some may show unfinished edges.",
+      "group": "display",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": [
+        "off",
+        "on"
+      ],
+      "value_labels": {
+        "off": "Off",
+        "on": "On"
+      },
+      "vanilla": "off",
+      "hdplus": "off",
+      "launcher": "Ultrawide",
+      "decision": "D-464",
+      "validation": "E-746: the title's own code with sample objects, hidden runs; default approved by the maintainer (D-474, 2026-12-24); not compared by eye",
+      "why": "issue-independent request (G6-P232): a real wider view through the title's own pixel shape; the interface keeps its proportions; off by default because cutscenes and level edges were made for 16:9"
     },
     "render_scale": {
       "label": "Rendering resolution",
@@ -84,6 +106,27 @@
       "launcher": "RenderScale",
       "decision": "D-042, D-370, D-371",
       "why": "the same 1280x720 frame drawn at a larger internal size; 1 is the original resolution, 1.5 is native 1920x1080 on Windows D3D12"
+    },
+    "msaa": {
+      "label": "Multisampling (4x MSAA)",
+      "help": "Smooths the edges of characters, scenery, leaves and grass. Needs more graphics power and memory.",
+      "group": "display",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": [
+        "off",
+        "on"
+      ],
+      "value_labels": {
+        "off": "Off",
+        "on": "On"
+      },
+      "vanilla": "off",
+      "hdplus": "off",
+      "launcher": "Msaa",
+      "decision": "D-466",
+      "validation": "E-749: the title's own frame VERIFIED from draw records; hidden comparisons against a 3x reference of the same frozen scene; default approved by the maintainer (D-474, 2026-12-24); not compared by eye",
+      "why": "the title draws its world with one sample per pixel and smooths edges afterwards; this adds samples to the world only, so the interface, the copies and the game's memory stay as they are"
     },
     "display_vsync": {
       "label": "V-Sync",
@@ -289,6 +332,74 @@
       "validation": "E-718: mechanism VERIFIED in the title's code and all 7,496 bank waves; E-732: on in Vanilla too, because the padding with the repaired stream end made every join 37 ms late (v1.7.1: 2 ms, with music cut off); human listening: HD+ accepted for the menu, Vanilla's padded loops rejected (2026-12-22)",
       "why": "Issue #20: the HD release's bank loader and its XAudio2 submission both drop the play and loop region each XMA wave declares, so 17-70 ms of encoder padding sound at each repetition and each join of a music chain"
     },
+    "texture_filter": {
+      "label": "Texture Filtering",
+      "help": "Draws ground, walls and other surfaces clear and steady at a distance and at an angle. The HD release leaves them grainy by mistake.",
+      "group": "corrections",
+      "category": "hd_correction",
+      "values": [
+        "original",
+        "trilinear",
+        "aniso4",
+        "aniso8",
+        "aniso16"
+      ],
+      "value_labels": {
+        "original": "Off (as on Xbox 360)",
+        "trilinear": "Trilinear",
+        "aniso4": "Anisotropic 4x",
+        "aniso8": "Anisotropic 8x",
+        "aniso16": "Anisotropic 16x"
+      },
+      "vanilla": "original",
+      "hdplus": "aniso16",
+      "launcher": "TextureFilter",
+      "decision": "D-461",
+      "validation": "E-743: mechanism VERIFIED in the title's code and in draw records; hidden comparisons; default approved by the maintainer (D-474, 2026-12-24); not compared by eye",
+      "why": "device start-up sets linear filters for texture slots 0 to 3 once, the title's end-of-frame edge smoothing sets nearest for its own passes and nothing sets linear again, so from the second frame on the whole world is drawn with nearest texels"
+    },
+    "edge_smoothing": {
+      "label": "Edge Smoothing",
+      "help": "The game smooths edges in the finished picture. The original leaves notches and does almost nothing above 720p; Corrected repairs both. Off keeps painted lines sharpest and goes well with Multisampling.",
+      "group": "corrections",
+      "category": "hd_correction",
+      "values": [
+        "original",
+        "corrected",
+        "off"
+      ],
+      "value_labels": {
+        "original": "Original (as on Xbox 360)",
+        "corrected": "Corrected",
+        "off": "Off (sharpest)"
+      },
+      "vanilla": "original",
+      "hdplus": "corrected",
+      "launcher": "EdgeSmoothing",
+      "decision": "D-462, D-466",
+      "validation": "E-744: three faults VERIFIED in the title's shaders and shipped table; offline model and hidden comparisons; default approved by the maintainer (D-474, 2026-12-24); not compared by eye",
+      "why": "the title's MLAA reads its 85 x 85 area table as 160 x 160, multiplies the weights by 1.5 and steps by 1/1280 and 1/720 whatever the drawing scale is"
+    },
+    "saving_box": {
+      "label": "Lighter Saving Box",
+      "help": "Makes the dark box behind the \"Saving...\" message more transparent.",
+      "group": "corrections",
+      "category": "enhancement",
+      "values": [
+        "original",
+        "light"
+      ],
+      "value_labels": {
+        "original": "Off (as on Xbox 360)",
+        "light": "On"
+      },
+      "vanilla": "original",
+      "hdplus": "light",
+      "launcher": "SavingBox",
+      "decision": "D-463",
+      "validation": "E-745: hidden comparison; default approved by the maintainer (D-474, 2026-12-24); not compared by eye",
+      "why": "community feedback (G6-P233): the box is a plain black rectangle at 78 % over the picture"
+    },
     "gameplay_subtitles": {
       "label": "Gameplay subtitles",
       "help": "Also outside cutscenes. The game's Subtitles option still applies.",
@@ -298,10 +409,11 @@
       "values": ["original", "all"],
       "value_labels": {"original": "Off", "all": "On"},
       "vanilla": "original",
-      "hdplus": "original",
+      "hdplus": "all",
+      "follows_profile": true,
       "launcher": "GameplaySubtitles",
-      "decision": "D-081, D-090",
-      "validation": "M44 (D-081): the title's rule VERIFIED from its code and hidden traces; D-090: a per-installation preference (Settings > Corrections), on for a fresh HD+ installation",
+      "decision": "D-081, D-090, D-549",
+      "validation": "M44 (D-081): the title's rule VERIFIED from its code and hidden traces; D-090: a preference in every profile; D-549: on with HD+ on every platform unless the person turned it off",
       "why": "the Xbox 360 HD release shows gameplay voice subtitles only in cinematic mode or for a fixed list of lines (title design, not a port defect)"
     },
     "subtitle_background": {
@@ -317,6 +429,21 @@
       "launcher": "SubtitleBackground",
       "decision": "D-438",
       "why": "Issue #18: lets players dim (50%) or hide Subtitle_dark_frame.tga (0x8287603C) behind gameplay, cutscene and Bink subtitles while keeping original behavior by default"
+    },
+    "subtitle_size": {
+      "label": "Subtitle size",
+      "help": "Enlarges the subtitles of play, cutscenes and movies as far as they fit. The game's Subtitles option still applies.",
+      "group": "corrections",
+      "category": "enhancement",
+      "scope": "preference",
+      "ui": "left_column",
+      "values": ["original", "large", "larger"],
+      "value_labels": {"original": "Original", "large": "Large (125%)", "larger": "Very large (150%)"},
+      "vanilla": "original",
+      "hdplus": "original",
+      "launcher": "SubtitleSize",
+      "decision": "D-525",
+      "why": "small text on a television or a handheld: the title's own text routine draws the subtitles larger, their last row stays in place, and the dark box grows with them"
     },
     "hud_toggle": {
       "label": "HUD Toggle (F5)",
@@ -371,6 +498,20 @@
       "validation": "E-705: the title turns the camera at a fixed rate past its own threshold (E-315), so a lower value sends the horizontal right stick on part of the guest's polls in gameplay only; the share comes from a duty sweep measured in hidden runs (the title's answer is not proportional), and below about 20% the camera turns in visible steps",
       "why": "G6-P205 user request; the camera's speed cannot be raised above the title's own without changing its camera scripts, so 100% (the original) is the maximum and the default"
     },
+    "controller_invert_camera": {
+      "label": "Invert Camera",
+      "help": "Turns the stick's direction around while it moves the camera: the right stick in gameplay, the left stick in Look Mode. Menus and Rayman's own movement are unchanged.",
+      "group": "controller",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": ["off", "horizontal", "vertical", "both"],
+      "value_labels": {"off": "Off", "horizontal": "Left and right", "vertical": "Up and down", "both": "Both"},
+      "vanilla": "off",
+      "hdplus": "off",
+      "launcher": "ControllerInvertCamera",
+      "decision": "D-479",
+      "why": "the game has no such option; players used to the other direction need it (accessibility). Physical controllers only, like the stick deadzones"
+    },
     "controller_left_deadzone": {
       "label": "Left Stick Deadzone",
       "help": "How far the left stick must move before the game responds. 30% is the game's own. Raise it if the stick drifts; lower it for an earlier response. Full deflection is always full.",
@@ -398,6 +539,19 @@
       "decision": "D-432",
       "validation": "E-705: as the left stick's (the same title dead zone of 9830 on every axis)",
       "why": "G6-P205 user request (stick drift and responsiveness); independent of the left stick"
+    },
+    "controller_vibration": {
+      "label": "Vibration Strength",
+      "help": "How strongly controllers vibrate. 0% turns vibration off; 100% is the game's own strength.",
+      "group": "controller",
+      "category": "enhancement",
+      "scope": "preference",
+      "range": {"min": 0, "max": 100, "unit": "percent"},
+      "vanilla": "100",
+      "hdplus": "100",
+      "launcher": "ControllerVibration",
+      "decision": "D-490",
+      "why": "accessibility: some players cannot play with vibration, others need it weaker; the console offered it in its system settings only"
     },
     "mouse_camera": {
       "label": "Mouse Camera",
@@ -455,6 +609,100 @@
       "decision": "D-136",
       "validation": "Issue #2: native menus, subtitles and selected movie audio verified for all five; full campaign audio not audited",
       "why": "Selects the target's native emulated-console language; independent of the Settings interface and mods"
+    },
+    "field_of_view": {
+      "label": "Field of View",
+      "help": "Shows more of the scene while you play. Cutscenes keep their own view. Needs a little more power.",
+      "group": "advanced",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": [
+        "original",
+        "wide10",
+        "wide20",
+        "wide30"
+      ],
+      "value_labels": {
+        "original": "Original",
+        "wide10": "10% Wider",
+        "wide20": "20% Wider",
+        "wide30": "30% Wider"
+      },
+      "vanilla": "original",
+      "hdplus": "original",
+      "launcher": "FieldOfView",
+      "decision": "D-509",
+      "validation": "E-802: hidden runs in play and in film scenes; not compared by eye",
+      "why": "a narrow view makes some players unwell; both angles of the title's camera are widened by the same share for the length of its own set-up, so its zooms, the interface and the culling follow"
+    },
+    "picture_scaling": {
+      "label": "Picture Scaling",
+      "help": "How a picture smaller than your screen is enlarged. Sharp shows clearer outlines.",
+      "group": "advanced",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": ["smooth", "sharp", "very_sharp"],
+      "value_labels": {"smooth": "Smooth", "sharp": "Sharp", "very_sharp": "Very Sharp"},
+      "vanilla": "smooth",
+      "hdplus": "smooth",
+      "launcher": "PictureScaling",
+      "decision": "D-501",
+      "why": "for graphics cards that cannot draw at the size of the screen: AMD FidelityFX Super Resolution 1 in place of the bilinear stretch"
+    },
+    "brightness": {
+      "label": "Brightness",
+      "help": "Makes the dark parts of the picture lighter or darker. Black and white stay as they are, so nothing is cut off. 100% is the original picture.",
+      "group": "advanced",
+      "category": "enhancement",
+      "scope": "preference",
+      "range": {"min": 50, "max": 150, "unit": "percent"},
+      "vanilla": "100",
+      "hdplus": "100",
+      "launcher": "Brightness",
+      "decision": "D-490",
+      "why": "accessibility: dark levels on dim screens or for weak eyes; a curve in the display gamma ramp, 100 uploads the title's own table unchanged"
+    },
+    "background_sound": {
+      "label": "In the Background",
+      "help": "What the game does while another window is in front. Pause saves power.",
+      "group": "advanced",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": ["on", "off", "pause"],
+      "value_labels": {"on": "Goes on", "off": "Goes on, silent", "pause": "Pause"},
+      "vanilla": "on",
+      "hdplus": "on",
+      "launcher": "BackgroundSound",
+      "decision": "D-516",
+      "why": "the usual PC choices while another window is used; on is the behaviour of every earlier version; the stored values on and off of D-495 stay"
+    },
+    "scale_when_slow": {
+      "label": "Lower Resolution When Slow",
+      "help": "Lowers the resolution for a while when your graphics card cannot keep up, instead of slowing the game down.",
+      "group": "advanced",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": ["off", "on"],
+      "value_labels": {"off": "Off", "on": "On"},
+      "vanilla": "off",
+      "hdplus": "off",
+      "launcher": "ScaleWhenSlow",
+      "decision": "D-502",
+      "why": "below 60 drawn frames a second the game itself runs slower; for graphics cards that manage a resolution in most places only"
+    },
+    "mono_sound": {
+      "label": "Mono Sound",
+      "help": "Plays the same sound on both sides, so nothing is missed with one ear, one earphone or one speaker.",
+      "group": "advanced",
+      "category": "enhancement",
+      "scope": "preference",
+      "values": ["off", "on"],
+      "value_labels": {"off": "Off", "on": "On"},
+      "vanilla": "off",
+      "hdplus": "off",
+      "launcher": "MonoSound",
+      "decision": "D-495",
+      "why": "accessibility: the game places sounds far to one side; players who hear with one ear miss them"
     },
     "ui_language": {
       "label": "Settings language",
@@ -546,20 +794,6 @@
       "decision": "D-102, D-108",
       "why": "an Xbox 360 pad has no adaptive trigger; an optional, gentle effect for DualSense players (D-108: on for a new installation or an update from 1.0.0, an absent choice of a 1.0.1 home stays off)"
     },
-    "dualsense_trigger_strength": {
-      "label": "Adaptive Trigger Strength",
-      "help": "0% turns the resistance off.",
-      "group": "advanced",
-      "category": "enhancement",
-      "scope": "preference",
-      "range": {"min": 0, "max": 100, "unit": "percent"},
-      "vanilla": "30",
-      "hdplus": "30",
-      "requires": {"dualsense_trigger": "on"},
-      "launcher": "DualSenseTriggerStrength",
-      "decision": "D-108",
-      "why": "the R2 resistance force as a percentage of the D-105 force (100% = force 60); the start position, R2's input and gameplay are never scaled"
-    },
     "dualsense_speaker": {
       "label": "DualSense controller speaker",
       "help": "Plays the game's own power-up jingle through the DualSense speaker when Rayman gains a power. USB only; the game's normal sound is unchanged.",
@@ -573,6 +807,20 @@
       "launcher": "DualSenseSpeaker",
       "decision": "D-141",
       "why": "an Xbox 360 pad has no speaker that the PC port can address; an optional, quiet controller-speaker cue for a USB DualSense, off by default so existing audio behaviour is unchanged"
+    },
+    "dualsense_trigger_strength": {
+      "label": "Adaptive Trigger Strength",
+      "help": "0% turns the resistance off.",
+      "group": "advanced",
+      "category": "enhancement",
+      "scope": "preference",
+      "range": {"min": 0, "max": 100, "unit": "percent"},
+      "vanilla": "30",
+      "hdplus": "30",
+      "requires": {"dualsense_trigger": "on"},
+      "launcher": "DualSenseTriggerStrength",
+      "decision": "D-108",
+      "why": "the R2 resistance force as a percentage of the D-105 force (100% = force 60); the start position, R2's input and gameplay are never scaled"
     },
     "dualsense_speaker_volume": {
       "label": "Controller Speaker Volume",

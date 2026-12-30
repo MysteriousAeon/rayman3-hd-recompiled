@@ -26,8 +26,25 @@ struct VmaAllocationInfo {
   void* pMappedData;
 };
 
+constexpr uint32_t VK_MAX_MEMORY_HEAPS = 16;
+constexpr uint32_t VK_MEMORY_HEAP_DEVICE_LOCAL_BIT = 1;
+struct VkMemoryHeap {
+  VkDeviceSize size;
+  uint32_t flags;
+};
+struct VkPhysicalDeviceMemoryProperties {
+  uint32_t memoryHeapCount;
+  VkMemoryHeap memoryHeaps[VK_MAX_MEMORY_HEAPS];
+};
+struct VmaBudget {
+  VkDeviceSize usage;
+  VkDeviceSize budget;
+};
+
 namespace r3hd_mock_vma {
 struct State {
+  // A card with 8 GB beside a larger memory that is not the card's own.
+  VkPhysicalDeviceMemoryProperties memory = {2, {{32ull << 30, 0}, {8ull << 30, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}}};
   uint64_t next_handle = 1000;
   std::unordered_map<VkImage, uint64_t> live_images;
   std::unordered_map<VkBuffer, std::vector<uint8_t>> live_buffers;
@@ -43,6 +60,14 @@ inline State& GlobalState() {
   return s;
 }
 }  // namespace r3hd_mock_vma
+
+inline void vmaGetMemoryProperties(VmaAllocator, const VkPhysicalDeviceMemoryProperties** out) {
+  *out = &r3hd_mock_vma::GlobalState().memory;
+}
+inline void vmaGetHeapBudgets(VmaAllocator, VmaBudget* out) {
+  const auto& memory = r3hd_mock_vma::GlobalState().memory;
+  for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) out[i] = {0, memory.memoryHeaps[i].size};
+}
 
 inline VkResult vmaCreateImage(VmaAllocator, const VkImageCreateInfo* ci, const VmaAllocationCreateInfo*,
                                VkImage* out_img, VmaAllocation* out_alloc, VmaAllocationInfo* out_info) {

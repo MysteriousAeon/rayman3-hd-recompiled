@@ -35,6 +35,7 @@ from tkinter import filedialog, messagebox, ttk
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import r3hd_level_editor as ed  # noqa: E402
 import r3hd_level_editor_core as core  # noqa: E402
+import r3hd_tool_words as words  # noqa: E402
 import r3hd_level_scene as ls  # noqa: E402
 import r3hd_scene_gl as sg  # noqa: E402
 
@@ -57,6 +58,7 @@ WHY_DISABLED = {
 PLAIN_STATUS["view"] = "View only: this level is shown, never edited"
 STATUS_FG["view"] = "#2e6db4"
 VIEW_RGB = (0.55, 0.72, 0.95)
+RELATION_RGB = (0.27, 0.78, 1.0)
 VIEW_SUFFIX = " - VIEW ONLY"
 WHY_DISABLED["view"] = ("This level is VIEW ONLY: it cannot be edited, saved, validated, exported or installed as a "
                         "mod. Choose an editable level under Level to edit; your project there is kept.")
@@ -71,7 +73,7 @@ def view_label(level):
 
 
 HINT = ("Left-drag: orbit   Right-drag: look   Middle-drag: pan   Wheel: zoom   W A S D Q E: fly (Shift: faster)   "
-        "F: focus   Home: whole level   Enter: apply   Esc: cancel   Ctrl+Z: undo")
+        "F: focus   Home: whole level   Enter: apply   Esc: cancel   Ctrl+Z: undo   Ctrl+Y: redo")
 FLY_KEYS = {"w": (1, 0, 0), "s": (-1, 0, 0), "a": (0, -1, 0), "d": (0, 1, 0), "q": (0, 0, -1), "e": (0, 0, 1)}
 
 
@@ -260,7 +262,7 @@ class Editor3D:
         ttk.Label(bar, text="Level").pack(side="left")
         self.level_var = tk.StringVar()
         self.level_cb = ttk.Combobox(bar, textvariable=self.level_var, state="readonly", width=44,
-                                     values=[c[2] for c in ed.CHOICES] + [view_label(lv) for lv in self.view_levels])
+                                     values=[words.show(c[2]) for c in ed.CHOICES] + [words.show(view_label(lv)) for lv in self.view_levels])
         self.level_cb.pack(side="left", padx=(4, 12))
         self.level_cb.bind("<<ComboboxSelected>>", lambda e: self.choose_level(self.level_var.get()))
         self.tool = tk.StringVar(value="objects")
@@ -273,6 +275,8 @@ class Editor3D:
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
         self.undo_btn = ttk.Button(bar, text="Undo", command=self.undo)
         self.undo_btn.pack(side="left")
+        self.redo_btn = ttk.Button(bar, text="Redo", command=self.redo)
+        self.redo_btn.pack(side="left")
         self.cmd_btns = {}
         for key, label, fn in (("open", "Open...", self.open), ("save", "Save", self.save),
                                ("validate", "Validate", self.validate), ("export", "Export mod...", self.export),
@@ -312,6 +316,13 @@ class Editor3D:
         self.revert_btn = ttk.Button(row, text="Revert to original", command=self.revert)
         self.focus_btn = ttk.Button(row, text="Focus", command=self.focus_selection)
         for b in (self.apply_btn, self.cancel_btn, self.revert_btn, self.focus_btn):
+            b.pack(side="left", padx=(0, 3))
+        row = ttk.Frame(self.insp)
+        row.pack(fill="x", pady=(3, 0))
+        self.copy_btn = ttk.Button(row, text="Copy this object", command=self.copy_object)
+        self.turn_btns = [ttk.Button(row, text="Left 15", command=lambda: self.turn_object(15)),
+                          ttk.Button(row, text="Right 15", command=lambda: self.turn_object(-15))]   # G6-P302 (D-529)
+        for b in (self.copy_btn, *self.turn_btns):
             b.pack(side="left", padx=(0, 3))
         self.msg = tk.Label(self.insp, text="", anchor="w", justify="left", wraplength=300, fg="#555555")
         self.msg.pack(fill="x", pady=(4, 0))
@@ -356,12 +367,17 @@ class Editor3D:
         v.bind("<B2-Motion>", self.on_aux)
         v.bind("<ButtonRelease-2>", self.end_aux)
         v.bind("<MouseWheel>", self.on_wheel)
+        if sys.platform.startswith("linux"):               # X11 before Tk 8.7: the wheel is two more buttons
+            v.bind("<ButtonPress-4>", lambda e: self.wheel(1))
+            v.bind("<ButtonPress-5>", lambda e: self.wheel(-1))
         v.bind("<KeyPress>", self.on_key)
         v.bind("<KeyRelease>", self.on_key_release)
         v.bind("<FocusOut>", self.on_focus_out)
         v.bind("<Return>", lambda e: self.apply())
         v.bind("<Escape>", lambda e: self.escape())
         v.bind("<Control-z>", lambda e: self.undo())
+        v.bind("<Control-y>", lambda e: self.redo())
+        v.bind("<Control-d>", lambda e: self.copy_object())
         v.bind("<Delete>", lambda e: self.revert())
         t.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -667,7 +683,8 @@ class Editor3D:
             self.tool.set(TOOL_FOR_KIND[sel[0]])
         if str(self.tool_btns[self.tool.get()].cget("state")) == "disabled":
             self.tool.set("terrain" if kind == "patch" else "objects")
-        self.undo_btn.config(state="normal" if kind == "remix" and app.undo and not self.pending else "disabled")
+        self.undo_btn.config(state="normal" if kind != "view" and app.undo and not self.pending else "disabled")
+        self.redo_btn.config(state="normal" if kind != "view" and app.redo and not self.pending else "disabled")
         if self.preview and (self.view or self.preview["sel"] != app.sel):
             self.preview = None
         self.build_overlays()
@@ -680,10 +697,11 @@ class Editor3D:
         self._sync_controls_shown()
         if self.pending:                               # G6-P69: the shown level stays; editing pauses until it is replaced
             lv = self.pending["level"]
-            self.level_var.set(view_label(lv))
+            self.level_var.set(words.show(view_label(lv)))
             for key in self.cmd_btns:
                 self.cmd_btns[key].config(state="disabled")
             self.undo_btn.config(state="disabled")
+            self.redo_btn.config(state="disabled")
             self.top.title(f"Experimental 3D Level Viewer - loading {lv} (VIEW ONLY)")
             self.cap_lbl.config(text=f"LOADING {lv} (VIEW ONLY) - the level shown stays until it is ready; editing "
                                      "commands are paused.", fg=STATUS_FG["view"])
@@ -693,7 +711,7 @@ class Editor3D:
         kind, level = self.level_key()
         if kind == "view":
             self.top.title(f"Experimental 3D Level Viewer - {level} - VIEW ONLY")
-            self.level_var.set(view_label(level))
+            self.level_var.set(words.show(view_label(level)))
             m = self.view["model"]
             for key, b in self.tool_btns.items():
                 b.config(state="normal" if key != "terrain" and m is not None else "disabled")
@@ -706,15 +724,15 @@ class Editor3D:
             return
         name = app.path.name if app.path else "unsaved project"
         self.top.title(f"Experimental 3D Level Viewer - {level} - {name}{' *' if app.dirty else ''}")
-        self.level_var.set(app.current_choice()[2])
+        self.level_var.set(words.show(app.current_choice()[2]))
         for key, b in self.tool_btns.items():
             ok = (key != "terrain") if kind == "remix" else (key == "terrain")
             b.config(state="normal" if ok else "disabled")
         for b in self.cmd_btns.values():
             b.config(state="normal")
-        dev = kind == "remix" and core.is_dev_level(level)
-        self.cap_lbl.config(text="EDITABLE - DEVELOPMENT ONLY level (not verified in game)" if dev else "EDITABLE",
-                            fg=STATUS_FG["experimental"] if dev else STATUS_FG["verified"])
+        some = kind == "remix" and core.is_measured_level(level)
+        self.cap_lbl.config(text=("EDITABLE - actors, some routes" if core.measured_routes(level) else
+                                  "EDITABLE - actor positions") if some else "EDITABLE", fg=STATUS_FG["verified"])
 
     def selected_pos(self, sel):
         """Current (edited) position of a selection, from the editor; the file's position on a view-only level."""
@@ -764,6 +782,10 @@ class Editor3D:
                 picks.append((p, sel))
                 if math.dist(p, a["position"]) > 1e-6:          # where an edited object came from
                     lines.append((a["position"], p, (0.8, 0.8, 0.8), 1.0, True, False))
+            me = cur[1] if cur and cur[0] == "actor" and cur[1] in m.actors else None
+            for k, other in ((k, o) for k in [me, *m.related(me)] for o in m.relations()[k][0]) if me else ():   # G6-P293
+                if me in (k, other):
+                    lines.append((where(("actor", k)), where(("actor", other)), RELATION_RGB, 2.5, False, True))
         elif tool == "paths" and m:
             cur_g = cur[1][:3] if cur and cur[0] == "rwp" else None
             for gid, g in m.graphs.items():
@@ -820,6 +842,13 @@ class Editor3D:
         return (x, y, core.f32(z + p["dz"]))
 
     # ---------------------------------------------------------------------------------------------- inspector
+    def relation_lines(self, m, ident):
+        """G6-P293: the objects its script names and those whose scripts name it."""
+        names, by = m.relations()[ident]
+        say = lambda head, ks: [head + " " + ", ".join(f"{friendly(m.actors[k]['name'])} #{k[1]}" for k in ks[:6])   # noqa: E731
+                                + (f" and {len(ks) - 6} more" if len(ks) > 6 else "")] if ks else []
+        return say("Its script names:", names) + say("Named by the script of:", by)
+
     def item_info(self, sel):
         """(title, status key, plain detail lines, editable, limit text) of a selection."""
         app = self.app
@@ -828,7 +857,8 @@ class Editor3D:
             if m and sel[0] == "actor" and sel[1] in m.actors:
                 a = m.actors[sel[1]]
                 return (f"{friendly(a['name'])} #{a['instance']}", "view",
-                        [f"Model {a['name']}", "Shown where the level file places it; the game may move it."],
+                        [f"Model {a['name']}", "Shown where the level file places it; the game may move it.",
+                         *self.relation_lines(m, sel[1])],
                         False, "")
             if m and sel[0] == "rwp" and sel[1][:3] in m.graphs:
                 g = m.graphs[sel[1][:3]]
@@ -837,9 +867,10 @@ class Editor3D:
             return ("", None, [], False, "")
         if sel[0] == "actor":
             a = app.rmodel.actors[sel[1]]
-            return (f"{friendly(a['name'])} #{a['instance']}", a["status"], [], a["status"] not in ed.REFUSED,
-                    f"may move up to {getattr(app.rmodel, 'max_actor_move', core.MAX_ACTOR_MOVE):g} units"
-                    + (" (development-only level)" if getattr(app.rmodel, "dev", False)
+            return (f"{friendly(a['name'])} {core.item_tag(sel[1])}", a["status"], self.relation_lines(app.rmodel, sel[1]),
+                    a["status"] not in ed.REFUSED,
+                    f"may move up to {core.move_limit(app.rmodel, a):g} units"
+                    + (" (as far as the level reaches)" if "copy_of" in a else " (development-only level)" if getattr(app.rmodel, "dev", False)
                        else " (the largest move tested in game)"))
         if sel[0] == "rwp":
             gid, n = sel[1][:3], sel[1][3]
@@ -851,7 +882,7 @@ class Editor3D:
             lines = [f"Route of {friendly(g['name'])} #{gid[1]} ({kind}, {len(g['nodes'])} points)",
                      f"Who follows it: {follower if follower != 'UNKNOWN' else 'not measured'}"]
             return (f"Route point {n}", st, lines, st not in ed.REFUSED,
-                    f"may move up to {core.MAX_WAYPOINT_MOVE:g} units (the largest move tested in game)")
+                    f"may move up to {core.waypoint_move_limit(app.rmodel.level):g} units (the largest move tested in game)")
         if sel[0] == "vtx":
             lo, hi = app.editable_range(sel[1])
             return (f"Start-floor point {sel[1]}", "verified",
@@ -887,7 +918,7 @@ class Editor3D:
                 why += "\n\n" + VIEW_LIMITS + (f"\n\nObjects and routes could not be read: {self.view['error']}"
                                                 if self.view["error"] else "")
             self.detail_lbl.config(text=why)
-            for b in (self.apply_btn, self.cancel_btn, self.revert_btn, self.focus_btn):
+            for b in (self.apply_btn, self.cancel_btn, self.revert_btn, self.focus_btn, *self.turn_btns):
                 b.config(state="disabled")
         else:
             title, st, lines, editable, limit = self.item_info(sel)
@@ -900,11 +931,18 @@ class Editor3D:
                                  + (f"  (moved {math.dist(cur, orig):.2f})" if math.dist(cur, orig) > 1e-6 else "")]
             if prop:
                 out.append(f"Proposed: {fmt(prop)}  ({math.dist(prop, orig):.2f} from original)")
+            turned = core.remix_turns(self.app.remix).get(sel) if not self.view and self.app.mode == "remix" else None
+            if turned:
+                out.append(f"Turned by {turned:g} degrees")
             out.append(("It " + limit + ".") if editable else "It cannot be changed here.")
             self.detail_lbl.config(text="\n".join(out))
             self.apply_btn.config(state="normal" if prop and editable else "disabled")
             self.cancel_btn.config(state="normal" if prop else "disabled")
-            self.revert_btn.config(state="normal" if editable and math.dist(cur, orig) > 1e-6 else "disabled")
+            copied = sel[0] == "actor" and self.app.rmodel and "copy_of" in self.app.rmodel.actors.get(sel[1], ())   # G6-P301: goes away
+            self.revert_btn.config(state="normal" if editable and (copied or turned or math.dist(cur, orig) > 1e-6) else "disabled")
+            m = self.app.rmodel if not self.view and self.app.mode == "remix" and sel[0] == "actor" else None
+            for b in self.turn_btns:
+                b.config(state="normal" if m and sel[1] in m.actors and not m.turn_problem(sel[1]) else "disabled")
             self.focus_btn.config(state="normal")
         self.advanced(sel)
 
@@ -1028,8 +1066,8 @@ class Editor3D:
     def limit(self, sel, p):
         """The place the editor would keep: within the tested bound around the original (shown, never hidden)."""
         orig = self.original_pos(sel)
-        mx = getattr(self.app.rmodel, "max_actor_move", core.MAX_ACTOR_MOVE) if sel[0] == "actor" \
-            else core.MAX_WAYPOINT_MOVE
+        mx = core.move_limit(self.app.rmodel, self.app.rmodel.actors[sel[1]]) if sel[0] == "actor" \
+            else core.waypoint_move_limit(self.app.rmodel.level)
         dv = [a - b for a, b in zip(p, orig)]
         ln = math.sqrt(sum(c * c for c in dv))
         if ln > mx:
@@ -1072,7 +1110,10 @@ class Editor3D:
         self.drag = None
 
     def on_wheel(self, e):
-        self.cam.zoom(0.85 if e.delta > 0 else 1 / 0.85)
+        self.wheel(e.delta)
+
+    def wheel(self, delta):
+        self.cam.zoom(0.85 if delta > 0 else 1 / 0.85)
         self.request()
 
     # ---------------------------------------------------------------------------------------------- keyboard fly
@@ -1219,19 +1260,44 @@ class Editor3D:
             self.app.revert_selected()
             self.sync()
 
+    def copy_object(self):
+        """G6-P301: one more of the selected objects, as in the map window."""
+        if self.refuse_view("Copying"):
+            return
+        self.preview = None
+        ok = self.app.copy_selected()
+        self.msg.config(text="Copied. Move the copy where you want it." if ok else "This cannot be copied; the map window says why.",
+                        fg="#1d8a4a" if ok else "#c0392b")
+        self.sync()
+
+    def turn_object(self, by):
+        """G6-P302: the selected objects look further to the left or right, as in the map window."""
+        if self.refuse_view("Turning"):
+            return
+        self.preview = None
+        ok = self.app.turn_targets(by)
+        self.msg.config(text="Turned. The symbols here do not show directions." if ok else "Nothing here can be turned.",
+                        fg="#1d8a4a" if ok else "#c0392b")
+        self.sync()
+
     def undo(self):
         if self.refuse_view("Undo"):
             return
-        if self.app.mode == "remix":
-            self.preview = None
-            self.app.cmd_undo()
+        self.preview = None
+        self.app.cmd_undo()
+
+    def redo(self):
+        if self.refuse_view("Redo"):
+            return
+        self.preview = None
+        self.app.cmd_redo()
 
     def choose_level(self, label):
-        view = next((lv for lv in self.view_levels if view_label(lv) == label), None)
+        view = next((lv for lv in self.view_levels if label in (view_label(lv), words.show(view_label(lv)))), None)
         if view is not None:
             self.enter_view(view)
             return
-        c = next(c for c in ed.CHOICES if c[2] == label)
+        c = next(c for c in ed.CHOICES if label in (c[2], words.show(c[2])))
         cancelled = self.cancel_pending()              # G6-P69: an editor level supersedes a pending view-only load
         if c[:2] == self.app.current_choice()[:2]:
             if self.view:                              # back to the kept project, unchanged
@@ -1242,7 +1308,7 @@ class Editor3D:
         if self.asks() and self.app.dirty and not messagebox.askyesno(
                 "Unsaved changes", "Discard the unsaved changes?",
                                                       parent=self.top):
-            self.level_var.set(view_label(self.view["level"]) if self.view else self.app.current_choice()[2])
+            self.level_var.set(words.show(view_label(self.view["level"]) if self.view else self.app.current_choice()[2]))
             return
         self.preview = None
         self.view = self.vsel = None
@@ -1361,6 +1427,7 @@ def main(argv=None) -> int:
         os.environ["R3HD_HOME"] = os.path.abspath(a.home)
         lock = ed.hold_home_lock(a.home)
     try:
+        words.use("level_editor", words.ui_language(a.home) if a.home else "en")
         root = tk.Tk()
         open_editor(root, a.game_dir, a.project, a.level)
         root.mainloop()

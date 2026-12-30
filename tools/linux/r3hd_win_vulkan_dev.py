@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,15 +72,27 @@ def cmd_build(args: argparse.Namespace) -> int:
     ]
     if not args.rexruntime_only:
         print("Step 1/2: Building Vulkan-only rexgpu-xenos.dll (BELOW_NORMAL, -j %d) ..." % jobs)
-        subprocess.run(base_cfg + ["-DREXGLUE_USE_VULKAN=ON", "-DREXGLUE_USE_D3D12=OFF"], env=env, check=True, creationflags=BELOW_NORMAL)
-        subprocess.run(
+        # The runtime of this step is only linked against; step 2 makes the one that is used. Windows has the frame generation's
+        # R3HDFG* functions in the D3D12 presenter, which is not in this step.
+        subprocess.run(base_cfg + ["-DREXGLUE_USE_VULKAN=ON", "-DREXGLUE_USE_D3D12=OFF", "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,/force:unresolved"],
+                       env=env, check=True, creationflags=BELOW_NORMAL)
+        built = subprocess.run(
             ["cmake", "--build", str(DEV_BUILD), "--target", "rexgpu-xenos", "-j", str(jobs)],
             env=env,
-            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
             creationflags=BELOW_NORMAL,
         )
+        lines = built.stdout.splitlines()
+        print("\n".join([line for line in lines if "error:" in line][:20] + lines[-8:]))
+        missing = {name for name in re.findall(r"undefined symbol: (\S+)", built.stdout) if not name.startswith("R3HDFG")}
+        if built.returncode or missing:
+            print(f"R3HD_WIN_VULKAN_DEV FAIL: rc={built.returncode} undefined={sorted(missing)}", file=sys.stderr)
+            return 1
     print("Step 2/2: Building dual-backend rexruntime.dll (D3D12+Vulkan exports, BELOW_NORMAL, -j %d) ..." % jobs)
-    subprocess.run(base_cfg + ["-DREXGLUE_USE_VULKAN=ON", "-DREXGLUE_USE_D3D12=ON"], env=env, check=True, creationflags=BELOW_NORMAL)
+    subprocess.run(base_cfg + ["-DREXGLUE_USE_VULKAN=ON", "-DREXGLUE_USE_D3D12=ON", "-DCMAKE_SHARED_LINKER_FLAGS="], env=env, check=True, creationflags=BELOW_NORMAL)
     subprocess.run(
         ["cmake", "--build", str(DEV_BUILD), "--target", "rexruntime", "-j", str(jobs)],
         env=env,

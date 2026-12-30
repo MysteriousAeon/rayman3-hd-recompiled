@@ -12,7 +12,7 @@ Do not set `R3HD_DEV_STRUCTURAL_TX`.
 | 1 | Start menu **Rayman 3 HD Recompiled - Level Editor** (portable: `Level Editor.cmd`) | No console window stays open. One window titled `Level Remix Editor - unsaved project`. No focus jumps after it opens. |
 | 2 | Also open Settings > Mods and click **Level editor...** | A second editor window opens; the status line in Settings says it is opening. Close that second editor. |
 | 3 | Look at the map | The intro_20 floor in slate-to-sand shading. Green circles v0 / v2 / v4 / v6, magenta loop C0-C5, cyan graph A, violet graph B, a yellow diamond and two red crosses. Grid labels at the edges. |
-| 4 | **Help > What can this editor change?** | A text that starts "Level Remix Editor": the existing levels intro_10, intro_15 and intro_20, no new levels or maps; no new achievements while such a mod is on; then the intro_20 patch limits (start floor + graph A production-supported; graph B and moved graph C waypoints development-only) and the remix limits (EXPERIMENTAL / LOCKED). |
+| 4 | **Help > What can this editor change?** | A text that starts "Level Remix Editor": the existing levels intro_10, intro_15 and intro_20, actor positions in the other levels of the list, no new levels or maps; no new achievements while such a mod is on; then the intro_20 patch limits (start floor + graph A production-supported; graph B and moved graph C waypoints development-only) and the remix limits (EXPERIMENTAL / LOCKED). |
 | 5 | Wheel over the map; drag empty space; switch **Side (X-Z)** with height x20 | Zoom follows the cursor; the map pans; the side view is readable. |
 | 6 | Click v6, move the slider, click "Lower 0.01" | v6 turns orange with a label like `v6 -0.15`; its triangles get orange outlines; the title gains `*`. Status **PRODUCTION-SUPPORTED** (green). |
 | 7 | Drag waypoint C3 | The loop bends; status turns amber **DEVELOPMENT-ONLY**. Press `Del`: C3 returns, status green again. |
@@ -43,6 +43,8 @@ Remix mode (G6-P33 / G6-P35). The G6-P36 candidate contains this editor.
 | R10 | Select a lum in intro_10 and press **Snap to ground: preview** | Refused (NO_REFERENCE: the original floats); Apply stays disabled. |
 | R11 | Presets > intro_20 graph C reshape; Route list: FairyLight #2 var 2 | Three nodes are marked moved; the original loop is dashed; the panel says "Followed by: original FairyLight instance 2" and ROUTE SUPPORTED. **Revert whole route** removes the edits. |
 | R12 | Presets > intro_20: Chameleon #0, Powerz #1 and Boing2 #11 moved 3 units (the packaged form of the intro_20 example project); Validate | VALID, then advisory warnings listed after the compiler output. |
+| R13 | G6-P256: selector: **wood_10 - actor remix**; find an actor marked PLACEMENT VERIFIED; drag it far away | It stops at 5 units. The inspector says that its behaviour at the new place was not observed. Every route is grey (locked). |
+| R14 | Same level: select a grey actor | LOCKED, with the reason: the game places it itself, or the measurement could not tell. |
 
 Report any step that differs, with a screenshot if you want. Record the result in CURRENT_TASK.md.
 

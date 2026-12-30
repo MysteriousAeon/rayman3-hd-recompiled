@@ -30,6 +30,8 @@
 //         r3hd_launcher.exe --play          start the game with the saved settings, without a window
 //         r3hd_launcher.exe --level-editor  start the level editor
 //         r3hd_launcher.exe --level-editor-3d  start the 3D Level Remix Editor (G6-P39)
+//         r3hd_launcher.exe --earlier-saves  start Earlier Saves (G6-P270, D-497: app\tools\r3hd_saves_window.py, the same way)
+//         r3hd_launcher.exe --mod-workshop  start the Mod Workshop (G6-P262, D-489: app\tools\r3hd_workshop.py, the same way)
 // test only (tools/m30_launcher_regression.py; synthetic homes):
 //         --home H --python P --tools T [--releases F]   paths instead of the installation's own
 //         --play --dry-run --no-ui          play.ps1 -DryRun; the result on stdout, never a message box
@@ -201,14 +203,19 @@ bool RunCapture(const std::wstring& exe, const std::vector<std::wstring>& args, 
 // the 3D Level Remix Editor (app\tools\r3hd_scene_view.py) instead, which also needs its scene modules and the narrow
 // OpenGL bridge beside the bundled Python (app\python\_r3hd_scene_gl.pyd); the same home lock and the same project
 // and mod formats as the classic editor.
-bool StartLevelEditor(const Paths& p, bool dryRun, std::wstring& detail, bool threeD = false) {
+// G6-P262 (D-489): workshop starts the Mod Workshop instead, the window for the mod kit. G6-P270 (D-497): saves the window
+// that brings an earlier save back.
+bool StartLevelEditor(const Paths& p, bool dryRun, std::wstring& detail, bool threeD = false, bool workshop = false, bool saves = false) {
   std::wstring pyw = Parent(p.python) + L"\\pythonw.exe";
-  std::wstring script = p.tools + (threeD ? L"\\r3hd_scene_view.py" : L"\\r3hd_level_editor.py");
+  std::wstring script = p.tools + (workshop ? L"\\r3hd_workshop.py" : threeD ? L"\\r3hd_scene_view.py" : L"\\r3hd_level_editor.py");
+  if (saves) script = p.tools + L"\\r3hd_saves_window.py";
   std::vector<std::wstring> need{pyw, script, p.tools + L"\\r3hd_level_editor.py",
                                  p.tools + L"\\r3hd_level_editor_core.py", p.tools + L"\\r3hd_mods.py"};
   if (threeD)
     for (const wchar_t* f : {L"\\r3hd_scene_gl.py", L"\\r3hd_level_scene.py"}) need.push_back(p.tools + f);
   if (threeD) need.push_back(Parent(p.python) + L"\\_r3hd_scene_gl.pyd");
+  if (workshop) need.push_back(p.tools + L"\\r3hd_modkit.py");
+  if (saves) need.push_back(p.tools + L"\\r3hd_saves.py");
   for (const std::wstring& f : need) {
     DWORD at = GetFileAttributesW(f.c_str());
     if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_DIRECTORY)) {
@@ -302,9 +309,10 @@ struct Setting {
   // every profile; it is shown at the end of the right column's first group, so Corrections holds only the profile's
   // corrections. Its group, key and saving are unchanged. shown = that group (set when the page is made).
   bool Moved() const { return group == L"corrections" && scope == L"preference"; }
-  // G6-P205 (D-432): a controller slider (the stick deadzones, the camera sensitivity) is drawn on the Controls page's
+  int LeftPlace() const { return Toggle() ? (Moved() ? 0 : 3) : valueSlider ? 2 : 1; }  // G6-P295: the order in the left column
+  // G6-P205 (D-432): a controller setting (stick deadzones, camera sensitivity, inverted camera) is drawn on the Controls page's
   // Controller tab under the actions' table, not on the Settings page. shown = "pad" (set when the page is made).
-  bool OnPadTab() const { return group == L"controller" && !profileRadios && slider; }
+  bool OnPadTab() const { return group == L"controller" && !profileRadios; }
   std::wstring shown;
   const std::wstring& Shown() const { return shown.empty() ? group : shown; }
   HWND title = nullptr, control = nullptr, helpText = nullptr, valueText = nullptr;
@@ -329,7 +337,8 @@ struct Model {
   std::wstring settingsState, preset, base, presetLabel, settingsDetail, lastStamp, lastExit;
   std::wstring revision;  // D-139: settings.json as read; a save names it so it never replaces a newer file
   int filesMissing = 0;
-  bool running = false, lastFailed = false;
+  bool running = false, lastFailed = false, safeGraphics = false;
+  std::vector<std::pair<std::wstring, std::wstring>> slower;  // SLOWERPC (G6-P284)
   std::vector<Preset> presets;
   std::vector<std::pair<std::wstring, std::wstring>> groups;
   std::vector<Setting> settings;
@@ -378,6 +387,8 @@ bool LoadModel(const Paths& p, Model& m, std::wstring& error) {
     else if (k == L"FILES") { m.files = at(1); m.filesMissing = _wtoi(at(2).c_str()); m.filesFirst = at(3); }
     else if (k == L"DATA") { m.data = at(1); m.dataDetail = at(2); }
     else if (k == L"RUNNING") m.running = at(1) == L"1";
+    else if (k == L"SAFEGRAPHICS") m.safeGraphics = at(1) == L"1";
+    else if (k == L"SLOWERPC") m.slower.emplace_back(at(1), at(2));
     else if (k == L"LASTRUN") { m.lastStamp = at(1); m.lastExit = at(2); m.lastFailed = at(3) == L"1"; }
     else if (k == L"SETTINGS") {
       m.settingsState = at(1); m.preset = at(2); m.base = at(3); m.presetLabel = at(4); m.settingsDetail = at(5);
@@ -523,10 +534,14 @@ struct ModRow {
   int ranges = 0, shadowed = 0;
   int hires = 0;              // G6-P203 (D-429): larger textures the mod draws
   std::wstring hiresNotes;    // and the mod tool's notes about them (" | " separated)
+  std::wstring covered;       // G6-P254: the parts a mod above it replaces, each with that mod's name (" | " separated)
 };
 
 // Runs r3hd_mods.py CMD ARGS --home HOME --rows. `message` is the refusal's text (or the problem running it).
-bool RunMods(const Paths& p, const std::vector<std::wstring>& args, std::vector<ModRow>* rows, std::wstring& message) {
+struct ModList { std::wstring number, on; int missing = 0; bool current = false; };  // G6-P282: a kept list
+
+bool RunMods(const Paths& p, const std::vector<std::wstring>& args, std::vector<ModRow>* rows, std::wstring& message,
+             std::vector<ModList>* lists = nullptr) {
   std::vector<std::wstring> a{L"-B", p.tools + L"\\r3hd_mods.py"};
   a.insert(a.end(), args.begin(), args.end());
   a.insert(a.end(), {L"--home", p.home, L"--rows"});
@@ -561,7 +576,10 @@ bool RunMods(const Paths& p, const std::vector<std::wstring>& args, std::vector<
       r.gameplay = at(11) == L"1";  // D-224; an older tool has no column 11
       r.hires = _wtoi(at(12).c_str());  // G6-P203 (D-429); an older tool has no columns 12 and 13
       r.hiresNotes = at(13);
+      r.covered = at(14);  // G6-P254; an older tool has no column 14
       rows->push_back(r);
+    } else if (f[0] == L"SET" && lists) {
+      lists->push_back({at(1), at(2), _wtoi(at(3).c_str()), at(4) == L"1"});
     }
   }
   return ok && code == 0;
@@ -674,7 +692,7 @@ Launch StartGame(const Paths& p, bool dryRun, std::wstring& detail, void (*idle)
 
 enum : int { kIdSave = 10, kIdPlay = 11, kIdFolder = 12, kIdControls = 13, kIdPageSettings = 14, kIdAdvanced = 15,
               kIdLayout = 16, kIdRestoreKeys = 17, kIdLanguage = 18, kIdMods = 19, kIdModList = 20, kIdModZip = 21,
-              kIdModFolder = 22, kIdLevelEditor = 90, kIdLevelEditor3D = 91, kIdModToggle = 23, kIdModUp = 24, kIdModDown = 25, kIdModRemove = 26,
+              kIdModFolder = 22, kIdLevelEditor = 90, kIdLevelEditor3D = 91, kIdModWorkshop = 92, kIdEarlierSaves = 93, kIdSettingsFile = 94, kIdModLists = 95, kIdSlower = 96, kIdModToggle = 23, kIdModUp = 24, kIdModDown = 25, kIdModRemove = 26,
               kIdRestorePad = 27, kIdKeyTab = 28, kIdPadTab = 29, kIdCorrections = 30, kIdPrompt = 31, kIdRadio = 100, kIdSetting = 200, kIdKey = 400,
               kIdPad = 600, kIdValueEntry = 80 };
 enum : UINT_PTR { kTimerPadPoll = 1, kTimerPadStatus = 2 };  // D-116
@@ -703,7 +721,7 @@ struct Ui {
   HBRUSH background = nullptr;
   HICON icon = nullptr;
   HWND titleText = nullptr, versionText = nullptr, homeText = nullptr, banner = nullptr, rule1 = nullptr,
-       rule2 = nullptr, status = nullptr, saveButton = nullptr, playButton = nullptr, folderButton = nullptr,
+       rule2 = nullptr, status = nullptr, saveButton = nullptr, playButton = nullptr, folderButton = nullptr, savesButton = nullptr, settingsFileButton = nullptr, slowerButton = nullptr,
        closeButton = nullptr, profileHint = nullptr;
   HWND radios[3] = {}, radioText[3] = {}, lastFocus = nullptr;
   // M32 (D-069): three pages in one window: settings, the keyboard (Controls) and Advanced (troubleshooting).
@@ -730,7 +748,7 @@ struct Ui {
   std::vector<HWND> settingsPage, controlsPage, advancedPage, modsPage, correctionsPage;
   // M33 (D-070): the Mods page (rows of r3hd_mods.py list, read when the page is first shown).
   HWND modsButton = nullptr, modsTitle = nullptr, modsText = nullptr, modList = nullptr, modDetail = nullptr,
-       modZip = nullptr, modFolder = nullptr, levelEditor = nullptr, levelEditor3D = nullptr, modToggle = nullptr, modUp = nullptr, modDown = nullptr, modRemove = nullptr,
+       modZip = nullptr, modFolder = nullptr, modWorkshop = nullptr, levelEditor = nullptr, levelEditor3D = nullptr, modToggle = nullptr, modLists = nullptr, modUp = nullptr, modDown = nullptr, modRemove = nullptr,
        modsNote = nullptr;
   std::vector<ModRow> mods;
   bool modsLoaded = false;
@@ -751,6 +769,7 @@ struct Ui {
   int viewTop = 0, viewBottom = 0;            // D-116: the page's visible band (client pixels) when it scrolls
   int userHeight = 0;                         // D-116: a height the person gave the window (0 = fit the page)
   int naturalHeight = 0;                      // D-116: the window height that shows the whole page
+  bool tight = false;  // G6-P235: Settings closes its gaps, Advanced puts its explanations beside the settings, Corrections takes two columns; only when they would scroll or pass 670 px (at 96 DPI)
   bool fitting = false;                       // D-116: inside Fit (its own WM_SIZE is not a person's resize)
   // M43 (D-080): the point the window keeps as its centre when a page of another height is shown: the work area's
   // centre at start, the window's own centre once a person has moved it, the system's rectangle after a DPI change.
@@ -1009,10 +1028,10 @@ void BuildControls() {
   // label, bar, an entry box for an exact value and its unit; then a LEFT_COLUMN check box of another group (frame
   // generation, which sets the limit's range) under it. There is no room for their help under them at 150 % on a
   // 1080p screen (D-161): theirs is the hover help.
-  for (int pass = 0; pass < 3; ++pass)  // the score HUD key, the value, its check box: Tab follows the reading order
+  for (int pass = 0; pass < 4; ++pass)  // the score HUD key, a drop-down, the value, its check box: Tab follows the reading order
   for (size_t i = 0; i < g.model.settings.size(); ++i) {
     Setting& s = g.model.settings[i];
-    if (!s.leftColumn || s.slider || (s.Toggle() ? (s.Moved() ? 0 : 2) : 1) != pass) continue;
+    if (!s.leftColumn || s.slider || s.LeftPlace() != pass) continue;
     s.shown = L"left_column";
     if (s.Toggle()) {
       s.control = Make(L"BUTTON", SettingLabel(s), BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, kIdSetting + (int)i);
@@ -1155,6 +1174,14 @@ void BuildControls() {
       g.padPage.push_back(g.padTuneTitle);
     }
     s.title = Make(L"STATIC", SettingLabel(s), SS_LEFT | SS_NOPREFIX);  // before the bar: its accessible name
+    if (!s.slider) {  // G6-P258 (D-479): a list of values
+      s.control = Make(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP, kIdSetting + (int)i);
+      for (const auto& v : s.values) SendMessageW(s.control, CB_ADDSTRING, 0, (LPARAM)T(v.label).c_str());
+      s.listed.clear();
+      for (size_t j = 0; j < s.values.size(); ++j) s.listed.push_back(j);
+      for (HWND h : {s.title, s.control}) g.padPage.push_back(h);
+      continue;
+    }
     s.control = Make(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | TBS_DOWNISLEFT | WS_TABSTOP | WS_GROUP,
                      kIdSetting + (int)i);
     SendMessageW(s.control, TBM_SETRANGE, TRUE, MAKELPARAM(0, (int)s.values.size() - 1));
@@ -1214,6 +1241,12 @@ void BuildControls() {
   SendMessageW(g.languageBox, CB_SETCURSEL, uiLanguage == L"tr" ? 1 : 0, 0);
   g.advancedPage.insert(g.advancedPage.begin(), {g.advancedTitle, g.advancedText});
   g.advancedPage.push_back(g.folderButton);
+  g.savesButton = Make(L"BUTTON", T(L"&Earlier saves..."), BS_PUSHBUTTON | WS_TABSTOP, kIdEarlierSaves);  // G6-P270 (D-497)
+  g.advancedPage.push_back(g.savesButton);
+  g.slowerButton = Make(L"BUTTON", T(L"For a slo&wer computer..."), BS_PUSHBUTTON | WS_TABSTOP, kIdSlower);  // G6-P284 (D-513)
+  g.settingsFileButton = Make(L"BUTTON", T(L"Settings as a f&ile..."), BS_PUSHBUTTON | WS_TABSTOP, kIdSettingsFile);  // G6-P276 (D-505)
+  g.advancedPage.push_back(g.slowerButton);
+  g.advancedPage.push_back(g.settingsFileButton);
   // M33 (D-070): Mods: the installed data mods, in priority order (the first wins where two change the same thing).
   g.modsTitle = Make(L"STATIC", T(L"Mods"), SS_LEFT | SS_NOPREFIX);
   g.groupTitle[L"mods.page"] = g.modsTitle;
@@ -1226,19 +1259,21 @@ void BuildControls() {
   g.modDetail = Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP);
   g.modZip = Make(L"BUTTON", T(L"&Install .zip..."), BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, kIdModZip);
   g.modFolder = Make(L"BUTTON", T(L"Install &folder..."), BS_PUSHBUTTON | WS_TABSTOP, kIdModFolder);
+  g.modWorkshop = Make(L"BUTTON", T(L"Mod &Workshop..."), BS_PUSHBUTTON | WS_TABSTOP, kIdModWorkshop);  // G6-P262 (D-489)
   // G6-P31 (D-287): the constrained intro_20 level editor (its own window); its exported mods are installed here.
   // G6-P39 (D-295): the 3D Level Remix Editor first; the 2D editor stays as the classic / advanced editor.
   g.levelEditor3D = Make(L"BUTTON", T(L"Experimental &3D Level Viewer..."), BS_PUSHBUTTON | WS_TABSTOP, kIdLevelEditor3D);
   g.levelEditor = Make(L"BUTTON", T(L"C&lassic / Advanced Editor..."), BS_PUSHBUTTON | WS_TABSTOP, kIdLevelEditor);
   g.modToggle = Make(L"BUTTON", T(L"&Enable"), BS_PUSHBUTTON | WS_TABSTOP, kIdModToggle);
+  g.modLists = Make(L"BUTTON", T(L"My &lists..."), BS_PUSHBUTTON | WS_TABSTOP, kIdModLists);  // G6-P282 (D-511)
   g.modUp = Make(L"BUTTON", T(L"&Up"), BS_PUSHBUTTON | WS_TABSTOP, kIdModUp);
   g.modDown = Make(L"BUTTON", T(L"&Down"), BS_PUSHBUTTON | WS_TABSTOP, kIdModDown);
   g.modRemove = Make(L"BUTTON", T(L"&Remove"), BS_PUSHBUTTON | WS_TABSTOP, kIdModRemove);
   g.modsNote = Text(T(L"Turkish and PT-BR translation mods need Game language set to English. Settings language only changes this app.") + L" " +
                     T(L"Changes apply the next time the game starts. A mod that does not fit this game version is not "
                     L"applied and the reason is shown here."), true);
-  g.modsPage = {g.modsTitle, g.modsText, g.modList, g.modDetail, g.modZip, g.modFolder, g.levelEditor3D, g.levelEditor, g.modToggle,
-                g.modUp, g.modDown, g.modRemove, g.modsNote};
+  g.modsPage = {g.modsTitle, g.modsText, g.modList, g.modDetail, g.modZip, g.modFolder, g.modWorkshop, g.levelEditor3D, g.levelEditor, g.modToggle,
+                g.modLists, g.modUp, g.modDown, g.modRemove, g.modsNote};
   g.makeParent = nullptr;  // the button row
   g.rule2 = Make(L"STATIC", L"", SS_ETCHEDHORZ);
   g.status = Text(L"");
@@ -1477,9 +1512,13 @@ int Layout() {
           if (s.Shown() != L"pad" || !s.control) continue;
           int lh = Measure(s.title, g.body, tlw);
           put(s.title, tx, ty + std::max(0, (rowH - lh) / 2), tlw, lh);
-          put(s.control, tx + tlw + S(8), ty, tbw, rowH);
-          int vh = Measure(s.valueText, g.body, tvw);
-          put(s.valueText, tx + tlw + S(8) + tbw + S(6), ty + std::max(0, (rowH - vh) / 2), tvw, vh);
+          if (s.slider) {
+            put(s.control, tx + tlw + S(8), ty, tbw, rowH);
+            int vh = Measure(s.valueText, g.body, tvw);
+            put(s.valueText, tx + tlw + S(8) + tbw + S(6), ty + std::max(0, (rowH - vh) / 2), tvw, vh);
+          } else {
+            put(s.control, tx + tlw + S(8), ty, tColW - tlw - S(8), rowH + S(200));  // the height includes the list
+          }
           ty += std::max(rowH, lh) + S(4);
         }
       }
@@ -1487,27 +1526,41 @@ int Layout() {
     bottom = ly2;
   } else if (g.page == Page::Advanced) {
     // M32: the troubleshooting settings and the folder, in one column.
-    int full = width - 2 * margin, ay = top;
-    int ah = Measure(g.advancedTitle, g.bold, full);
-    put(g.advancedTitle, margin, ay, full, ah);
+    // G6-P273: where the page would scroll, the two buttons stand at the right of these lines, not in a row at the end.
+    int full = width - 2 * margin, ay = top, words = g.tight ? full - S(434) : full;
+    if (g.tight) {
+      put(g.folderButton, margin + words + S(6), top, S(240), S(30));
+      put(g.savesButton, margin + words + S(254), top, S(180), S(30));
+      put(g.slowerButton, margin + words + S(6), top + S(34), S(240), S(30));
+      put(g.settingsFileButton, margin + words + S(254), top + S(34), S(180), S(30));
+    }
+    int ah = Measure(g.advancedTitle, g.bold, words);
+    put(g.advancedTitle, margin, ay, words, ah);
     ay += ah + S(4);
-    int atx = Measure(g.advancedText, g.body, full);
-    put(g.advancedText, margin, ay, full, atx);
-    ay += atx + S(14);
+    int atx = Measure(g.advancedText, g.body, words);
+    put(g.advancedText, margin, ay, words, atx);
+    ay += atx + (g.tight ? S(6) : S(14));
+    if (g.tight) ay = std::max(ay, top + S(68));  // below the buttons
     for (const auto& gr : g.model.groups) {
       if (gr.first != L"advanced") continue;
       HWND ht = g.groupTitle[gr.first];
       int gh = Measure(ht, g.bold, col);
       put(ht, margin, ay, col, gh);
       ay += gh + S(8);
+      int boxBefore = -1;  // the row of a check box that still has room at its right
       for (auto& s : g.model.settings) {
         if (s.group != gr.first) continue;
-        if (s.Toggle()) {  // (none today: the troubleshooting group holds preferences only)
+        if (s.Toggle()) {
           int ch2 = std::max(Measure(s.control, g.body, col - S(22)), rowH - S(4));
-          put(s.control, margin, ay, col, ch2);
-          ay += ch2 + S(10);
+          // G6-P273: where the page would scroll, the second of two check boxes in a row stands beside the first.
+          const bool beside = g.tight && boxBefore >= 0;
+          put(s.control, beside ? margin + col + gap : margin, beside ? boxBefore : ay, beside ? full - col - gap : col, ch2);
+          const int row = beside ? boxBefore : ay;
+          boxBefore = beside ? -1 : ay;
+          ay = std::max(ay, row + ch2 + S(10));
           continue;
         }
+        boxBefore = -1;
         int lw2 = S(150), lh2 = Measure(s.title, g.body, lw2);
         put(s.title, margin, ay + std::max(0, (rowH - lh2) / 2), lw2, lh2);
         if (s.slider) {  // D-108: label, bar, value ("30%") in one row
@@ -1518,13 +1571,26 @@ int Layout() {
         } else {
           put(s.control, margin + lw2 + S(8), ay, col - lw2 - S(8), rowH + S(200));
         }
+        // G6-P263: where the page would scroll (1080p at 150 %), the explanation stands beside its setting, not under it.
+        if (s.helpText && g.tight) {
+          const int hw = full - col - gap, hh3 = Measure(s.helpText, g.body, hw), h = std::max({rowH, lh2, hh3});
+          put(s.helpText, margin + col + gap, ay + std::max(0, (rowH - hh3) / 2), hw, hh3);
+          ay += h + S(3);  // G6-P269: two more rows still fit
+          continue;
+        }
         ay += std::max(rowH, lh2) + S(4);
         if (s.helpText) { int hh3 = Measure(s.helpText, g.body, full); put(s.helpText, margin, ay, full, hh3); ay += hh3; }
         ay += S(10);
       }
     }
-    put(g.folderButton, margin, ay + S(6), S(240), S(30));
-    bottom = ay + S(36);
+    if (!g.tight) {
+      put(g.folderButton, margin, ay + S(6), S(240), S(30));
+      put(g.savesButton, margin + S(248), ay + S(6), S(180), S(30));
+      put(g.settingsFileButton, margin + S(436), ay + S(6), S(180), S(30));
+      put(g.slowerButton, margin, ay + S(42), S(240), S(30));
+      ay += S(72);
+    }
+    bottom = ay;
   } else if (g.page == Page::Mods) {
     // M33: title, text, the list with its buttons on the right, the selected mod's details, the note.
     int full = width - 2 * margin, my = top;
@@ -1534,8 +1600,10 @@ int Layout() {
     int mt = Measure(g.modsText, g.body, full);
     put(g.modsText, margin, my, full, mt);
     my += mt + S(12);
-    const int bw2 = ButtonColumnWidth({g.modZip, g.modFolder, g.levelEditor3D, g.levelEditor,
-                                       g.modToggle, g.modUp, g.modDown, g.modRemove}, S(150));
+    const int zipW = ButtonColumnWidth({g.modZip}, S(60)), folderW = ButtonColumnWidth({g.modFolder}, S(60));
+    const int toggleW = ButtonColumnWidth({g.modToggle}, S(60)), listsW = ButtonColumnWidth({g.modLists}, S(60));
+    const int bw2 = std::max({zipW + S(6) + folderW, toggleW + S(6) + listsW, ButtonColumnWidth({g.modWorkshop, g.levelEditor3D, g.levelEditor,
+                                                                       g.modToggle, g.modUp, g.modDown, g.modRemove}, S(150))});
     const int listW = full - bw2 - S(12), listH = S(190);
     put(g.modList, margin, my, listW, listH);
     {  // M43: a list line longer than the list scrolls sideways instead of being cut off (widths at this DPI)
@@ -1555,12 +1623,18 @@ int Layout() {
     int by = my;
     // G6-P36 (D-292): the Level editor button (G6-P31) made this column the page's tallest part; all seven buttons
     // now share one size and the details box shows five lines, so the page fits 1920 x 1032 at 144 DPI (M43, D-120).
-    for (HWND b : {g.modZip, g.modFolder, g.levelEditor3D, g.levelEditor}) { put(b, margin + listW + S(12), by, bw2, S(28)); by += S(32); }
+    // G6-P262 (D-489): the two ways to install share a row, so the Mod Workshop's button makes the column no taller.
+    const int zipAll = zipW + (bw2 - S(6) - zipW - folderW) / 2;
+    put(g.modZip, margin + listW + S(12), by, zipAll, S(28));
+    put(g.modFolder, margin + listW + S(12) + zipAll + S(6), by, bw2 - zipAll - S(6), S(28)); by += S(32);
+    for (HWND b : {g.modWorkshop, g.levelEditor3D, g.levelEditor}) { put(b, margin + listW + S(12), by, bw2, S(28)); by += S(32); }
     by += S(8);
     // G6-P50 (D-304): the eighth button (G6-P39) made this column the tallest part again; Up and Down share one row
     // (half width each, same order), so the column is back to the seven rows that fit 1920 x 1032 at 144 DPI.
     const int bx = margin + listW + S(12), half = (bw2 - S(6)) / 2;
-    put(g.modToggle, bx, by, bw2, S(28)); by += S(32);
+    const int toggleAll = toggleW + (bw2 - S(6) - toggleW - listsW) / 2;  // G6-P282: no row more
+    put(g.modToggle, bx, by, toggleAll, S(28));
+    put(g.modLists, bx + toggleAll + S(6), by, bw2 - toggleAll - S(6), S(28)); by += S(32);
     put(g.modUp, bx, by, half, S(28));
     put(g.modDown, bx + bw2 - half, by, half, S(28)); by += S(32);
     put(g.modRemove, bx, by, bw2, S(28)); by += S(32);
@@ -1582,19 +1656,38 @@ int Layout() {
     int pl = Measure(g.correctionsProfile, g.body, full);
     put(g.correctionsProfile, margin, cy, full, pl);
     cy += pl + S(8);
+    // G6-P235: with the lists for the picture the page no longer fits 1080p at 150 %. Only where it would scroll, the
+    // corrections stand in two columns, in the same order: down the left one, then down the right one.
+    const int fw = g.tight ? col : full, first = cy;
+    auto entry = [&](auto& s, int x, int y0, bool show) -> int {
+      int h = std::max(Measure(s.control, g.body, fw - S(22)), rowH - S(6));
+      if (s.title) {  // a correction with several values: its name, then the list, in line with the check boxes
+        const int lw = std::min(fw / 2, S(230)), lh = Measure(s.title, g.body, lw);
+        h = std::max(rowH, lh);
+        if (show) {
+          put(s.title, x + S(22), y0 + std::max(0, (rowH - lh) / 2), lw, lh);
+          put(s.control, x + S(22) + lw + S(8), y0, std::min(S(220), fw - lw - S(30)), rowH + S(200));  // with the list
+        }
+      } else if (show) {
+        put(s.control, x, y0, fw, h);
+      }
+      if (s.helpText) {
+        const int hh2 = Measure(s.helpText, g.body, fw - S(22));
+        if (show) put(s.helpText, x + S(22), y0 + h, fw - S(22), hh2);
+        h += hh2;
+      }
+      return h + S(g.tight ? 2 : 1);  // D-221, D-363, D-447: tighter, so eleven corrections still fit at 150 % on a 1080p screen (D-161)
+    };
+    int total = 0, x = margin;
+    bottom = first;
+    for (auto& s : g.model.settings) if (s.Shown() == L"corrections") total += entry(s, 0, 0, false);
     for (auto& s : g.model.settings) {
       if (s.Shown() != L"corrections") continue;
-      int ch = std::max(Measure(s.control, g.body, full - S(22)), rowH - S(6));
-      put(s.control, margin, cy, full, ch);
-      cy += ch;
-      if (s.helpText) {
-        int hh2 = Measure(s.helpText, g.body, full - S(22));
-        put(s.helpText, margin + S(22), cy, full - S(22), hh2);
-        cy += hh2;
-      }
-      cy += S(1);  // D-221, D-363, D-447: tighter, so eleven corrections still fit at 150 % on a 1080p screen (D-161)
+      const int h = entry(s, x, 0, false);
+      if (g.tight && x == margin && cy - first + h / 2 > total / 2) { x += col + gap; cy = first; }
+      cy += entry(s, x, cy, true);
+      bottom = std::max(bottom, cy);
     }
-    bottom = cy;
   } else {
     // Left column: the profile (D-161: the corrections it sets are on their own page).
     int x = margin, ly = top, hh = Measure(g.groupTitle[L"profile"], g.bold, col);
@@ -1618,9 +1711,9 @@ int Layout() {
       put(setting.helpText, x, ly, col, h); ly += h + S(6);
       for (HWND h : promptRadios) { put(h, x, ly, col, rowH); ly += rowH; }
     }
-    for (int pass = 0; pass < 3; ++pass)  // the score HUD key, the value, its check box (as they were made)
+    for (int pass = 0; pass < 4; ++pass)  // the score HUD key, a drop-down, the value, its check box (as they were made)
     for (auto& s : g.model.settings)
-      if (s.Shown() == L"left_column" && s.control && (s.Toggle() ? (s.Moved() ? 0 : 2) : 1) == pass) {
+      if (s.Shown() == L"left_column" && s.control && s.LeftPlace() == pass) {
       if (s.valueSlider) {  // G6-P199 (D-421): label, bar, entry box, unit in one row, as the mouse sensitivity's
         ly += S(6);
         int lw = S(150), lh = Measure(s.title, g.body, lw);
@@ -1641,7 +1734,7 @@ int Layout() {
         ly += std::max(rowH, lh);
         continue;
       }
-      ly += pass == 2 ? S(2) : S(12);  // G6-P49 (D-303); G6-P199: the value's check box sits close under it
+      ly += pass == 3 ? S(2) : S(12);  // G6-P49 (D-303); G6-P199: the value's check box sits close under it
       int ch = std::max(Measure(s.control, g.body, col - S(22)), rowH - S(8));
       put(s.control, x, ly, col, ch);
       ly += ch;
@@ -1660,11 +1753,11 @@ int Layout() {
       int& cy = left ? ly : ry;
       int cx = left ? x : rx;
       if (left) cy += S(4);
-      else if (cy != top) cy += S(12);
+      else if (cy != top) cy += S(g.tight ? 6 : 12);
       HWND ht = g.groupTitle[gr.first];
       int gh = Measure(ht, g.bold, col);
       put(ht, cx, cy, col, gh);
-      cy += gh + S(8);
+      cy += gh + S(g.tight ? 5 : 8);
       for (auto& s : g.model.settings) {
         if (s.Shown() != gr.first || s.Prompts()) continue;
         if (s.Toggle()) {
@@ -1691,13 +1784,13 @@ int Layout() {
           } else {
             put(s.control, cx + lw + S(8), cy, col - lw - S(8), rowH + S(200));  // the height includes the list
           }
-          cy += std::max(rowH, lh) + S(2);
+          cy += std::max(rowH, lh) + S(g.tight ? 1 : 2);
           if (s.helpText) {
             int hh2 = Measure(s.helpText, g.body, col);
             put(s.helpText, cx, cy, col, hh2);
-            cy += hh2 + S(5);
+            cy += hh2 + S(g.tight ? 2 : 5);
           } else {
-            cy += S(2);
+            cy += S(g.tight ? 0 : 2);
           }
         }
       }
@@ -1795,6 +1888,7 @@ void CentreAnchor() {
 // the window (g.userHeight) is kept as the most it may take; only the page scrolls (Layout keeps the button row in view).
 void Fit(bool recentre = false) {
   g.fitting = true;
+  g.tight = false;
   g.contentHeight = Layout();
   RECT want{0, 0, S(kWidth), g.contentHeight};
   DWORD style = (DWORD)GetWindowLongPtrW(g.hwnd, GWL_STYLE) & ~WS_VSCROLL;
@@ -1806,6 +1900,12 @@ void Fit(bool recentre = false) {
   int maxH = wa.bottom - wa.top;
   if (g.userHeight > 0) maxH = std::min(maxH, g.userHeight);
   int w = frame.right - frame.left, h = frame.bottom - frame.top;
+  if ((h > wa.bottom - wa.top || g.contentHeight > S(670)) && (g.page == Page::Settings || g.page == Page::Corrections || g.page == Page::Advanced)) {
+    g.tight = true;
+    const int content = Layout();
+    h += content - g.contentHeight;
+    g.contentHeight = content;
+  }
   g.naturalHeight = h;
   // A UI test takes the same path (M43 follow-up, D-082): the M33 exception that kept the whole page in test mode
   // left a page taller than a real 1032 px work area outside it; the dump checks the layout against the whole page.
@@ -2635,6 +2735,8 @@ void UpdateBanner() {
     banner += L"\n" + T(L"The game couldn't be started.");
   else if (m.lastFailed)
     banner += L"\n" + F(L"The last session ended unexpectedly. Logs and support_report.txt: sessions\\{session}", {{L"session", m.lastStamp}});
+  if (m.safeGraphics)  // G6-P281 (D-510)
+    banner += L"\n" + T(L"The game failed twice with your graphics settings. It starts with basic graphics until you change them.");
   if (m.keyboardState == L"invalid")
     banner += L"\n" + T(L"Saved keys could not be used. Save replaces them and keeps a backup.");
   if (m.padState == L"invalid")
@@ -2691,6 +2793,7 @@ void ChooseProfile(int i) {
   if (i == g.profile) return;
   if (g.profile == 2) { for (auto& s : g.model.settings) if (s.scope == L"preset") g.customValues[s.key] = g.chosen[s.key]; }
   else g.shownFixed = g.profile;
+  const std::wstring before = g.profile == 2 ? g.customBase : std::wstring(PresetKey(g.profile));
   g.profile = i;
   if (i == 2 && !g.haveCustom) {
     // Custom starts from what the previous profile showed: nothing changes until the person changes it.
@@ -2698,9 +2801,55 @@ void ChooseProfile(int i) {
     for (auto& s : g.model.settings) if (s.scope == L"preset") g.customValues[s.key] = s.Column(g.customBase);
     g.haveCustom = true;
   }
-  for (auto& s : g.model.settings)
+  const std::wstring after = i == 2 ? g.customBase : std::wstring(PresetKey(i));
+  for (auto& s : g.model.settings) {
+    // D-549: a preference whose default differs between the profiles (gameplay subtitles) moves with them, unless the
+    // person chose something else than the profile's own value.
+    if (s.scope == L"preference" && g.chosen[s.key] == s.Column(before)) g.chosen[s.key] = s.Column(after);
     if (s.scope == L"preset") g.chosen[s.key] = i == 2 ? g.customValues[s.key] : s.Column(PresetKey(i));
+  }
   Changed();
+}
+
+// G6-P284 (D-513): the choices that cost a weak graphics card the most, at their lightest, in one step. Preferences only:
+// the profile and its corrections stay. Saved by Save, like any other choice.
+void ForSlowerComputer() {
+  std::wstring list;
+  for (const auto& [key, value] : g.model.slower)
+    for (const Setting& s : g.model.settings)
+      if (s.key == key)
+        for (const Value& v : s.values)
+          if (v.value == value) list += L"- " + T(s.label) + L": " + T(v.label) + L"\n";
+  if (Ask(T(L"These options will be chosen:") + L"\n\n" + list + L"\n" +
+              T(L"Nothing else changes, and nothing is kept until you press Save."),
+          MB_OKCANCEL | MB_ICONQUESTION, IDOK) != IDOK) return;
+  for (const auto& [key, value] : g.model.slower)
+    if (g.chosen.count(key)) g.chosen[key] = value;
+  Changed();
+}
+
+// What the engine has just written becomes what the window shows.
+void TakeSaved() {
+  std::wstring error;
+  Model fresh;
+  if (LoadModel(g.paths, fresh, error)) {
+    g.model.settingsState = fresh.settingsState;
+    g.model.revision = fresh.revision;
+    g.model.preset = fresh.preset;
+    g.model.base = fresh.base;
+    g.model.running = fresh.running;
+    for (size_t i = 0; i < g.model.settings.size() && i < fresh.settings.size(); ++i)
+      g.model.settings[i].current = fresh.settings[i].current;
+    g.model.keyboardState = fresh.keyboardState;
+    g.model.keyboardLayout = fresh.keyboardLayout;
+    g.model.keyboardWarning = fresh.keyboardWarning;
+    for (size_t i = 0; i < g.model.keyInputs.size() && i < fresh.keyInputs.size(); ++i)
+      g.model.keyInputs[i].saved = fresh.keyInputs[i].saved;
+    g.model.padState = fresh.padState;
+    g.model.padWarning = fresh.padWarning;
+    g.model.padSaved = fresh.padSaved;
+    Populate();
+  }
 }
 
 bool Save() {
@@ -2732,26 +2881,7 @@ bool Save() {
     SetStatus(T(L"Not saved: ") + msg, true);
     return false;
   }
-  std::wstring error;
-  Model fresh;
-  if (LoadModel(g.paths, fresh, error)) {
-    g.model.settingsState = fresh.settingsState;
-    g.model.revision = fresh.revision;
-    g.model.preset = fresh.preset;
-    g.model.base = fresh.base;
-    g.model.running = fresh.running;
-    for (size_t i = 0; i < g.model.settings.size() && i < fresh.settings.size(); ++i)
-      g.model.settings[i].current = fresh.settings[i].current;
-    g.model.keyboardState = fresh.keyboardState;
-    g.model.keyboardLayout = fresh.keyboardLayout;
-    g.model.keyboardWarning = fresh.keyboardWarning;
-    for (size_t i = 0; i < g.model.keyInputs.size() && i < fresh.keyInputs.size(); ++i)
-      g.model.keyInputs[i].saved = fresh.keyInputs[i].saved;
-    g.model.padState = fresh.padState;
-    g.model.padWarning = fresh.padWarning;
-    g.model.padSaved = fresh.padSaved;
-    Populate();
-  }
+  TakeSaved();
   SetStatus(T(L"Saved. The settings apply the next time the game starts."));
   return true;
 }
@@ -2803,6 +2933,18 @@ std::wstring ModState(const ModRow& m) {
   return T(L"Not applied: ") + ModError(m.code);
 }
 
+// Parts separated by " | ", one line each.
+std::wstring Lines(const std::wstring& n) {
+  std::wstring t;
+  for (size_t at = 0; !n.empty();) {
+    size_t bar = n.find(L" | ", at);
+    t += L"\r\n  " + n.substr(at, bar == std::wstring::npos ? std::wstring::npos : bar - at);
+    if (bar == std::wstring::npos) break;
+    at = bar + 3;
+  }
+  return t;
+}
+
 int SelectedMod() {
   int i = (int)SendMessageW(g.modList, LB_GETCURSEL, 0, 0);
   return i >= 0 && i < (int)g.mods.size() ? i : -1;
@@ -2826,14 +2968,10 @@ void ShowModDetail() {
     if (m.gameplay) t += L"\r\n" + GameplayWarning();
     if (m.hires > 0) {  // G6-P203 (D-429)
       t += L"\r\n" + F(L"Larger textures: {count}", {{L"count", std::to_wstring(m.hires)}});
-      std::wstring n = m.hiresNotes;
-      for (size_t at = 0; !n.empty();) {
-        size_t bar = n.find(L" | ", at);
-        t += L"\r\n  " + n.substr(at, bar == std::wstring::npos ? std::wstring::npos : bar - at);
-        if (bar == std::wstring::npos) break;
-        at = bar + 3;
-      }
+      t += Lines(m.hiresNotes);
     }
+    if (m.state == L"active" && !m.covered.empty())  // G6-P254
+      t += L"\r\n" + F(L"Covered by a mod above it: {count}", {{L"count", std::to_wstring(m.shadowed)}}) + Lines(m.covered);
   }
   SetText(g.modDetail, t);
   SendMessageW(g.modDetail, EM_SETSEL, 0, 0);
@@ -2883,6 +3021,43 @@ void ModAction(const std::vector<std::wstring>& args, const std::wstring& select
   Note(std::wstring(L"mod action ") + args[0] + (ok ? L": ok" : L": refused " + message));
 }
 
+// G6-P282 (D-511): which mods are on, and their order, kept in four places to come back to.
+void KeepModList(const std::wstring& number) {
+  ModAction({L"set", L"save", number}, L"", F(L"These mods are kept as list {number}.", {{L"number", number}}));
+}
+void UseModList(const std::wstring& number) {
+  ModAction({L"set", L"use", number}, L"", F(L"List {number} is in use.", {{L"number", number}}));
+}
+void ModListMenu() {
+  std::vector<ModList> lists;
+  std::wstring message;
+  if (!RunMods(g.paths, {L"set"}, nullptr, message, &lists)) SetStatus(message, true);  // keeping a list makes the file anew
+  auto shortened = [](const ModList& l) {
+    std::wstring t = l.on.empty() ? T(L"all mods off") : l.on.size() > 70 ? l.on.substr(0, 67) + L"..." : l.on, e;
+    for (wchar_t c : t) { e += c; if (c == L'&') e += c; }
+    if (l.missing) e += F(L" ({count} no longer installed)", {{L"count", std::to_wstring(l.missing)}});
+    return e;
+  };
+  HMENU menu = CreatePopupMenu(), keep = CreatePopupMenu();
+  for (int n = 1; n <= 4; ++n) {
+    std::wstring number = std::to_wstring(n), now;
+    for (const auto& l : lists) if (l.number == number) {
+      now = shortened(l);
+      AppendMenuW(menu, MF_STRING | (l.current ? MF_CHECKED : 0), n, F(L"Use list &{number}: {mods}", {{L"number", number}, {L"mods", now}}).c_str());
+    }
+    AppendMenuW(keep, MF_STRING, 10 + n, (now.empty() ? F(L"List &{number}", {{L"number", number}})
+                                          : F(L"List &{number}, instead of: {mods}", {{L"number", number}, {L"mods", now}})).c_str());
+  }
+  if (GetMenuItemCount(menu)) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_POPUP | (g.mods.empty() ? MF_GRAYED : 0), (UINT_PTR)keep, T(L"&Keep the present mods and their order as").c_str());
+  RECT r;
+  GetWindowRect(g.modLists, &r);
+  const int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, r.left, r.bottom, 0, g.hwnd, nullptr);
+  DestroyMenu(menu);
+  if (choice > 10) KeepModList(std::to_wstring(choice - 10));
+  else if (choice) UseModList(std::to_wstring(choice));
+}
+
 void ImportMod(const std::wstring& source) {
   if (source.empty()) return;
   SetStatus(T(L"Checking the mod..."));
@@ -2913,6 +3088,57 @@ std::wstring PickZip() {
   if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) ofn.lpstrInitialDir = extras.c_str();
   ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
   return GetOpenFileNameW(&ofn) ? std::wstring(file) : std::wstring();
+}
+
+// G6-P276 (D-505): the saved settings as a file, to keep or to take to another installation. The engine reads and
+// checks a file; what this version does not know is named, the rest is taken, the present settings are kept beside it.
+std::wstring PickSettingsFile(bool save) {
+  wchar_t file[MAX_PATH * 2] = L"";
+  if (save) wcscpy_s(file, L"Rayman 3 HD settings.json");
+  OPENFILENAMEW ofn{sizeof ofn};
+  ofn.hwndOwner = g.hwnd;
+  std::wstring filter = T(L"Settings file (*.json)") + std::wstring(L"\0*.json\0", 8);
+  ofn.lpstrFilter = filter.c_str();
+  ofn.lpstrFile = file;
+  ofn.nMaxFile = (DWORD)std::size(file);
+  ofn.lpstrDefExt = L"json";
+  std::wstring dialogTitle = save ? T(L"Save my settings to a file") : T(L"Use settings from a file");
+  ofn.lpstrTitle = dialogTitle.c_str();
+  ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT | (save ? OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY : OFN_FILEMUSTEXIST);
+  return (save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn)) ? std::wstring(file) : std::wstring();
+}
+
+void SettingsFile(bool save, const std::wstring& file) {
+  if (file.empty()) return;
+  if (save && g.dirty && !Save()) return;  // the file holds what the window shows
+  if (!save && Ask(T(L"Use the settings in this file? Your present settings are kept as settings.json.before-import in the installation folder."),
+                   MB_OKCANCEL | MB_ICONQUESTION, IDOK) != IDOK) return;
+  wchar_t dir[MAX_PATH], result[MAX_PATH];
+  GetTempPathW(MAX_PATH, dir);
+  GetTempFileNameW(dir, L"r3h", 0, result);
+  std::vector<std::wstring> a = EngineArgs(g.paths, save ? L"export-settings" : L"import-settings");
+  a.insert(a.end(), {L"--file", file, L"--result-file", result});
+  if (!save && !g.model.revision.empty()) a.insert(a.end(), {L"--expect-revision", g.model.revision});
+  std::string out;
+  DWORD code = 1;
+  const bool ran = RunCapture(g.paths.python, a, out, code);
+  std::wstring text = Widen(ReadFileBytes(result)), why, left;
+  DeleteFileW(result);
+  for (const auto& line : Split(text, L'\n')) {
+    if (line.rfind(L"CODE=", 0) == 0) why = Trim(line.substr(5));
+    if (line.rfind(L"LEFT_OUT=", 0) == 0) left = Trim(line.substr(9));
+  }
+  if (!ran || code != 0) {
+    SetStatus(why == L"STALE" ? T(L"The settings were changed elsewhere (for example in the game) after this window opened. Close Settings and open it again.")
+              : why == L"SETTINGS_NEWER" ? T(L"This file was written by a newer version of the game's port. Update first.")
+              : save ? T(L"The settings file could not be written. Choose another name or folder.")
+                     : T(L"This is not a settings file of Rayman 3 HD Recompiled. Nothing was changed."), true);
+    return;
+  }
+  if (!save) TakeSaved();
+  SetStatus(save ? T(L"Your settings were saved to the file.")
+            : left.empty() ? T(L"The settings of the file are used from the next start of the game.")
+                           : F(L"The settings of the file are used. Left out, unknown to this version: {names}", {{L"names", left}}));
 }
 
 std::wstring PickFolder() {
@@ -2953,6 +3179,14 @@ void OnModsCommand(int id, int code) {
                    : T(L"The level editor could not start: ") + detail, !ok);
       break;
     }
+    case kIdModWorkshop: {  // G6-P262 (D-489); a dry run in test mode
+      std::wstring detail;
+      bool ok = StartLevelEditor(g.paths, g.testMode, detail, false, true);
+      if (g.testMode) Note(std::wstring(L"mod workshop: ") + (ok ? L"dry run " : L"failed ") + detail);
+      SetStatus(ok ? T(L"The Mod Workshop is opening in its own window. \"Use in the game\" there puts your mod into this list.")
+                   : T(L"The Mod Workshop could not start: ") + detail, !ok);
+      break;
+    }
     case kIdLevelEditor3D: {  // G6-P39 (D-295); a dry run in test mode
       std::wstring detail;
       bool ok = StartLevelEditor(g.paths, g.testMode, detail, true);
@@ -2966,6 +3200,7 @@ void OnModsCommand(int id, int code) {
       ModAction({g.mods[i].enabled ? L"disable" : L"enable", sel}, sel,
                 F(g.mods[i].enabled ? T(L"{mod} is now off.") : T(L"{mod} is now on."), {{L"mod", g.mods[i].name}}));
       break;
+    case kIdModLists: if (!g.testMode) ModListMenu(); break;  // the test script calls KeepModList and UseModList
     case kIdModUp:
     case kIdModDown:
       if (i < 0) break;
@@ -3032,7 +3267,7 @@ bool ChangeLanguage(const std::wstring& language) {
 }
 
 void OnCommand(int id, int code) {
-  if ((id >= kIdModList && id <= kIdModRemove) || id == kIdLevelEditor || id == kIdLevelEditor3D) { OnModsCommand(id, code); return; }
+  if ((id >= kIdModList && id <= kIdModRemove) || id == kIdLevelEditor || id == kIdLevelEditor3D || id == kIdModWorkshop || id == kIdModLists) { OnModsCommand(id, code); return; }
   if (id >= kIdPrompt && id < kIdPrompt + (int)promptRadios.size() && code == BN_CLICKED) {
     for (const auto& setting : g.model.settings) if (setting.Prompts())
       g.chosen[setting.key] = setting.values[id - kIdPrompt].value;
@@ -3138,6 +3373,26 @@ void OnCommand(int id, int code) {
         PadChanged(T(L"Controller defaults restored."));
       }
       break;
+    case kIdEarlierSaves: {  // G6-P270 (D-497); a dry run in test mode
+      std::wstring detail;
+      bool ok = StartLevelEditor(g.paths, g.testMode, detail, false, false, true);
+      if (g.testMode) Note(std::wstring(L"earlier saves: ") + (ok ? L"dry run " : L"failed ") + detail);
+      SetStatus(ok ? T(L"Earlier Saves is opening in its own window.") : T(L"Earlier Saves could not start: ") + detail, !ok);
+      break;
+    }
+    case kIdSlower: ForSlowerComputer(); break;
+    case kIdSettingsFile: {  // G6-P276; the test script calls SettingsFile itself
+      if (g.testMode) break;
+      HMENU menu = CreatePopupMenu();
+      AppendMenuW(menu, MF_STRING, 1, T(L"&Save my settings to a file...").c_str());
+      AppendMenuW(menu, MF_STRING, 2, T(L"&Use settings from a file...").c_str());
+      RECT r;
+      GetWindowRect(g.settingsFileButton, &r);
+      const int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, r.left, r.bottom, 0, g.hwnd, nullptr);
+      DestroyMenu(menu);
+      if (choice) SettingsFile(choice == 1, PickSettingsFile(choice == 1));
+      break;
+    }
     case kIdFolder:
       if (g.testMode) Note(L"folder: not opened in test mode");
       else ShellExecuteW(g.hwnd, L"open", g.model.home.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -3460,7 +3715,7 @@ std::wstring StateDump() {
   for (const auto& st : g.model.settings)
     s += L"setting." + st.key + L"=" + g.chosen[st.key] + L" enabled=" + std::to_wstring(IsWindowEnabled(st.control) != 0) + L"\n";
   for (const auto& st : g.model.settings) {  // G6-P199 (D-421): a drop-down as it shows: offered range and selection
-    if (st.narrowKey.empty() || st.listed.empty()) continue;
+    if (st.listed.empty() || (st.narrowKey.empty() && !st.OnPadTab())) continue;
     wchar_t shownText[256] = {};
     if (st.valueSlider) {  // the value at the bar's position
       size_t pos = (size_t)SendMessageW(st.control, TBM_GETPOS, 0, 0);
@@ -3792,12 +4047,12 @@ int RunUiTest(HINSTANCE inst, const std::wstring& script, const std::wstring& ou
       }
       if (!found) { g.log.push_back(L"no setting " + a1); ++failures; }
     } else if (cmd == L"click") {
-      HWND b = a1 == L"save" ? g.saveButton : a1 == L"play" ? g.playButton : a1 == L"folder" ? g.folderButton
+      HWND b = a1 == L"save" ? g.saveButton : a1 == L"play" ? g.playButton : a1 == L"folder" ? g.folderButton : a1 == L"earliersaves" ? g.savesButton
              : a1 == L"close" ? g.closeButton : a1 == L"controls" ? g.controlsButton : a1 == L"restore" ? g.restoreKeys
              : a1 == L"restorepad" ? g.padRestore
              : a1 == L"advanced" ? g.advancedButton : a1 == L"settings" ? g.settingsButton : a1 == L"mods" ? g.modsButton
              : a1 == L"modzip" ? g.modZip : a1 == L"modfolder" ? g.modFolder : a1 == L"leveleditor" ? g.levelEditor
-             : a1 == L"leveleditor3d" ? g.levelEditor3D
+             : a1 == L"leveleditor3d" ? g.levelEditor3D : a1 == L"modworkshop" ? g.modWorkshop : a1 == L"slower" ? g.slowerButton
              : nullptr;
       if (!b) { g.log.push_back(L"no button " + a1); ++failures; }
       else if (!IsWindowEnabled(b)) g.log.push_back(L"button disabled: " + a1);
@@ -3937,6 +4192,11 @@ int RunUiTest(HINSTANCE inst, const std::wstring& script, const std::wstring& ou
           SendMessageW(g.modList, LB_SETCURSEL, found, 0);
           SendMessageW(g.hwnd, WM_COMMAND, MAKEWPARAM(kIdModList, LBN_SELCHANGE), (LPARAM)g.modList);
         }
+      } else if (a1 == L"keep" || a1 == L"use") {  // G6-P282: mod keep N | mod use N
+        a1 == L"keep" ? KeepModList(a2) : UseModList(a2);
+      } else if (a1 == L"settingsfile") {  // G6-P276: settingsfile save|use PATH
+        const bool save = line.find(L" save ") != std::wstring::npos;
+        SettingsFile(save, FullPath(Trim(line.substr(line.find(save ? L" save " : L" use ") + (save ? 6 : 5)))));
       } else if (a1 == L"import") {
         ImportMod(FullPath(Trim(line.substr(line.find(L"import") + 6))));
       } else {
@@ -4034,7 +4294,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   p.home = Parent(appDir);
   p.python = appDir + L"\\python\\python.exe";
   p.tools = appDir + L"\\tools";
-  bool play = false, dryRun = false, noUi = false, editor = false, editor3d = false;
+  bool play = false, dryRun = false, noUi = false, editor = false, editor3d = false, workshop = false, saves = false;
   std::wstring uiScript, outDir;
   for (int i = 1; i < argc; ++i)  // the test modes never show a message box, whatever else is wrong
     noUi |= wcscmp(argv[i], L"--no-ui") == 0 || wcscmp(argv[i], L"--ui-test") == 0;
@@ -4045,6 +4305,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (a == L"--play") play = true;
     else if (a == L"--level-editor") editor = true;
     else if (a == L"--level-editor-3d") editor = editor3d = true;  // G6-P39 (D-295)
+    else if (a == L"--mod-workshop") editor = workshop = true;  // G6-P262 (D-489)
+    else if (a == L"--earlier-saves") editor = saves = true;  // G6-P270 (D-497)
     else if (a == L"--dry-run") dryRun = true;
     else if (a == L"--no-ui") noUi = true;
     else if (a == L"--home") p.home = next();
@@ -4069,12 +4331,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
   if (editor) {  // G6-P31 (D-287): start the level editor and exit; G6-P39 (D-295): --level-editor-3d the 3D one
     std::wstring detail;
-    bool ok = StartLevelEditor(p, dryRun, detail, editor3d);
-    Report(std::wstring(editor3d ? L"R3HD_LAUNCHER LEVEL_EDITOR_3D " : L"R3HD_LAUNCHER LEVEL_EDITOR ") +
+    bool ok = StartLevelEditor(p, dryRun, detail, editor3d, workshop, saves);
+    Report(std::wstring(saves ? L"R3HD_LAUNCHER EARLIER_SAVES " : workshop ? L"R3HD_LAUNCHER MOD_WORKSHOP " : editor3d ? L"R3HD_LAUNCHER LEVEL_EDITOR_3D " : L"R3HD_LAUNCHER LEVEL_EDITOR ") +
            (ok ? (dryRun ? L"DRY_RUN " : L"STARTED ") : L"FAILED ") + detail);
     if (!ok && !quiet) {
       Model initial; std::wstring error; LoadModel(p, initial, error);
-      MessageBoxW(nullptr, ((editor3d ? T(L"The Experimental 3D Level Viewer could not start: ")
+      MessageBoxW(nullptr, ((saves ? T(L"Earlier Saves could not start: ") : workshop ? T(L"The Mod Workshop could not start: ") : editor3d ? T(L"The Experimental 3D Level Viewer could not start: ")
                                       : T(L"The level editor could not start: ")) + detail).c_str(),
                   L"Rayman 3 HD", MB_ICONERROR);
     }

@@ -1,24 +1,79 @@
-"""Isolated Win32 fake-pipe contract tests. Never contact a real Discord pipe or launch the game."""
-import ctypes as c
-from ctypes import wintypes as w
+"""Isolated contract tests with a stand-in for the Discord client: a named pipe on Windows, a socket elsewhere.
+Never contact a real Discord client or launch the game."""
 import json
+import os
 from pathlib import Path
+import shutil
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-K = c.WinDLL('kernel32', use_last_error=True)
-K.CreateNamedPipeW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.DWORD, w.DWORD, w.DWORD, w.DWORD, c.c_void_p]
-K.CreateNamedPipeW.restype = w.HANDLE
-K.ConnectNamedPipe.argtypes = [w.HANDLE, c.c_void_p]
-K.ReadFile.argtypes = [w.HANDLE, c.c_void_p, w.DWORD, c.POINTER(w.DWORD), c.c_void_p]
-K.WriteFile.argtypes = K.ReadFile.argtypes
-K.CloseHandle.argtypes = [w.HANDLE]
-K.DisconnectNamedPipe.argtypes = [w.HANDLE]
+WINDOWS = os.name == 'nt'
+if WINDOWS:
+    import ctypes as c
+    from ctypes import wintypes as w
+    K = c.WinDLL('kernel32', use_last_error=True)
+    K.CreateNamedPipeW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.DWORD, w.DWORD, w.DWORD, w.DWORD, c.c_void_p]
+    K.CreateNamedPipeW.restype = w.HANDLE
+    K.ConnectNamedPipe.argtypes = [w.HANDLE, c.c_void_p]
+    K.ReadFile.argtypes = [w.HANDLE, c.c_void_p, w.DWORD, c.POINTER(w.DWORD), c.c_void_p]
+    K.WriteFile.argtypes = K.ReadFile.argtypes
+    K.CloseHandle.argtypes = [w.HANDLE]
+    K.DisconnectNamedPipe.argtypes = [w.HANDLE]
+
+
+class Pipe:
+    """One place where the game looks for a client; accept() waits for the game."""
+
+    def __init__(self, name):
+        self.pipe = K.CreateNamedPipeW(name, 3, 0, 1, 65536, 65536, 0, None)
+        assert self.pipe != w.HANDLE(-1).value
+
+    def accept(self):
+        assert K.ConnectNamedPipe(self.pipe, None) or c.get_last_error() == 535
+
+    def read(self, size):
+        b = c.create_string_buffer(size)
+        done = w.DWORD()
+        return b.raw[:done.value] if K.ReadFile(self.pipe, b, size, c.byref(done), None) else b''
+
+    def write(self, data):
+        done = w.DWORD()
+        return bool(K.WriteFile(self.pipe, data, len(data), c.byref(done), None)) and done.value == len(data)
+
+    def close(self):
+        K.DisconnectNamedPipe(self.pipe)
+        K.CloseHandle(self.pipe)
+
+
+class Socket:
+    def __init__(self, name):
+        self.name, self.link = name, None
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(name)
+        self.server.listen(1)
+
+    def accept(self):
+        self.link = self.server.accept()[0]
+
+    def read(self, size):
+        return self.link.recv(size)
+
+    def write(self, data):
+        self.link.sendall(data)
+        return True
+
+    def close(self):
+        self.server.close()
+        os.unlink(self.name)
+        if self.link:
+            self.link.close()
 
 
 def main():
@@ -31,8 +86,9 @@ def main():
     out = ROOT / 'private/work/release_discord/contracts'
     out.mkdir(parents=True, exist_ok=True)
     results = []
+    folder = None if WINDOWS else tempfile.mkdtemp(prefix='r3hd-discord-test-')
     for mode in ('absent', 'normal', 'late', 'restart', 'no_ready', 'oversized', 'malformed', 'refused', 'partial'):
-        prefix = r'\\?\pipe\r3hd-discord-test-' + uuid.uuid4().hex + '-'
+        prefix = (r'\\?\pipe\r3hd-discord-test-' if WINDOWS else folder + '/') + uuid.uuid4().hex + '-'
         seen, errors = [], []
         ready = threading.Event()
 
@@ -42,20 +98,18 @@ def main():
                     ready.set()
                     time.sleep(.18)
                 for connection in range(2 if mode == 'restart' else 1):
-                    pipe = K.CreateNamedPipeW(prefix + '0', 3, 0, 1, 65536, 65536, 0, None)
-                    assert pipe != w.HANDLE(-1).value
+                    pipe = (Pipe if WINDOWS else Socket)(prefix + '0')
                     ready.set()
                     try:
-                        assert K.ConnectNamedPipe(pipe, None) or c.get_last_error() == 535
+                        pipe.accept()
 
                         def read(size):
                             data = b''
                             while len(data) < size:
-                                b = c.create_string_buffer(size - len(data))
-                                done = w.DWORD()
-                                if not K.ReadFile(pipe, b, len(b), c.byref(done), None) or not done.value:
+                                piece = pipe.read(size - len(data))
+                                if not piece:
                                     raise EOFError()
-                                data += b.raw[:done.value]
+                                data += piece
                             return data
 
                         def frame():
@@ -65,9 +119,7 @@ def main():
                         def write(op, payload):
                             data = struct.pack('<II', op, len(payload)) + payload
                             for piece in ([data[:3], data[3:9], data[9:]] if mode == 'partial' else [data]):
-                                done = w.DWORD()
-                                assert K.WriteFile(pipe, piece, len(piece), c.byref(done), None)
-                                assert done.value == len(piece)
+                                assert pipe.write(piece)
 
                         op, data = frame()
                         seen.append(['handshake', json.loads(data)])
@@ -76,9 +128,7 @@ def main():
                             time.sleep(.9)
                             continue
                         if mode == 'oversized':
-                            raw = struct.pack('<II', 1, 65537)
-                            done = w.DWORD()
-                            K.WriteFile(pipe, raw, len(raw), c.byref(done), None)
+                            pipe.write(struct.pack('<II', 1, 65537))
                             continue
                         write(1, b'broken' if mode == 'malformed' else b'{"evt": "READY"}')
                         if mode == 'malformed':
@@ -104,8 +154,7 @@ def main():
                         assert op == 1 and json.loads(data)['args']['activity'] is None
                         seen.append(['clear', True])
                     finally:
-                        K.DisconnectNamedPipe(pipe)
-                        K.CloseHandle(pipe)
+                        pipe.close()
             except Exception as error:
                 errors.append(repr(error))
                 ready.set()
@@ -127,6 +176,8 @@ def main():
             assert len({a['args']['activity']['timestamps']['start'] for a in activities}) == 1
             assert any(k == 'clear' for k, _ in seen)
         results.append({'case': mode, 'pass': True, 'native': json.loads(result.stdout), 'events': seen})
+    if folder:
+        shutil.rmtree(folder)
     (out / 'results.json').write_bytes((json.dumps(results, indent=2) + '\n').encode())
     print(f'DISCORD_CONTRACT PASS {len(results)}/{len(results)} (fake IPC; no real Discord observation)')
 

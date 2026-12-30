@@ -29,6 +29,7 @@ separate pass. Statistics only.
 import argparse
 import gc
 import hashlib
+import importlib.machinery
 import json
 import os
 import random
@@ -46,6 +47,9 @@ ROOT = TOOLS.parent
 CODE = os.environ.get("G6P70_CODE_DIR")
 if CODE:                                          # a mutated copy / another code version is imported first
     sys.path.insert(0, CODE)
+    # first even after r3hd_mods and others put tools/ in front of the path (G6-P256: these copies were not loaded at all)
+    sys.meta_path.insert(0, type("Copies", (), {"find_spec": staticmethod(
+        lambda name, path=None, target=None: importlib.machinery.PathFinder.find_spec(name, [CODE]))}))
 sys.path.insert(1 if CODE else 0, str(TOOLS))
 import r3hd_level_scene as ls  # noqa: E402
 import r3hd_mods as rm  # noqa: E402

@@ -1,0 +1,57 @@
+diff --git a/plume_d3d12.cpp b/plume_d3d12.cpp
+index 803dbdc..99a6c45 100644
+--- a/plume_d3d12.cpp
++++ b/plume_d3d12.cpp
+@@ -45,7 +45,7 @@ extern "C" {
+ 
+ namespace plume {
+     static const uint32_t ShaderDescriptorHeapSize = 65536;
+-    static const uint32_t SamplerDescriptorHeapSize = 1024;
++    static const uint32_t SamplerDescriptorHeapSize = 2048;  // maximum of a shader visible heap
+     static const uint32_t TargetDescriptorHeapSize = 16384;
+ 
+     // Common functions.
+@@ -1418,7 +1418,9 @@ namespace plume {
+         }
+ 
+         for (uint32_t i = 0; i < desc.textureCount; i++) {
+-            textures[i].d3d->Release();
++            if (textures[i].d3d != nullptr) {  // empty after a failed ResizeBuffers (window closing)
++                textures[i].d3d->Release();
++            }
+             textures[i].d3d = nullptr;
+         }
+ 
+@@ -1758,6 +1760,11 @@ namespace plume {
+ 
+         if (readOnly) {
+             dsvDesc.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
++            // The stencil has to be read-only too: a resource in DEPTH_READ with a view that can write the
++            // stencil is a state mismatch in D3D12.
++            if ((dsvDesc.Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT) || (dsvDesc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT)) {
++                dsvDesc.Flags |= D3D12_DSV_FLAG_READ_ONLY_STENCIL;
++            }
+         }
+ 
+         const D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle = device->depthTargetHeapAllocator->getCPUHandleAt(targetAllocatorOffset);
+@@ -1893,7 +1900,7 @@ namespace plume {
+         // It's required to reset the sample positions before the command list ends.
+         resetSamplePositions();
+ 
+-        d3d->Close();
++        lastCloseResult = d3d->Close();
+         open = false;
+         targetFramebuffer = nullptr;
+         targetFramebufferSamplePositionsSet = false;
+diff --git a/plume_d3d12.h b/plume_d3d12.h
+index 4827452..223ed2e 100644
+--- a/plume_d3d12.h
++++ b/plume_d3d12.h
+@@ -166,6 +166,7 @@ namespace plume {
+     };
+ 
+     struct D3D12CommandList : RenderCommandList {
++        HRESULT lastCloseResult = S_OK;  // result of ID3D12GraphicsCommandList::Close
+         ID3D12GraphicsCommandList *d3d = nullptr;
+         ID3D12GraphicsCommandList1 *d3dV1 = nullptr;
+         ID3D12GraphicsCommandList4 *d3dV4 = nullptr;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G6-P208 (D-435): Build the three 3:2 (1.5x) Vulkan SPIR-V shader variants from pinned public Xenia source.
+"""G6-P208 (D-435): Build the 3:2 (1.5x) Vulkan SPIR-V shader variants from pinned public Xenia source; G6-P304: also the 1:2 (0.5x) ones.
 
 Reuses the exact XESL source edits from tools/g6p89_shader_build.py on Xenia 0b2ffa314 (BSD 3-clause)
 and compiles them with the SDK's pinned glslangValidator (`-V -S comp -DSHADING_LANGUAGE_GLSL_XE=1`)
@@ -53,6 +53,27 @@ TARGETS = [
     ("host_depth_store_1xmsaa_scaled32_cs", "host_depth_store_1xmsaa_scaled32.cs.xesl"),
     ("host_depth_store_2xmsaa_scaled32_cs", "host_depth_store_2xmsaa_scaled32.cs.xesl"),
     ("host_depth_store_4xmsaa_scaled32_cs", "host_depth_store_4xmsaa_scaled32.cs.xesl"),
+]
+
+# G6-P304 (D-531): the same six at 1:2 (640x360). Two by two guest units become one host unit instead of three by three; every extent the
+# 3:2 path admits (even edges, resolves of 16 x 8 guest pixels) is whole here too. (file, what 3:2 says, what 1:2 says, how often).
+HALF_TARGETS = [(sym.replace("_scaled32", "_scaled12"), xesl) for sym, xesl in TARGETS]
+HALF_EDITS = [
+    ("texture_address.xesli", "uint2_xe group = uint2_xe(x_subunits, p.y) / 3u;", "uint2_xe group = uint2_xe(x_subunits, p.y);", 1),
+    ("texture_address.xesli", "uint2_xe group_subunit = uint2_xe(x_subunits, p.y) - group * 3u;", "uint2_xe group_subunit = uint2_xe(0u, 0u);", 1),
+    ("texture_address.xesli", "return (group_guest_address >> 2u) * 9u +", "return (group_guest_address >> 2u) +", 1),
+    ("edram.xesli", "uint2_xe tile_size_at_32bpp = uint2_xe(120u, 24u);", "uint2_xe tile_size_at_32bpp = uint2_xe(40u, 8u);", 1),
+    # the half-pixel offset is a quarter of a host pixel: every column and row stays covered
+    ("resolve.xesli", "uint_x2_xe((edram_info & (1u << 29u)) != 0u ? 1u : 0u);", "uint_x2_xe(0u);", 1),
+    ("resolve.xesli", "         3u) >> 1u;", "         1u) >> 1u;", 1),
+    ("resolve.xesli", "((1u << 11u) - 1u)) * 3u) >> 1u;", "((1u << 11u) - 1u)) * 1u) >> 1u;", 1),
+    ("resolve.xesli", "           3u) >> 1u;", "           1u) >> 1u;", 1),
+    ("host_depth_store_scaled32.xesli", "& 0x3FFu) * 12u;", "& 0x3FFu) * 4u;", 1),
+    ("host_depth_store_scaled32.xesli", "XeHostDepthStoreRectUnscaledWidthDiv8(rect_constant) * 12u;",
+     "XeHostDepthStoreRectUnscaledWidthDiv8(rect_constant) * 4u;", 1),
+    ("host_depth_store_scaled32.xesli", "uint2_xe tile_size_at_32bpp = uint2_xe(120u, 24u);", "uint2_xe tile_size_at_32bpp = uint2_xe(40u, 8u);", 1),
+    ("host_depth_store_scaled32.xesli", "return tile_index * (120u * 24u) +", "return tile_index * (40u * 8u) +", 1),
+    ("host_depth_store_scaled32.xesli", "(rt_sample_index.y * 120u + rt_sample_index.x);", "(rt_sample_index.y * 40u + rt_sample_index.x);", 1),
 ]
 
 # G6-P215: Exact 3:2 (1.5x) Vulkan host_depth_store compute shaders (1x/2x/4x MSAA).
@@ -290,6 +311,20 @@ def _prepare_xesl_tree(src_root: Path, work_dir: Path) -> Path:
     return dst_gpu
 
 
+def _halve(gpu_dir: Path) -> None:
+    for rel, old, new, count in HALF_EDITS:
+        p = gpu_dir / rel
+        text = p.read_text(encoding="utf-8")
+        found = sum(line == old for line in text.split("\n")) if old.startswith("     ") else text.count(old)
+        if found != count:
+            raise RuntimeError(f"1:2 edit failed for {rel}: {old!r} found {found} times")
+        if old.startswith("     "):   # a whole line: the shorter one is also the end of the longer one
+            text = "\n".join(new if line == old else line for line in text.split("\n"))
+        else:
+            text = text.replace(old, new)
+        p.write_text(text, encoding="utf-8", newline="\n")
+
+
 def compile_spirv_variants(src_root: Path, glslang: Path) -> dict:
     if not glslang.is_file():
         raise RuntimeError(f"Pinned glslangValidator not found: {glslang}")
@@ -297,7 +332,9 @@ def compile_spirv_variants(src_root: Path, glslang: Path) -> dict:
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         gpu_dir = _prepare_xesl_tree(src_root, tdp)
-        for sym, xesl_name in TARGETS:
+        for sym, xesl_name in TARGETS + HALF_TARGETS:
+            if sym == HALF_TARGETS[0][0]:
+                _halve(gpu_dir)
             # Xenia's xb buildshaders prepends GLSL 460 + GL_GOOGLE_include_directive for Vulkan SPIR-V.
             wrapper = gpu_dir / f"{sym}_vk_wrap.comp"
             wrapper.write_text(
@@ -332,7 +369,7 @@ def compile_spirv_variants(src_root: Path, glslang: Path) -> dict:
                 raise RuntimeError(f"Invalid SPIR-V magic/size for {sym}: len={len(raw)} magic={raw[:4]!r}")
             words = [int.from_bytes(raw[i : i + 4], "little") for i in range(0, len(raw), 4)]
             lines = [
-                f"// G6-P208 (D-435): 3:2 (1.5x) Vulkan SPIR-V shader built from pinned Xenia 0b2ffa314.",
+                f"// G6-P208 (D-435): {'3:2 (1.5x)' if 'scaled32' in sym else '1:2 (0.5x, G6-P304)'} Vulkan SPIR-V shader built from pinned Xenia 0b2ffa314.",
                 f"// Symbol: {sym}  Words: {len(words)}  SHA-256: {_sha256_bytes(raw)}",
                 f"const uint32_t {sym}[] = {{",
             ]
@@ -363,7 +400,7 @@ def ensure(src_root: Path = DEFAULT_SRC, sdk_root: Path = DEFAULT_SDK, glslang: 
         manifest = ns.get("MANIFEST")
     if manifest:
         all_ok = True
-        for sym, _ in TARGETS:
+        for sym, _ in TARGETS + HALF_TARGETS:
             hpath = dst_dir / f"{sym}.h"
             if not hpath.is_file() or _sha256_bytes(hpath.read_bytes()) != manifest["shaders"][sym]["header_sha256"]:
                 all_ok = False
@@ -373,7 +410,7 @@ def ensure(src_root: Path = DEFAULT_SRC, sdk_root: Path = DEFAULT_SDK, glslang: 
 
     res = compile_spirv_variants(src_root, glslang)
     changed = []
-    for sym, _ in TARGETS:
+    for sym, _ in TARGETS + HALF_TARGETS:
         info = res[sym]
         if manifest and info["header_sha256"] != manifest["shaders"][sym]["header_sha256"]:
             raise RuntimeError(f"SPIR-V header hash mismatch for {sym}")

@@ -371,6 +371,11 @@ def run(cmd, log, report, timeout=7200, cwd=None, guard_only=False):
     code = wt.DWORD()
     kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
     left = job.pids()
+    for _ in range(0 if timed_out else 40):   # Windows' own console helper leaves a moment after the program (D-519)
+        if not left:
+            break
+        time.sleep(0.05)
+        left = job.pids()
     if left:
         rec["leftover_job_processes"] = sorted(left)
         kernel32.TerminateJobObject(job.h, TIMEOUT)

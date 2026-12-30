@@ -22,6 +22,7 @@
 //   file <size> <absolute path of a game file>
 //   grow <file index from 0> <size the guest sees>                  (M36, D-073: VS.sub only, see below)
 //   range <file index from 0> <offset> <length> <hash of the game's bytes> <hash of the new bytes> <mod id> <path>
+//   movie <file index> <size> <SHA-256 of the replacement> <mod id> <absolute path of the replacement>  (see below)
 //   gameplay <mod id>                                                (D-224: a listed mod changes game logic)
 //   end <file count> <range count>
 //
@@ -39,15 +40,19 @@
 // host's own end-of-file result. Without a `grow` record nothing about a file's size changes; a runtime before M36
 // refuses such a plan as a whole (unknown_record).
 //
-// G6-P227 (D-452, E-726, EXPERIMENTAL): with the environment variable R3HD_DEV_MOVIES=1 a plan may replace one of the
-// title's twelve movies (`Videos/<name>.bik`) as a whole:
-//   movie <file index> <size> <hash of every byte of the replacement> <mod id> <absolute path of the replacement>
+// G6-P239 (D-465): a `grow` may also name a sound container in kSoundNames (at most kMaxSoundGrowBytes): the PCM sounds
+// of replaced voice lines lie behind its end, where the changed bank records of those lines point. The hash of a range's
+// new bytes may be a SHA-256 (64 digits) in place of the FNV-1a (16): the tool hashes hundreds of MiB of sound with it.
+//
+// G6-P227 (D-452, E-726) / G6-P239 (D-465): a plan may replace one of the title's twelve movies (`Videos/<name>.bik`) as
+// a whole:
+//   movie <file index> <size> <SHA-256 of every byte of the replacement> <mod id> <absolute path of the replacement>
 // The record must be its file's only change (no `grow`, no range) and name a file in kMovieNames. Before anything is
 // served the replacement must be a plain file of that size, at most kMaxMovieBytes, starting `BIKf`..`BIKi` (the
 // title's Bink 1 decoder, RE_NOTES "Movies"), with that hash (read once, streamed). The guest is then told the
 // replacement's size and every read of the movie is served from the replacement on disk; the game's own bytes are
 // discarded. A replacement whose size changed after the check is never served (the read fails, the title skips a
-// movie it cannot read). Without the variable the record is unknown and the whole plan is refused.
+// movie it cannot read). r3hd_mods.py checks the whole container before it writes the record (tools/r3hd_media.py).
 //
 // G5-P1 (D-243, DEVELOPMENT BUILDS ONLY): with R3HD_DEV_STRUCTURAL_TX defined at compile time (never in a production
 // build: tools/experiments/modding_feasibility/g5p1_dev_gate.py adds the define to the SDK's installed copy for a
@@ -76,6 +81,13 @@
 // content policy (ProductionContent) on every member's declared image before anything is served. The comments below
 // that say "development builds only" describe the history of this code. Development builds are rendered by
 // tools/experiments/modding_feasibility/g5p1_dev_gate.py from the frozen pre-G6-P30 header, unchanged.
+//
+// G6-P301 (D-528): a level may hold copies of its own objects (tools/r3hd_object_copies.py):
+//   level-copies <file index of LEVEL.lvl> <of LEVEL.ptr> <of transit.lvl> <number of copies>     (before their `grow`)
+// The three files lie in one folder named LEVEL. The level file and its pointer table then may grow, within
+// kMaxCopyGrow; the pointer table the guest reads must be the original one with new entries behind the old ones, every
+// new entry inside the grown level file; the count of the level's objects in transit.lvl must be larger by exactly the
+// number of copies. Any other growth of these files stays refused. Several levels may each have one such record.
 #pragma once
 #define R3HD_LEVEL_TX 1  // G6-P30 (D-286): production level transactions
 #include <algorithm>
@@ -105,6 +117,11 @@ constexpr uint64_t kMaxTotalBytes = 512ull << 20;
 constexpr size_t kMaxLine = 4096;
 constexpr uint64_t kMaxGrowBytes = 1ull << 20;
 constexpr const char* kGrowNames[] = {"VS.sub"};
+constexpr uint64_t kMaxSoundGrowBytes = 256ull << 20;  // G6-P239: a full dub at 22 kHz needs about 113 MiB
+constexpr const char* kSoundNames[] = {"Stream.h00", "Stream.h01", "Static.hsx"};
+constexpr uint64_t kMaxCopies = 32;  // G6-P301 (D-528): copies of one level's objects, and what they may add
+constexpr uint64_t kMaxCopyGrow[] = {256ull << 10, 64ull << 10};  // .lvl, .ptr
+constexpr uint64_t kObjectCount = 0x9C4;                          // transit.lvl: number of objects in the dynamic world
 constexpr size_t kMaxGrowLogLines = 64;
 constexpr uint64_t kMaxMovieBytes = 1ull << 30;  // G6-P227 (E-726): the largest original is 107,509,500 bytes
 constexpr const char* kMovieNames[] = {"ubi.bik",     "Logo_ESRB.bik", "trailer.bik", "intro.bik",
@@ -365,6 +382,8 @@ struct Target {
   std::filesystem::path movie;  // G6-P227 (E-726): the replacement of a whole movie; empty = none
   uint64_t movie_size = 0, movie_reads = 0;
   bool movie_failed_logged = false;
+  int copies = -1;  // G6-P301: index into Plan::copies; copies_role 0 = .lvl, 1 = .ptr, 2 = transit.lvl
+  int copies_role = -1;
 #if defined(R3HD_LEVEL_TX)
   int tx_member = -1;         // G5-P1: index into devtx::kAllowed when a `tx-file` names this file
   uint64_t tx_guest = 0;
@@ -375,6 +394,10 @@ struct Target {
   bool tx_changed_logged = false;
 #endif
 };
+struct Copies {  // G6-P301 (D-528): one `level-copies` record
+  size_t file[3] = {};
+  uint64_t count = 0;
+};
 struct Plan {
   std::vector<std::string> mods;  // "id version"
   std::vector<std::string> gameplay;  // D-224: ids of mods that change game logic
@@ -382,6 +405,7 @@ struct Plan {
   size_t range_count = 0;
   uint64_t bytes = 0;
   bool grown = false;  // M36: some file has guest_size > size
+  std::vector<Copies> copies;
 #if defined(R3HD_LEVEL_TX)
   bool tx = false;  // G5-P1: a `level-tx` record was read
   std::string tx_level, tx_mod, tx_id;
@@ -454,13 +478,16 @@ inline bool PlainFile(const std::filesystem::path& p, uint64_t* size) {
   if (size) *size = n;
   return true;
 }
-inline bool ReadAt(const std::filesystem::path& p, uint64_t offset, uint64_t length, std::vector<uint8_t>& out) {
-  std::ifstream f(p, std::ios::binary);
+inline bool ReadAt(std::ifstream& f, uint64_t offset, uint64_t length, std::vector<uint8_t>& out) {
   if (!f) return false;
   out.resize(size_t(length));
   f.seekg(std::streamoff(offset));
   f.read(reinterpret_cast<char*>(out.data()), std::streamsize(length));
   return f && uint64_t(f.gcount()) == length;
+}
+inline bool ReadAt(const std::filesystem::path& p, uint64_t offset, uint64_t length, std::vector<uint8_t>& out) {
+  std::ifstream f(p, std::ios::binary);
+  return ReadAt(f, offset, length, out);
 }
 
 // M36: whether the file name (ASCII, without case) is one that a `grow` record may name.
@@ -496,31 +523,84 @@ inline bool SameAscii(const std::filesystem::path& p, const char* name) {
   }
   return true;
 }
+// G6-P239 (D-465): one of the title's three sound containers, in a folder named SOUND (both without case).
+inline bool SoundContainer(const std::filesystem::path& p) {
+  if (!SameAscii(p.parent_path().filename(), "SOUND")) return false;
+  for (const char* name : kSoundNames)
+    if (SameAscii(p.filename(), name)) return true;
+  return false;
+}
 inline bool MovieAllowed(const std::filesystem::path& p) {
   if (!SameAscii(p.parent_path().filename(), "Videos")) return false;
   for (const char* name : kMovieNames)
     if (SameAscii(p.filename(), name)) return true;
   return false;
 }
-inline bool MoviesEnabled() {
-  const char* v = std::getenv("R3HD_DEV_MOVIES");
-  return v && std::strcmp(v, "1") == 0;
-}
 // The hash of every byte of a file, read in pieces (a movie is never held whole).
-inline bool HashFile(const std::filesystem::path& p, uint64_t size, uint64_t& hash) {
+inline bool HashFile(const std::filesystem::path& p, uint64_t size, std::string& hash) {
   std::ifstream f(p, std::ios::binary);
   if (!f) return false;
   std::vector<char> buf(1 << 20);
-  uint64_t h = 0xCBF29CE484222325ull, left = size;
+  devtx::Sha256 h;
+  uint64_t left = size;
   while (left) {
     const size_t n = size_t(std::min<uint64_t>(left, buf.size()));
     f.read(buf.data(), std::streamsize(n));
     if (!f || uint64_t(f.gcount()) != n) return false;
-    h = Fnv1a(reinterpret_cast<const uint8_t*>(buf.data()), n, h);
+    h.Update(reinterpret_cast<const uint8_t*>(buf.data()), n);
     left -= n;
   }
-  hash = h;
+  hash = h.HexDigest();
   return f.peek() == std::char_traits<char>::eof();
+}
+
+// G6-P301 (D-528): the three files of one level: LEVEL/LEVEL.lvl, LEVEL/LEVEL.ptr, LEVEL/transit.lvl (without case).
+inline bool LevelFiles(const std::filesystem::path& lvl, const std::filesystem::path& ptr,
+                       const std::filesystem::path& transit) {
+  const auto folder = lvl.parent_path();
+  if (folder.empty() || ptr.parent_path() != folder || transit.parent_path() != folder) return false;
+  std::string level;
+  for (auto c : folder.filename().native()) {
+    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && c != '_') return false;
+    level.push_back(char(c));
+  }
+  return !level.empty() && SameAscii(lvl.filename(), (level + ".lvl").c_str()) &&
+         SameAscii(ptr.filename(), (level + ".ptr").c_str()) && SameAscii(transit.filename(), "transit.lvl");
+}
+inline uint32_t BeWord(const std::vector<uint8_t>& b, uint64_t o) {
+  return uint32_t(b[size_t(o)]) << 24 | uint32_t(b[size_t(o) + 1]) << 16 | uint32_t(b[size_t(o) + 2]) << 8 |
+         b[size_t(o) + 3];
+}
+// "" when the guest's view of one level with copies keeps the rules of the record (see the top of this file).
+inline std::string CheckCopies(const Plan& plan, const Copies& c) {
+  const Target &lvl = plan.files[c.file[0]], &ptr = plan.files[c.file[1]], &transit = plan.files[c.file[2]];
+  if (lvl.guest_size <= lvl.size || ptr.guest_size <= ptr.size || transit.guest_size != transit.size)
+    return "copies_incomplete";
+  std::vector<uint8_t> head, was, now, count;
+  if (ptr.size < 4 || lvl.size < 4 || transit.size < kObjectCount + 4 || !ReadAt(lvl.path, 0, 4, head) ||
+      !ReadAt(ptr.path, 0, ptr.size, was) || !ReadAt(transit.path, kObjectCount, 4, count))
+    return "copies_unreadable";
+  if (!lvl.ranges.empty() && lvl.ranges.front().offset < 4) return "copies_pointers";
+  now = was;
+  now.resize(size_t(ptr.guest_size), 0);
+  for (const auto& r : ptr.ranges) std::memcpy(now.data() + r.offset, r.data.data(), r.data.size());
+  const uint64_t old_n = BeWord(was, 0), new_n = BeWord(now, 0), others = BeWord(head, 0);
+  const uint64_t grown = ptr.guest_size - ptr.size;
+  if (grown % 8 || new_n != old_n + grown / 8 || 4 + 8 * old_n + 16 * others != ptr.size) return "copies_pointers";
+  const size_t old_end = size_t(4 + 8 * old_n), new_end = size_t(4 + 8 * new_n);
+  if (!std::equal(was.begin() + 4, was.begin() + old_end, now.begin() + 4) ||
+      !std::equal(was.begin() + old_end, was.end(), now.begin() + new_end, now.end()))
+    return "copies_pointers";
+  for (size_t o = old_end; o < new_end; o += 8) {
+    const uint64_t file = BeWord(now, o), at = uint64_t(BeWord(now, o + 4)) + 4;
+    if (file > 3 || at % 4 || at + 4 > lvl.guest_size) return "copies_pointers";
+  }
+  const uint32_t before = BeWord(count, 0);
+  for (const auto& r : transit.ranges)
+    for (uint64_t k = 0; k < 4; ++k)
+      if (r.offset <= kObjectCount + k && kObjectCount + k < r.offset + r.length)
+        count[size_t(k)] = r.data[size_t(kObjectCount + k - r.offset)];
+  return uint64_t(BeWord(count, 0)) == uint64_t(before) + c.count ? "" : "copies_count";
 }
 
 // Reads and verifies a plan. Returns an empty string on success, otherwise the reason (and `out` is unusable).
@@ -532,6 +612,9 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
   std::string line;
   size_t n = 0;
   bool ended = false;
+  std::unordered_map<std::string, std::vector<uint8_t>> short_blobs;
+  std::ifstream game;
+  uint64_t game_index = ~0ull;
   auto fail = [&](const char* why) { return std::string(why) + "@line" + std::to_string(n); };
   while (std::getline(in, line)) {
     ++n;
@@ -626,13 +709,12 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
       t.tx_orig = orig;
       t.tx_result = result;
 #endif
-    } else if (kind == "movie") {  // G6-P227 (E-726), experimental
-      if (!MoviesEnabled()) return fail("unknown_record");
+    } else if (kind == "movie") {  // G6-P227 (E-726), G6-P239 (D-465)
       std::string index_text, size_text, hash_text, mod, rest;
       ls >> index_text >> size_text >> hash_text >> mod;
       std::getline(ls >> std::ws, rest);
-      uint64_t index = 0, size = 0, hash = 0;
-      if (!ParseU64(index_text, index) || !ParseU64(size_text, size) || !ParseHex64(hash_text, hash) || rest.empty())
+      uint64_t index = 0, size = 0;
+      if (!ParseU64(index_text, index) || !ParseU64(size_text, size) || !devtx::Hex64(hash_text) || rest.empty())
         return fail("bad_movie");
       if (index >= out.files.size()) return fail("movie_file");
       bool known = false;
@@ -642,18 +724,46 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
       if (!MovieAllowed(t.path)) return fail("movie_not_allowed");
       if (!t.movie.empty() || !t.ranges.empty() || t.guest_size != t.size) return fail("movie_order");
       const std::filesystem::path movie = FromUtf8(rest);
-      uint64_t on_disk = 0, got = 0;
+      uint64_t on_disk = 0;
+      std::string got;
       std::vector<uint8_t> head;
       if (size < 64 || size > kMaxMovieBytes) return fail("movie_bounds");
       if (!movie.is_absolute() || !PlainFile(movie, &on_disk) || on_disk != size) return fail("movie_size");
       if (!ReadAt(movie, 0, 4, head) || head[0] != 'B' || head[1] != 'I' || head[2] != 'K' || head[3] < 'f' ||
           head[3] > 'i')
         return fail("movie_format");
-      if (!HashFile(movie, size, got) || got != hash) return fail("movie_hash");
+      if (!HashFile(movie, size, got) || got != hash_text) return fail("movie_hash");
       t.movie = movie;
       t.movie_size = size;
       t.guest_size = size;
       out.grown = true;  // the size and read hooks then look at this file
+    } else if (kind == "level-copies") {  // G6-P301 (D-528)
+      Copies c;
+      bool good = true;
+      std::string word, extra;
+      for (size_t i = 0; i < 4; ++i) {
+        uint64_t v = 0;
+        good = good && (ls >> word) && ParseU64(word, v);
+        if (good && i < 3) {
+          if (v >= out.files.size()) return fail("copies_file");
+          c.file[i] = size_t(v);
+        } else {
+          c.count = v;
+        }
+      }
+      ls >> extra;
+      if (!good || !extra.empty() || !c.count || c.count > kMaxCopies) return fail("bad_copies");
+      for (size_t i = 0; i < 3; ++i) {
+        Target& t = out.files[c.file[i]];
+        if (t.copies >= 0) return fail("copies_duplicate");
+        if (!t.ranges.empty() || t.guest_size != t.size || !t.movie.empty() || t.tx_member >= 0)
+          return fail("copies_order");
+        t.copies = int(out.copies.size());
+        t.copies_role = int(i);
+      }
+      if (!LevelFiles(out.files[c.file[0]].path, out.files[c.file[1]].path, out.files[c.file[2]].path))
+        return fail("copies_file");
+      out.copies.push_back(c);
     } else if (kind == "grow") {
       std::string index_text, size_text, extra;
       ls >> index_text >> size_text >> extra;
@@ -669,9 +779,14 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
       const bool tx_grow = false;
 #endif
       if (!t.movie.empty()) return fail("movie_order");
-      if (!GrowAllowed(t.path) && !tx_grow) return fail("grow_not_allowed");
+      const bool sound = SoundContainer(t.path);
+      const bool copies = t.copies >= 0 && t.copies_role < 2;
+      if (!GrowAllowed(t.path) && !sound && !tx_grow && !copies) return fail("grow_not_allowed");
       if (t.guest_size != t.size || !t.ranges.empty()) return fail("grow_order");
-      if (guest <= t.size || (!tx_grow && guest - t.size > kMaxGrowBytes)) return fail("grow_bounds");
+      if (guest <= t.size || (!tx_grow && guest - t.size > (copies  ? kMaxCopyGrow[t.copies_role]
+                                                            : sound ? kMaxSoundGrowBytes
+                                                                    : kMaxGrowBytes)))
+        return fail("grow_bounds");
       t.guest_size = guest;
       out.grown = true;
     } else if (kind == "range") {
@@ -681,7 +796,8 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
       uint64_t index = 0;
       Range r;
       if (!ParseU64(index_text, index) || !ParseU64(offset_text, r.offset) || !ParseU64(length_text, r.length) ||
-          !ParseHex64(base_text, r.base) || !ParseHex64(result_text, r.result) || rest.empty())
+          !ParseHex64(base_text, r.base) || rest.empty() ||
+          (!devtx::Hex64(result_text) && !ParseHex64(result_text, r.result)))
         return fail("bad_range");
       if (index >= out.files.size()) return fail("range_file");
       bool known = false;
@@ -695,10 +811,21 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
       if (++out.range_count > kMaxRanges) return fail("too_many_ranges");
       out.bytes += r.length;
       if (out.bytes > kMaxTotalBytes) return fail("too_many_bytes");
-      const std::filesystem::path blob = FromUtf8(rest);
-      uint64_t blob_size = 0;
-      if (!blob.is_absolute() || !PlainFile(blob, &blob_size) || blob_size != r.length) return fail("blob_size");
-      if (!ReadAt(blob, 0, r.length, r.data) || Fnv1a(r.data.data(), r.data.size()) != r.result)
+      // G6-P239: a dub changes thousands of short records with the same few contents: a short replacement is read from
+      // disk once, and a game file stays open while its records follow each other. Every range is still checked.
+      const auto seen = short_blobs.find(rest);
+      if (seen != short_blobs.end()) {
+        r.data = seen->second;
+        if (r.data.size() != r.length) return fail("blob_size");
+      } else {
+        const std::filesystem::path blob = FromUtf8(rest);
+        uint64_t blob_size = 0;
+        if (!blob.is_absolute() || !PlainFile(blob, &blob_size) || blob_size != r.length) return fail("blob_size");
+        if (!ReadAt(blob, 0, r.length, r.data)) return fail("blob_hash");
+        if (r.length <= 4096) short_blobs.emplace(rest, r.data);
+      }
+      if ((devtx::Hex64(result_text) ? devtx::Sha256Hex(r.data.data(), r.data.size()) != result_text
+                                    : Fnv1a(r.data.data(), r.data.size()) != r.result))
         return fail("blob_hash");
       // M36: only the part inside the file has game bytes (none for a range wholly past its end).
       const uint64_t inside = r.offset >= t.size ? 0 : std::min(r.length, t.size - r.offset);
@@ -708,7 +835,13 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
         own.assign(t.tx_snapshot->begin() + size_t(r.offset), t.tx_snapshot->begin() + size_t(r.offset + inside));
       else
 #endif
-      if (inside && !ReadAt(t.path, r.offset, inside, own)) return fail("game_bytes_hash");
+      if (inside) {
+        if (game_index != index) {
+          game = std::ifstream(t.path, std::ios::binary);
+          game_index = index;
+        }
+        if (!ReadAt(game, r.offset, inside, own)) return fail("game_bytes_hash");
+      }
       if (Fnv1a(own.data(), own.size()) != r.base) return fail("game_bytes_hash");
       r.mod = mod;
       t.ranges.push_back(std::move(r));
@@ -752,6 +885,8 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
       if (covered != t.guest_size) return "grow_uncovered";
     }
   }
+  for (const auto& c : out.copies)
+    if (const std::string why = CheckCopies(out, c); !why.empty()) return why;
 #if defined(R3HD_LEVEL_TX)
   // G5-P1 (D-243): the transaction is complete and its image is the one declared, or the whole plan is refused.
   if (out.tx) {
@@ -792,7 +927,9 @@ inline std::string Load(const std::filesystem::path& plan_path, Plan& out) {
                    t->tx_orig + " " + std::to_string(t->guest_size) + " " + t->tx_result + "\n";
     }
     for (const auto& f : out.files)
-      if (f.tx_member < 0 && f.guest_size > f.size && !GrowAllowed(f.path)) return "tx_incomplete";
+      if (f.tx_member < 0 && f.guest_size > f.size && !GrowAllowed(f.path) && !SoundContainer(f.path) &&
+          f.movie.empty() && f.copies < 0)
+        return "tx_incomplete";
     const std::string id = devtx::Sha256Hex(reinterpret_cast<const uint8_t*>(canonical.data()), canonical.size());
     if (id.substr(0, 16) != out.tx_id) return "tx_id";
     for (auto& f : out.files) f.tx_snapshot.reset();  // G5-P3: the images hold every byte the guest can read
@@ -860,6 +997,9 @@ inline void EnsureLoaded(State& s, const std::filesystem::path& plan_path) {
                  " guest_size=" + std::to_string(t.guest_size));
   for (const auto& m : s.plan.mods) Log(s, "M33 mods mod=" + m.substr(0, m.find(' ')) + " version=" +
                                                m.substr(m.find(' ') + 1));
+  for (const auto& c : s.plan.copies)
+    Log(s, "M33 level-copies level=" + s.plan.files[c.file[0]].path.stem().string() + " copies=" +
+               std::to_string(c.count));
   for (const auto& id : s.plan.gameplay) Log(s, "M33 mods gameplay mod=" + id + " achievements=not_awarded");
 #if defined(R3HD_LEVEL_TX)
   if (s.plan.tx && s.plan.tx_version != "1")

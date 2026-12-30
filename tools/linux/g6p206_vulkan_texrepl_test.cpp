@@ -129,6 +129,86 @@ int main() {
   rex::ui::vulkan::VulkanDevice mock_dev;
   VmaAllocator mock_alloc = reinterpret_cast<VmaAllocator>(0x2);
 
+  // 0. D-478: the card's own memory limits the budget; other memory of the computer does not count.
+  for (const auto& [card_mb, want_mb] : {std::pair{8192, 1024}, std::pair{1600, 400}, std::pair{128, 32}}) {
+    const fs::path big = tmp / "big.txt";
+    std::ofstream(big, std::ios::binary) << "R3HD_TEXTURE_REPLACE 2\nbudget_mb 1024\ntex DXT1 64 64 1111222233334444 2 c none "
+                                         << dds1.size() << " mod_a " << p1.string() << "\nend 1\n";
+    setenv("R3HD_TEXTURE_REPLACE", big.c_str(), 1);
+    r3hd_mock_vma::GlobalState().memory.memoryHeaps[1].size = uint64_t(card_mb) << 20;
+    g_logs.clear();
+    VulkanManager mgr;
+    CHECK(mgr.Init(&mock_dev, mock_alloc, CaptureLog), "init_with_card_memory");
+    const std::string want = "budget_mb=" + std::to_string(want_mb) + " card_mb=" + std::to_string(card_mb);
+    CHECK(!g_logs.empty() && g_logs.front().ends_with(want), "budget_follows_the_card");
+    mgr.ReleaseAll();
+  }
+  // 0b. D-482: the room shrinks while the game runs; more room than the first answer's limit is never taken.
+  {
+    auto& card = r3hd_mock_vma::GlobalState().memory.memoryHeaps[1].size;
+    card = 8ull << 30;
+    g_logs.clear();
+    VulkanManager mgr;
+    CHECK(mgr.Init(&mock_dev, mock_alloc, CaptureLog), "init_before_the_room_shrinks");
+    mgr.Collect(1);
+    card = 80ull << 20;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    mgr.Collect(2);
+    CHECK(g_logs.back().starts_with("G6P202 room_mb=70 was_mb=1024 card_mb=80"), "less_room_counts_within_a_second");
+    const size_t n = g_logs.size();
+    card = 64ull << 20;
+    mgr.Collect(3);
+    CHECK(g_logs.size() == n, "the_system_is_not_asked_every_time");
+    mgr.ReleaseAll();
+  }
+  // 0c. D-482: with room for one of two unused pictures, only the one used longer ago goes.
+  {
+    auto& card = r3hd_mock_vma::GlobalState().memory.memoryHeaps[1].size;
+    card = 8ull << 30;
+    const fs::path two = tmp / "two.txt";
+    std::ofstream(two, std::ios::binary) << "R3HD_TEXTURE_REPLACE 2\nbudget_mb 1024\ntex DXT1 64 64 1111222233334444 2 c none "
+                                         << dds1.size() << " mod_a " << p1.string() << "\ntex DXT1 64 64 5555666677778888 2 c none "
+                                         << dds2.size() << " mod_b " << p2.string() << "\nend 2\n";
+    setenv("R3HD_TEXTURE_REPLACE", two.c_str(), 1);
+    r3hd_mock_vma::GlobalState().override_image_size = 40ull << 20;
+    VulkanManager mgr;
+    CHECK(mgr.Init(&mock_dev, mock_alloc, CaptureLog), "init_with_two_pictures");
+    const Key old_key{h1, 64, 64, GuestFormat::kDXT1}, new_key{h2, 64, 64, GuestFormat::kDXT1};
+    uint64_t used = 7;
+    for (const Key& k : {new_key, old_key}) {  // loaded in the other order than they were used
+      bool pending = false, listed = false;
+      mgr.OnBaseLoaded(k, 1, used, &pending, "two", &listed);
+      CHECK(WaitForPrepared(mgr), "one_of_two_prepared");
+      mgr.Pump(1, 1, [](VkImage, VkBuffer, const VkBufferImageCopy*, uint32_t) {});
+      if (auto r = mgr.FindResident(k)) r->last_used_submission = used;
+      used -= 4;
+    }
+    card = 80ull << 20;  // 70 MB of room for 80 MB of pictures
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    mgr.Collect(10);
+    CHECK(!mgr.FindResident(old_key) && mgr.FindResident(new_key), "only_the_older_picture_goes");
+    // The other one is on the screen when the room shrinks again: it stays, and unused ones are asked for every second.
+    auto held = mgr.FindResident(new_key);
+    card = 32ull << 20;
+    for (int again = 0; again < 2; ++again) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+      mgr.Collect(11);
+      CHECK(mgr.TakeDetachRequest(), "unused_pictures_are_asked_for_every_second_while_over_the_limit");
+      mgr.Collect(11);
+      CHECK(!mgr.TakeDetachRequest(), "but_not_more_often");
+      CHECK(mgr.FindResident(new_key) != nullptr, "a_picture_on_the_screen_stays");
+    }
+    held.reset();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    mgr.Collect(12);
+    CHECK(mgr.FindResident(new_key) == nullptr, "it_goes_once_unused");
+    mgr.ReleaseAll();
+    r3hd_mock_vma::GlobalState().override_image_size = 0;
+    r3hd_mock_vma::GlobalState().flushes = 0;
+  }
+  r3hd_mock_vma::GlobalState().memory.memoryHeaps[1].size = 8ull << 30;
+  setenv("R3HD_TEXTURE_REPLACE", manifest_path.c_str(), 1);
+
   {
     VulkanManager mgr;
     CHECK(mgr.Init(&mock_dev, mock_alloc, CaptureLog), "init_active");

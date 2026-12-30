@@ -18,6 +18,7 @@ only read (hashed and stat'ed before and after). No game process. Pictures are N
 import argparse
 import ctypes
 import hashlib
+import importlib.machinery
 import json
 import os
 import shutil
@@ -31,6 +32,9 @@ TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
 if os.environ.get("G6P68_MUTANT_DIR"):          # --mutations: mutated copies are imported first
     sys.path.insert(0, os.environ["G6P68_MUTANT_DIR"])
+    # first even after r3hd_mods and others put tools/ in front of the path (G6-P256: these copies were not loaded at all)
+    sys.meta_path.insert(0, type("Copies", (), {"find_spec": staticmethod(
+        lambda name, path=None, target=None: importlib.machinery.PathFinder.find_spec(name, [os.environ["G6P68_MUTANT_DIR"]]))}))
 sys.path.insert(1 if os.environ.get("G6P68_MUTANT_DIR") else 0, str(TOOLS))
 import r3hd_mods as rm  # noqa: E402
 import r3hd_level_editor_core as core  # noqa: E402
@@ -38,7 +42,8 @@ import r3hd_level_editor_core as core  # noqa: E402
 WORK = ROOT / "private" / "work" / "g6p68"
 MIN_TRIANGLES = 100          # below this a level file is a 2D page (menu / text / credits), not a 3D scene
 FRAMES = 5
-INTRO_COUNTS = {"intro_10": (39, 60, 209, 211), "intro_15": (21, 101, 172, 175), "intro_20": (61, 108, 112, 138)}
+# movable actors: 39, 21 and 61 before D-483, which released 6, 38 and 30 that a script can place
+INTRO_COUNTS = {"intro_10": (45, 60, 209, 211), "intro_15": (59, 101, 172, 175), "intro_20": (91, 108, 112, 138)}
 PACKED = {"sk8_00": "templeptz\\ptz_sk8_special.tga", "sk8_10": "templeptz\\ptz_sk8_special.tga",
           "sk8_20": "templeptz\\ptz_sk8_special.tga", "ten_map": "sfx\\white.tga"}
 READBACK_LEVELS = ("wood_11", "sk8_00", "ten_map", "swamp_50", "knaar_69")   # + one repeat: six readbacks
@@ -286,6 +291,7 @@ class StubView(core.RemixModel):
                                                               "waypoint_sha256": "cd" * 32}],
                                                    "edges": [], "graph_offset": 0, "status": "experimental",
                                                    "why": ""}}
+        self._relations = {k: ([], []) for k in self.actors}
         core.ViewModel._lock_all(self)
 
 
@@ -312,20 +318,11 @@ def selftest() -> int:
         R.append(("S2 catalog: malformed, foreign or absent files give an empty catalog, never an error",
                   bad == [{}, {}, {}, {}] and core.load_view_catalog(td / "absent.json") == {}))
 
-        # S3 offered view-only levels never include an editable level, with or without the development variable
+        # S3 the viewer offers every viewable level except the intros, also those whose actors can be moved (D-477)
         cat2 = {lv: dict(good) for lv in ("intro_10", "intro_15", "intro_20", "wood_10", "wood_11")}
         cat2["menu_00"] = dict(good, **{"class": "excluded"})
-        env0 = os.environ.pop(core.DEV_LEVELS_ENV, None)
-        try:
-            off = core.view_level_names(cat2)
-            os.environ[core.DEV_LEVELS_ENV] = "wood_10"
-            on = core.view_level_names(cat2)
-        finally:
-            os.environ.pop(core.DEV_LEVELS_ENV, None)
-            if env0 is not None:
-                os.environ[core.DEV_LEVELS_ENV] = env0
-        R.append(("S3 view-only list: intros never; wood_10 only while its development gate is off; excluded never",
-                  off == ["wood_10", "wood_11"] and on == ["wood_11"]))
+        R.append(("S3 view-only list: intros never, excluded levels never, every other level",
+                  core.view_level_names(cat2) == ["wood_10", "wood_11"]))
 
         # S4 ViewModel: bad names refused before any file; every item locked, the compiler verdict kept
         refused = []
@@ -462,8 +459,8 @@ def mutations() -> int:
                                      "                b.config(state=\"disabled\")\n",
                                      "            for b in self.cmd_btns.values():\n"
                                      "                b.config(state=\"normal\")\n"),
-        "M3 editable levels offered as view-only": ("r3hd_level_editor_core.py",
-                                                    "e[\"class\"] == \"view\" and lv not in editable)",
+        "M3 the intros offered as view-only": ("r3hd_level_editor_core.py",
+                                                    "e[\"class\"] == \"view\" and lv not in REMIX_LEVELS)",
                                                     "e[\"class\"] == \"view\")"),
         "M4 view model validates edits": ("r3hd_level_editor_core.py",
                                           "    if getattr(model, \"view_only\", False):",
@@ -490,7 +487,6 @@ def mutations() -> int:
                 continue
             (Path(td) / fname).write_bytes(src.replace(o, n).encode("utf-8"))
             env = dict(os.environ, G6P68_MUTANT_DIR=td)
-            env.pop(core.DEV_LEVELS_ENV, None)
             r = subprocess.run([sys.executable, str(Path(__file__)), "--selftest"], capture_output=True, text=True,
                                env=env, timeout=600)
             caught = r.returncode != 0 and "G6P68_SELFTEST FAIL" in r.stdout
@@ -499,25 +495,7 @@ def mutations() -> int:
 
 
 # ------------------------------------------------------------------------------------------------ check
-def gate_probe(env_value):
-    code = ("import sys, json; sys.path.insert(0, %r); import r3hd_level_editor_core as c, r3hd_level_editor as e\n"
-            "g = c.mod_paths()['game']\n"
-            "try:\n c.RemixModel(g, 'wood_10'); r = 'opened'\n"
-            "except c.EditorError as x:\n r = x.code\n"
-            "v = c.ViewModel(g, 'wood_10')\n"
-            "print(json.dumps({'choices': [x[1] for x in e.CHOICES], 'names': c.remix_level_names(), 'model': r,"
-            " 'view': c.view_level_names(), 'view_unlocked': sum(1 for a in v.actors.values() if a['status'] != 'locked')"
-            " + sum(1 for g_ in v.graphs.values() if g_['status'] != 'locked')}))" % str(TOOLS))
-    env = dict(os.environ)
-    env.pop(core.DEV_LEVELS_ENV, None)
-    if env_value:
-        env[core.DEV_LEVELS_ENV] = env_value
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=300)
-    return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else {"error": r.stderr[-400:]}
-
-
 def check() -> int:
-    os.environ.pop(core.DEV_LEVELS_ENV, None)
     import tkinter as tk
     import r3hd_level_editor as ed
     import r3hd_level_scene as ls
@@ -554,13 +532,12 @@ def check() -> int:
               sorted(cat) == levels and len(same) == len(levels) and view
               and all(cat[lv]["measured"].get("triangles", 0) < MIN_TRIANGLES for lv in set(cat) - set(view))))
 
-    # K2 offered list = viewable minus editable; the 2D editor's choices are unchanged
+    # K2 offered list = viewable minus the intros; the 2D list = its four choices, then the measured levels (D-477)
     offered = core.view_level_names()
-    R.append(("K2 the viewer offers every viewable level except the editor's own (intros; wood_10 only while its gate "
-              "is off); the 2D level list still has only the four editor choices",
-              offered == sorted(set(view) - set(core.remix_level_names()))
-              and not set(offered) & set(core.REMIX_LEVELS) and "wood_10" in offered
-              and [c[1] for c in ed.CHOICES] == ["intro_20", "intro_10", "intro_15", "intro_20"]))
+    R.append(("K2 the viewer offers every viewable level except the intros; the 2D level list has its four choices and "
+              "the measured levels",
+              offered == sorted(set(view) - set(core.REMIX_LEVELS))
+              and [c[1] for c in ed.CHOICES] == ["intro_20"] + core.remix_level_names()))
 
     # K3 the packed-tail textures (the four G6-P66 census failures): evidence on the real data
     pk = {}
@@ -615,10 +592,10 @@ def check() -> int:
         ms = cat[lv]["measured"]
         rep_ok[lv] = (c["actors"] == ms["actors"] and c["graphs"] == ms["graphs"] and c["waypoints"] == ms["waypoints"]
                       and c["triangles"] == ms["collision_triangles"] and c["actors_locked"] == c["actors"]
-                      and c["waypoints_editable"] == 0 and m.identity == "measured" and not m.dev
+                      and c["waypoints_editable"] == 0 and m.identity == "measured" and not m.measured
                       and all("compiler_status" in a for a in m.actors.values()))
     det["representative_models"] = rep_ok
-    R.append(("K4 six representative ViewModels (incl. wood_10 without its gate): every actor and route locked, "
+    R.append(("K4 six representative ViewModels (also of a level whose actors can be moved): every actor and route locked, "
               "counts equal the catalog, identity 'measured'", all(rep_ok.values())))
 
     # K5-K11: the real 3D window, withdrawn, with a never-shown offscreen context (no readback)
@@ -802,17 +779,6 @@ def check() -> int:
         except tk.TclError:
             pass
 
-    # K12 the development gate of wood_10, in fresh processes
-    off, on = gate_probe(None), gate_probe("wood_10")
-    det["gate"] = {"off": off, "on": on}
-    R.append(("K12 wood_10: without R3HD_DEV_EDITOR_LEVELS it is only viewable (editor list = intros, model refused, "
-              "offered view only); with it, it is editable and not offered view only; its ViewModel is all locked",
-              off.get("names") == ["intro_10", "intro_15", "intro_20"] and off.get("model") == "UNSUPPORTED"
-              and "wood_10" in off.get("view", []) and "wood_10" not in off.get("choices", ["wood_10"])
-              and on.get("model") == "opened" and "wood_10" in on.get("names", [])
-              and "wood_10" not in on.get("view", ["wood_10"]) and off.get("view_unlocked") == 0
-              and on.get("view_unlocked") == 0))
-
     # K13 representative offscreen pictures (six readbacks, private PNGs): non-empty, textured, reproducible
     shots = {}
     for lv in READBACK_LEVELS:
@@ -897,4 +863,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import r3hd_gui_test  # D-519: windows only on a private desktop
+    r3hd_gui_test.private(__file__, timeout=3600)
     sys.exit(main())

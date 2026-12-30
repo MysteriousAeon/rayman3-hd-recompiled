@@ -17,6 +17,7 @@
 //   that last referenced them has completed.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -91,9 +92,12 @@ class VulkanManager {
       if (LoadManifestFile(PathFromUtf8(path), err)) {
         active_ = true;
         states_.assign(manifest_.entries.size(), State::kIdle);
-        Log("G6P202 texture_replace=on backend=vulkan entries=%zu shapes=%zu budget_mb=%llu",
+        const uint64_t card = CardMemory();
+        manifest_.budget_bytes = LimitBudget(manifest_.budget_bytes, card);
+        room_bytes_ = manifest_.budget_bytes;
+        Log("G6P202 texture_replace=on backend=vulkan entries=%zu shapes=%zu budget_mb=%llu card_mb=%llu",
             manifest_.entries.size(), manifest_.shapes.size(),
-            (unsigned long long)(manifest_.budget_bytes >> 20));
+            (unsigned long long)(manifest_.budget_bytes >> 20), (unsigned long long)(card >> 20));
         worker_ = std::thread([this] { WorkerMain(); });
       } else {
         Log("G6P202 texture_replace=refused backend=vulkan reason=%s", err.c_str());
@@ -258,7 +262,7 @@ class VulkanManager {
 
       // Check budget before allocating GPU resources.
       const uint64_t est_need = total_staging * 2ull;
-      if (committed_bytes_ + est_need > manifest_.budget_bytes) {
+      if (committed_bytes_ + est_need > room_bytes_) {
         budget_pressure_.store(true, std::memory_order_release);
         std::lock_guard<std::mutex> lock(mutex_);
         states_[p.entry] = State::kIdle;
@@ -363,19 +367,25 @@ class VulkanManager {
       freed = true;
     }
     if (!active_) return;
+    if (AskRoom()) freed = true;
     if (budget_pressure_.exchange(false, std::memory_order_acq_rel)) {
+      // The oldest first and only as many as needed, as the D3D12 renderer does since G6-P203 (D-429).
+      std::vector<std::pair<uint64_t, uint32_t>> candidates;
       std::vector<std::shared_ptr<VulkanReplacement>> victims;
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (auto it = resident_.begin(); it != resident_.end();) {
-          auto& r = it->second;
-          if (r && r.use_count() == 1 && r->last_used_submission <= completed_submission) {
-            victims.push_back(r);
-            states_[it->first] = State::kIdle;
-            it = resident_.erase(it);
-          } else {
-            ++it;
-          }
+        for (auto& [e, r] : resident_)
+          if (r && r.use_count() == 1 && r->last_used_submission <= completed_submission)
+            candidates.emplace_back(r->last_used_submission, e);
+        std::sort(candidates.begin(), candidates.end());
+        uint64_t left = committed_bytes_;
+        for (auto& [used, e] : candidates) {
+          auto it = resident_.find(e);
+          left -= std::min(left, uint64_t(it->second->bytes));
+          victims.push_back(std::move(it->second));
+          resident_.erase(it);
+          states_[e] = State::kIdle;
+          if (left <= room_bytes_ * 9 / 10) break;
         }
       }
       if (victims.empty()) {
@@ -424,6 +434,42 @@ class VulkanManager {
   }
 
  private:
+  // D-482: about once a second, what the system leaves the pictures now. Returns whether there is more room.
+  bool AskRoom() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next_room_) return false;
+    next_room_ = now + std::chrono::seconds(1);
+    uint64_t usage = 0;
+    const uint64_t budget = CardMemory(&usage), before = room_bytes_;
+    room_bytes_ = room_guard_.Update(manifest_.budget_bytes, budget, usage, committed_bytes_);
+    // Asked again every second while they hold too much: what is on the screen now may be unused in a moment.
+    if (committed_bytes_ > room_bytes_) budget_pressure_.store(true, std::memory_order_release);
+    if (room_bytes_ == before) return false;
+    Log("G6P202 room_mb=%llu was_mb=%llu card_mb=%llu card_used_mb=%llu pictures_mb=%llu backend=vulkan",
+        (unsigned long long)(room_bytes_ >> 20), (unsigned long long)(before >> 20), (unsigned long long)(budget >> 20),
+        (unsigned long long)(usage >> 20), (unsigned long long)(committed_bytes_ >> 20));
+    return room_bytes_ > before;
+  }
+
+  // What the largest memory of the card itself offers this process (VMA's estimate without VK_EXT_memory_budget);
+  // `usage`: what the process uses of it.
+  uint64_t CardMemory(uint64_t* usage = nullptr) const {
+    if (usage) *usage = 0;
+    if (const uint64_t test = TestCardBytes(std::chrono::duration<double>(std::chrono::steady_clock::now() - born_).count()))
+      return test;
+    const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+    VmaBudget room[VK_MAX_MEMORY_HEAPS] = {};
+    vmaGetMemoryProperties(allocator_, &memory);
+    vmaGetHeapBudgets(allocator_, room);
+    uint64_t best = 0;
+    for (uint32_t i = 0; i < memory->memoryHeapCount; ++i) {
+      if (!(memory->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) || room[i].budget <= best) continue;
+      best = room[i].budget;
+      if (usage) *usage = room[i].usage;
+    }
+    return best;
+  }
+
   enum class State : uint8_t { kIdle, kQueued, kPrepared, kReady, kFailed };
   static constexpr size_t kMaxPrepared = 4;
   static constexpr size_t kMaxSeen = 4096;
@@ -577,6 +623,9 @@ class VulkanManager {
   uint64_t committed_bytes_ = 0;
   uint64_t peak_bytes_ = 0;
   std::atomic<bool> budget_pressure_{false};
+  uint64_t room_bytes_ = kDefaultBudgetBytes;  // D-482: the limit right now (render thread), never above the manifest's
+  RoomGuard room_guard_;
+  std::chrono::steady_clock::time_point next_room_{}, born_ = std::chrono::steady_clock::now();
   std::atomic<bool> detach_request_{false};
   std::atomic<uint32_t> retry_epoch_{1};
 

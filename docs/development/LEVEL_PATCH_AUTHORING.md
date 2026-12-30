@@ -71,6 +71,11 @@ A plan that is merely labelled as production content is not enough.
 Choose **intro_10 / intro_15 / intro_20 - actor and waypoint remix** in the selector at the top right. One project
 (`r3hd-level-editor-project-v2`) holds one level; make a separate project for each level.
 
+The list also has 54 other levels (**actor remix**, D-477 and D-480). They edit only what hidden runs of the game showed
+to work: actors up to 5 units, points of some routes up to 2 units. The evidence is `tools/r3hd_editor_levels.json`; how
+it was measured is in [G6-P256](../../reports/post_release/G6P256_EDITOR_LEVELS.md). The rest of this section is about
+the three intros.
+
 - **Map.** The level's whole static collision, read-only. It is shaded by height in the top view. Actors are circles
   and waypoints are squares; arcs are drawn as arrows. Layer toggles hide collision, actors, locked actors or graphs.
   **Find** lists actors and graphs; tick "editable only" to hide locked ones.

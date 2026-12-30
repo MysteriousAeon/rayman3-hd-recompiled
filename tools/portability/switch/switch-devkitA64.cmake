@@ -1,0 +1,38 @@
+# devkitPro's open-source toolchain for Switch homebrew (devkitA64, libnx), for the port study.
+set(CMAKE_SYSTEM_NAME Generic)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(DEVKITPRO "/opt/devkitpro" CACHE PATH "devkitPro's folder")
+set(REXGLUE_PLATFORM_SWITCH ON CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_PERF_COUNTERS OFF CACHE BOOL "" FORCE)
+
+set(_bin "${DEVKITPRO}/devkitA64/bin/aarch64-none-elf-")
+set(CMAKE_C_COMPILER "${_bin}gcc")
+set(CMAKE_CXX_COMPILER "${_bin}g++")
+set(CMAKE_ASM_COMPILER "${_bin}gcc")
+foreach(_tool AR RANLIB)
+  string(TOLOWER ${_tool} _name)
+  foreach(_var CMAKE_${_tool} CMAKE_C_COMPILER_${_tool} CMAKE_CXX_COMPILER_${_tool})
+    set(${_var} "${_bin}gcc-${_name}" CACHE FILEPATH "" FORCE)
+  endforeach()
+endforeach()
+set(CMAKE_NM "${_bin}nm" CACHE FILEPATH "" FORCE)
+set(CMAKE_STRIP "${_bin}strip" CACHE FILEPATH "" FORCE)
+set(CMAKE_OBJCOPY "${_bin}objcopy" CACHE FILEPATH "" FORCE)
+
+# TLS: libnx reads it in software (-mtp=soft). local-exec, and no relaxation in the final link: both from rexglue-sdk-nx's experience
+# with executables of this size.
+set(_flags "-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -ftls-model=local-exec -fPIE -ffunction-sections -fdata-sections -D__SWITCH__ -D_GNU_SOURCE -DSPDLOG_NO_TZ_OFFSET -Wno-psabi")
+set(CMAKE_C_FLAGS_INIT "${_flags}")
+set(CMAKE_CXX_FLAGS_INIT "${_flags}")
+set(CMAKE_ASM_FLAGS_INIT "${_flags}")
+include_directories(SYSTEM "${DEVKITPRO}/libnx/include" "${DEVKITPRO}/portlibs/switch/include")
+link_directories("${DEVKITPRO}/libnx/lib" "${DEVKITPRO}/portlibs/switch/lib")
+# The driver's Rust parts each bring Rust's runtime along: the first definition counts.
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-specs=${DEVKITPRO}/libnx/switch.specs -Wl,--gc-sections -Wl,--no-relax -Wl,--allow-multiple-definition")
+set(CMAKE_FIND_ROOT_PATH "${DEVKITPRO}/devkitA64" "${DEVKITPRO}/libnx" "${DEVKITPRO}/portlibs/switch")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)

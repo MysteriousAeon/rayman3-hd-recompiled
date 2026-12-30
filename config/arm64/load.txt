@@ -1,0 +1,23 @@
+# play_arm64.py: the same saves after that hard stop: load menu, first level, a normal close. The waits are for the emulator.
+log VIDEOS\ubi.bik result=00000000
+log menumap\menumap.lvl result=00000000
+show
+wait 230
+press 40 3
+wait 60
+axis 301 -32767
+wait 1.5
+axis 301 0
+wait 10
+frame load_chosen
+press 44 3
+wait 60
+frame list
+press 44 3
+log intro_10\intro_10.lvl result=00000000
+wait 720
+frame level1
+wait 60
+frame level2
+saves loaded
+close

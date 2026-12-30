@@ -375,8 +375,8 @@ def check(out: Path, skip_stage=False):
         app.project["terrain"].get(str(vx)) == lo_ and not one["ok"] and one.get("code") == "BAD_MANIFEST")
     det["terrain_single_vertex_verdict"] = [one.get("code"), str(one.get("detail"))[:120]]
     v.revert()
-    R["V5 Revert removes the terrain edit; Undo is not offered for terrain"] = (
-        not app.project["terrain"] and str(v.undo_btn.cget("state")) == "disabled")
+    R["V5 Revert removes the terrain edit; Undo is offered for terrain too (since G6-P259)"] = (
+        not app.project["terrain"] and str(v.undo_btn.cget("state")) == "normal")
     for vv, dz in ((6, -0.2), (2, -0.15), (4, -0.15)):     # the verified west-basin set (G6-P25 / G6-P30 probe)
         v.select(("vtx", vv))
         v.preview = {"sel": ("vtx", vv), "dz": dz}
@@ -470,4 +470,9 @@ def main():
 
 
 if __name__ == "__main__":
+    import pathlib
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+    import r3hd_gui_test  # D-519: windows only on a private desktop
+    r3hd_gui_test.private(__file__, timeout=3600)
     sys.exit(main())

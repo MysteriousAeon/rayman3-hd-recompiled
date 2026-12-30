@@ -13,6 +13,9 @@
 //   - the request names the first level of the next world, the campaign is unfinished and an interrupted game
 //     is on record: the title's own "return to the current game" transition (menu branch 82108518) is applied
 //     and the interrupted level is requested;
+//   - the request names the Tower's first level at the end of world 8, the campaign is unfinished and there is no
+//     interrupted game: a save the original behaviour already left in the hub (G6-P237). The Tower is the only level of
+//     the campaign it still lacks and the hub never opens it, so the campaign goes on there, with the same transition;
 //   - anything else (campaign finished, no interrupted game): the original substitution by `endgame`.
 // R3HD_REVISIT=original keeps the title's original behaviour in every case.
 //
@@ -32,6 +35,7 @@ enum class Action {
   kOriginal,          // let the title substitute `endgame`
   kPass,              // not the end of the revisited world: request the level that was asked for
   kReturnToCampaign,  // end of the revisited world in an unfinished campaign: request the interrupted level
+  kEnterTower,        // the same with nothing to return to, at the Tower's door: request the Tower as the campaign
 };
 
 struct Request {
@@ -68,11 +72,15 @@ inline Action Decide(const Request& q) {
   if (!std::strcmp(q.name_lower, kFirstLevels[w - 1])) return Action::kPass;
   if (w <= 8 && !std::strcmp(q.name_lower, kFirstLevels[w]) && q.end_of_game == 0 && ValidBackup(q.backup))
     return Action::kReturnToCampaign;
+  // Only world 8: visiting the hub marks all nine worlds as reached, so nothing in such a save tells how far a campaign
+  // really was. After any other world the hub stays, and world 8 can be revisited from there.
+  if (w == 8 && !std::strcmp(q.name_lower, kFirstLevels[8]) && q.end_of_game == 0) return Action::kEnterTower;
   return Action::kOriginal;
 }
 
 inline const char* Name(Action a) {
-  return a == Action::kPass ? "pass" : a == Action::kReturnToCampaign ? "return_to_campaign" : "original";
+  return a == Action::kPass ? "pass" : a == Action::kReturnToCampaign ? "return_to_campaign"
+         : a == Action::kEnterTower ? "enter_tower" : "original";
 }
 
 // R3HD_REVISIT: unset or anything but "original" selects the correction.

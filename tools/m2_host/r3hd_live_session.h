@@ -31,6 +31,7 @@ class Session {
     FillFromLaunch(values_);
     hooks_ = std::move(hooks);
     in_force_ = values_;
+    scale_before_ = At(values_, "render_scale", "auto");
     open_ = true;
   }
   // The app is going away: a reconnection that still waits does nothing.
@@ -41,7 +42,14 @@ class Session {
     return values_;
   }
   // Counts what changed here after Apply() returned (a connection that failed); the panel reads the values again.
-  unsigned late_changes() const { return late_changes_; }
+  unsigned late_changes() {
+    SettleScale();
+    return late_changes_;
+  }
+  // The window has a new size. Only after a change made here: dragging its edge or a shortcut key keeps the resolution.
+  void WindowResized() {
+    if (open_ && std::chrono::steady_clock::now() < follow_size_until_) PostRescale();
+  }
   Status StatusFor(const std::string& key) const {
     Status s = StatusOf(key, record_);
     // G6-P228 (D-457): the presenter took the setting; what the generator does with it is its own report.
@@ -93,6 +101,12 @@ class Session {
     if (Has(changed, "discord_presence") && hooks_.discord) hooks_.discord();
     // Not inside the panel's own paint: the window tells the presenter about its new size.
     if (Has(changed, "window_size")) hooks_.later([this] { if (open_) ResizeWindow(); });
+    // The resolution follows what it is made from; the window may report its new size only later (WindowResized).
+    const bool shape = Has(changed, "window_size") || Has(changed, "display") || Has(changed, "ultrawide");
+    if (Has(changed, "render_scale") || (shape && values_.count("render_scale"))) {
+      if (shape) follow_size_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+      PostRescale();
+    }
     if (present || Has(changed, "frame_rate_limit") || Has(changed, "frame_gen") || Has(changed, "display_vsync")) {
       for (const char* key : kPresentKeys)
         if (Has(changed, key)) record_[key] = {State::kWaiting, ""};
@@ -141,6 +155,7 @@ class Session {
   }
   // Display mode and mouse are the runtime's own settings: a shortcut key or a launch argument changes them without us.
   void ReadBack() {
+    SettleScale();
     const Target known = TargetOf(values_, hooks_.vulkan);
     for (const auto& [name, key] : kOwn) {
       auto it = known.cvars.find(name);
@@ -168,9 +183,7 @@ class Session {
       // What runs stays: the choice, the live table and the panel all say the style that is on the screen.
       values_["controller_prompts"] = before;
       r3hd_live::Change({{"R3HD_BUTTON_PROMPTS", before}});
-      // A launch with Xbox prompts prepares no artwork (it costs seconds); the next launch does, if this one is saved.
-      const bool next = r3hd_live::Launch("R3HD_BUTTON_PROMPTS") == "xbox";
-      record_["controller_prompts"] = next ? Status{State::kRestart, ""} : Status{State::kFailed, "artwork"};
+      record_["controller_prompts"] = {State::kFailed, "artwork"};   // D-500: every launch tries to prepare it
       REXLOG_WARN("R3HD live prompts=playstation refused: this launch has no artwork plan");
       return;
     }
@@ -190,6 +203,43 @@ class Session {
       record_["window_size"] = {State::kFailed, "window"};
       ++late_changes_;
     }
+  }
+
+  // G6-P243 (D-467): the renderer makes its part again between two frames (rex/r3hd_rescale.h).
+  void PostRescale() {
+    if (rescale_posted_) return;
+    rescale_posted_ = true;
+    hooks_.later([this] { Rescale(); });
+  }
+  void Rescale() {
+    rescale_posted_ = false;
+    if (!open_) return;
+    SettleScale();
+    rex::ui::Window* window = hooks_.window ? hooks_.window() : nullptr;
+    const Size picture = window ? Size{int(window->GetActualPhysicalWidth()), int(window->GetActualPhysicalHeight())} : Size{};
+    const std::string scale = DrawScale(At(values_, "render_scale", "auto"), At(values_, "ultrawide") == "on", picture);
+    REXLOG_INFO("R3HD live scale setting={} picture={}x{} wanted={} runs={}", At(values_, "render_scale"), picture.width,
+                picture.height, scale, DrawScaleNow(r3hd_live::Shared().draw_scale_x2.load()));
+    r3hd_live::Change({{kDrawScaleEnv, scale}});
+  }
+  // The renderer went back to the resolution before (it reports why): the choice goes back too.
+  void SettleScale() {
+    std::string why;
+    const std::string runs = DrawScaleNow(r3hd_live::Shared().draw_scale_x2.load());
+    switch (r3hd_live::Find(kDrawScaleEnv, &why)) {
+      case r3hd_live::State::kFailed: break;
+      case r3hd_live::State::kAdopted:
+        if (r3hd_live::Peek(kDrawScaleEnv) == runs) scale_before_ = At(values_, "render_scale", "auto");
+        return;
+      default: return;
+    }
+    REXLOG_WARN("R3HD live scale setting={} failed={} runs={}", At(values_, "render_scale"), why, runs);
+    // The setting before, if it still means what runs; else the resolution that runs, by its own name.
+    const std::string rows = runs == "1.5" ? runs : runs.empty() ? "auto" : runs.substr(runs.find('x') + 1);
+    values_["render_scale"] = scale_before_ == "auto" || scale_before_ == rows ? scale_before_ : rows;
+    record_["render_scale"] = {State::kFailed, why};
+    r3hd_live::Change({{kDrawScaleEnv, runs}});
+    ++late_changes_;
   }
 
   // One disconnection and connection for everything chosen until now; later choices post another one.
@@ -251,7 +301,10 @@ class Session {
   Values values_;    // what was chosen last (live keys)
   Values in_force_;  // what the presenter runs
   std::map<std::string, Status> record_;
+  std::string scale_before_;  // the last render_scale the renderer really runs
+  std::chrono::steady_clock::time_point follow_size_until_{};
   unsigned late_changes_ = 0;
+  bool rescale_posted_ = false;
   bool open_ = false, reconnect_posted_ = false, fail_next_ = false;
 };
 

@@ -66,12 +66,12 @@ def resolver_checks():
     S = reg["settings"]
     prefs = {k for k, s in S.items() if rs.scope(s) == "preference"}
     check("registry: display, rendering resolution, cursor and save clock are preferences (M31: window size, diagnostics)",
-          prefs == {"display", "window_size", "render_scale", "cursor", "save_clock", "diagnostics",
+          prefs == {"display", "window_size", "ultrawide", "field_of_view", "render_scale", "msaa", "cursor", "save_clock", "diagnostics",
                       "gameplay_subtitles", "game_language", "ui_language", "discord_presence", "dualsense_light",
                       "dualsense_trigger", "dualsense_trigger_strength", "dualsense_speaker", "dualsense_speaker_volume", "mouse_camera", "mouse_sensitivity",
                       "mouse_buttons", "controller_prompts", "display_vsync", "frame_gen", "frame_rate_limit", "hud_toggle",
-                      "controller_camera_sensitivity", "controller_left_deadzone", "controller_right_deadzone",
-                      "subtitle_background"})  # independent Settings preferences (D-138: mouse; D-220: V-Sync; D-301: HUD toggle; D-397: framegen; D-421: frame rate limit; D-432: sticks and camera; D-438: subtitle background)
+                      "controller_camera_sensitivity", "controller_invert_camera", "controller_left_deadzone", "controller_right_deadzone",
+                      "controller_vibration", "brightness", "picture_scaling", "scale_when_slow", "mono_sound", "background_sound", "subtitle_background", "subtitle_size"})  # independent Settings preferences (D-138: mouse; D-220: V-Sync; D-301: HUD toggle; D-397: framegen; D-421: frame rate limit; D-432: sticks and camera; D-438: subtitle background)
     check("registry: the corrections stay preset settings; HD+ = layer_coords separate, texture_orient corrected (M43)",
           rs.scope(S["layer_coords"]) == rs.scope(S["texture_orient"]) == "preset"
           and S["layer_coords"]["hdplus"] == "separate" and S["texture_orient"]["hdplus"] == "corrected")
@@ -222,15 +222,16 @@ def static_checks():
     check("G6-P31: the level editor is the bundled pythonw.exe running the installation's editor; a dry run starts nothing",
           'Parent(p.python) + L"\\\\pythonw.exe"' in ed
           # G6-P39 (D-295): the same function starts the 3D editor (threeD); the classic editor is the default
-          and 'p.tools + (threeD ? L"\\\\r3hd_scene_view.py" : L"\\\\r3hd_level_editor.py")' in ed
+          and 'threeD ? L"\\\\r3hd_scene_view.py" : L"\\\\r3hd_level_editor.py")' in ed
           and 'Parent(p.python) + L"\\\\_r3hd_scene_gl.pyd"' in ed and "bool threeD = false" in ed
           and "CreateProcessW(pyw.c_str()" in ed and ed.index("if (dryRun) return true;") < ed.index("CreateProcessW(")
-          and src.count("StartLevelEditor(") == 4)
+          and src.count("StartLevelEditor(") == 6)
+    check("G6-P262: the Mod Workshop starts the same way", 'p.tools + (workshop ? L"\\\\r3hd_workshop.py" :' in ed)
     check("Play is play.ps1 -UserHome HOME, hidden; the dry run is play.ps1's own -DryRun",
           'p.tools + L"\\\\play.ps1", L"-UserHome", p.home' in src and 'args.push_back(L"-DryRun")' in src
           and src.count("CREATE_NO_WINDOW") == 2)
-    check("settings are saved only through the engine's set-preset (the launcher never names settings.json)",
-          'EngineArgs(p, L"set-preset")' in src and not re.search(r'L"[^"]*settings\.json', src))
+    check("settings are saved only through the engine's set-preset (the launcher never opens settings.json)",
+          'EngineArgs(p, L"set-preset")' in src and not re.search(r'L"([^"]*\\\\)?settings\.json', src))
     check("UI test: a private desktop is made current before any window, and no modal box is shown there",
           src.index("CreateDesktopW(") < src.index("SetThreadDesktop(desk)") < src.index("if (!CreateUi(inst)) return 1;\n  ShowWindow(g.hwnd, SW_SHOWNOACTIVATE)")
           and src.count("MessageBoxW(g.hwnd") == 1 and "if (g.testMode) { Note(L\"dialog: \"" in src)
@@ -265,7 +266,7 @@ def static_checks():
     pallow = json.loads((ROOT / "config" / "release" / "payload_allowlist.json").read_text(encoding="utf-8"))
     check("payload: the launcher is staged to app/r3hd_launcher.exe with the launcher_native role",
           defn["launcher"]["dest"] == engine.LAUNCHER == "app/r3hd_launcher.exe"
-          and pallow["binaries"].get("app/r3hd_launcher.exe") == "launcher_native" and defn["version"].startswith(("0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0", "0.35.0", "0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0", "1.6.0", "1.7.0", "1.7.1", "1.8.0")))
+          and pallow["binaries"].get("app/r3hd_launcher.exe") == "launcher_native" and defn["version"].startswith(("0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0", "0.35.0", "0.36.0", "0.49.0", "0.50.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.4.1", "1.4.2", "1.5.0", "1.6.0", "1.7.0", "1.7.1", "1.8.0", "1.9.0", "2.0.0")))
     bat = (TOOLS / "build_milestone8.bat").read_text(encoding="utf-8")
     check("build: launcher built before the regressions, this regression in the build",
           "call tools\\launcher\\build_launcher.bat || exit /b 1" in bat and "python tools\\m30_launcher_regression.py || exit /b 1" in bat
@@ -375,6 +376,19 @@ def launcher_checks(keep, skip_runtime=False):
             code, _d, log, _o = ui(home, t, "editor", "page mods\nclick leveleditor\nclick close\n")
             check("G6-P31: the Mods page's Level editor button (UI test: dry run, no window)",
                   code == 0 and "level editor: dry run" in log and "pythonw.exe" in log, log[-400:])
+            code, out = run_launcher(home, t, "--mod-workshop", "--dry-run", "--no-ui")
+            check("G6-P262: --mod-workshop --dry-run names pythonw.exe, the workshop's script and this home; nothing starts",
+                  code == 0 and "R3HD_LAUNCHER MOD_WORKSHOP DRY_RUN" in out and "pythonw.exe" in out
+                  and "r3hd_workshop.py" in out and str(home) in out, out[-300:])
+            code, _d, log, _o = ui(home, t, "workshop", "page mods\nclick modworkshop\nclick close\n")
+            check("G6-P262: the Mods page's Mod Workshop button (UI test: dry run, no window)",
+                  code == 0 and "mod workshop: dry run" in log and "r3hd_workshop.py" in log, log[-400:])
+            code, out = run_launcher(home, t, "--earlier-saves", "--dry-run", "--no-ui")
+            check("G6-P270: --earlier-saves --dry-run names the window's script and this home; nothing starts",
+                  code == 0 and "R3HD_LAUNCHER EARLIER_SAVES DRY_RUN" in out and "r3hd_saves_window.py" in out and str(home) in out, out[-300:])
+            code, _d, log, _o = ui(home, t, "saves", "page advanced\nclick earliersaves\nclick close\n")
+            check("G6-P270: the Troubleshooting page's Earlier saves button (UI test: dry run, no window)",
+                  code == 0 and "earlier saves: dry run" in log and "r3hd_saves_window.py" in log, log[-400:])
             # G6-P39 (D-295): the 3D Level Remix Editor entry. A dry run only checks that files exist, so a folder of
             # empty stand-ins names the bundled runtime layout (pythonw.exe and the OpenGL bridge beside python.exe).
             py3d = t / "py3d"
@@ -417,7 +431,7 @@ def launcher_checks(keep, skip_runtime=False):
 
             script = "\n".join([
                 "dump initial", "shot vanilla_96", "set render_scale 2", "set display fullscreen", "click save", "dump s1",
-                "profile hdplus", "set gameplay_subtitles all", "click save", "dump s2", "reload", "dump s2r", "profile custom", "dump c1",
+                "profile hdplus", "dump s2p", "click save", "dump s2", "reload", "dump s2r", "profile custom", "dump c1",
                 "page corrections", "dump k1", "dpi 144", "dump k144", "dpi 96", "page settings", "set texture_orient original",
                 "click save", "dump s3", "shot custom_96", "profile vanilla", "dump v1", "profile custom", "dump c2",
                 "profile vanilla", "click save", "reload", "profile custom", "dump c3", "set layer_coords separate",
@@ -435,8 +449,10 @@ def launcher_checks(keep, skip_runtime=False):
                       d["s1"]["dirty"] == "0" and d["s1"]["status"].startswith("Saved"))
                 check("UI: HD+ shows its corrections (fixed) and keeps the preferences",
                       d["s2"]["setting.layer_coords"] == "separate enabled=0" and d["s2"]["setting.render_scale"] == "2 enabled=1")
-                check("UI (D-090): gameplay subtitles are a check box under any profile; saved on HD+ it stays HD+",
-                      d["s2"]["setting.gameplay_subtitles"] == "all enabled=1" and d["s2r"]["profile"] == "hdplus"
+                check("UI (D-090, D-549): gameplay subtitles are a check box under any profile, on as soon as HD+ is chosen and "
+                      "off again with Vanilla; saved on HD+ it stays HD+",
+                      d["s2p"]["setting.gameplay_subtitles"] == "all enabled=1"
+                      and d["v1"]["setting.gameplay_subtitles"] == "original enabled=1" and d["s2"]["setting.gameplay_subtitles"] == "all enabled=1" and d["s2r"]["profile"] == "hdplus"
                       and d["s2r"]["setting.gameplay_subtitles"] == "all enabled=1")
                 check("UI: Custom starts from the profile shown before (HD+), nothing changed yet",
                       d["c1"]["custom_base"] == "hdplus" and d["c1"]["setting.layer_coords"] == "separate enabled=1"
@@ -446,20 +462,22 @@ def launcher_checks(keep, skip_runtime=False):
                       "profile, the button prompts (below it, left column), the score HUD key (under them), Display, then "
                       "gameplay subtitles (moved under Display), then Mouse; no correction is on it",
                       d["c1"].get("setting.red_correction") == "bypass enabled=1"
-                      and order[:7] == ["profile", "controller_prompts", "hud_toggle", "frame_rate_limit", "frame_rate_limit_entry", "frame_gen",
-                                     "display"]  # D-421
+                      and order[:8] == ["profile", "controller_prompts", "hud_toggle", "subtitle_size", "frame_rate_limit", "frame_rate_limit_entry",
+                                     "frame_gen", "display"]  # D-421, D-525
                       and d["c1"].get("setting.hud_toggle") == "off enabled=1" and "render_scale" in order and "gameplay_subtitles" in order
                       and "mouse_camera" in order and not {"combo_close", "red_correction", "sky_clear", "lit_uv_scroll", "power_swirl", "beam_color",
-                                    "lockon_far_color", "crown_cutout", "seamless_loops"} & set(order)
+                                    "lockon_far_color", "crown_cutout", "seamless_loops", "texture_filter", "edge_smoothing",
+                                    "saving_box"} & set(order)
                       and order.index("display") < order.index("render_scale") < order.index("gameplay_subtitles")
                       < order.index("mouse_camera"), d["c1"].get("settings_tab_order"))
                 k1 = d.get("k1", {})
                 korder = k1.get("corrections_tab_order", "").split(",")
-                check("UI (D-161, D-218, D-219, D-221, D-363, D-447): the Corrections page: Tab walks the eleven corrections in order; focus on the first; "
+                check("UI (D-161, D-218, D-219, D-221, D-363, D-447): the Corrections page: Tab walks the fourteen corrections in order; focus on the first; "
                       "it names the Custom profile and its base; the charge trail is on (HD+ base); layout holds at 96 and 144 DPI",
                       k1.get("page") == "corrections"
                       and korder == ["combo_close", "layer_coords", "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
-                                     "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "seamless_loops"]
+                                     "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "seamless_loops",
+                                     "texture_filter", "edge_smoothing", "saving_box"]  # G6-P235
                       and k1.get("setting.lit_uv_scroll") == "applied enabled=1" and k1.get("focus") == "combo_close"
                       and k1.get("corrections_profile", "").startswith("Active profile: Custom, starting from HD+.")
                       and all(layout_ok(d.get(k, {})) and d.get(k, {}).get("text_clipped") == "0" for k in ("k1", "k144")),
@@ -484,7 +502,7 @@ def launcher_checks(keep, skip_runtime=False):
                 check("UI: the final file is the resolver's (Custom base Vanilla with layer_coords from the Play save; "
                       "preferences kept)", s == {"schema": 3, "preset": "custom", "base": "vanilla",
                                                  "overrides": {"layer_coords": "separate"},
-                                                 "preferences": {"display": "fullscreen", "gameplay_subtitles": "all",
+                                                 "preferences": {"display": "fullscreen",
                                                                  "render_scale": "2", "ui_language": "en", "dualsense_light": "on", "dualsense_trigger": "on"}},
                       json.dumps(s))  # D-108: a new home stores both DualSense options on
             if keep:

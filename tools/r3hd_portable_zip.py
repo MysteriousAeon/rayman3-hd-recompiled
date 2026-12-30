@@ -23,6 +23,7 @@ TOP = "Rayman3HDRecompiled-Portable"
 DATE = (1980, 1, 1, 0, 0, 0)
 RECOMPLAUNCHER = "recomplauncher.json"
 RECOMPLAUNCHER_SOURCE = ROOT / "config/release" / RECOMPLAUNCHER
+RECOMPLAUNCHER_LINUX = "RecompLauncher.sh"  # the Linux program of the same file; tools/linux/r3hd_linux_package.py writes it
 
 
 def digest(data):
@@ -57,11 +58,13 @@ def defined_members():
             {"app/python/python311.zip", "app/python/python311._pth"})
 
 
-def check_recomplauncher(raw, members, play_script):
+def check_recomplauncher(raw, members, play_script=None, platform="windows"):
+    """One file for every download (D-547): RecompLauncher runs the first listed program made for the player's system, so the Windows
+    interpreter comes first and the Linux script second. members: the files of the package for `platform`; that one must start there."""
     meta = json.loads(raw)
     if meta.get("format") != 1:
         raise ValueError("Unsupported RecompLauncher manifest format")
-    if b"[switch]$RecompLauncher" not in play_script:
+    if platform == "windows" and b"[switch]$RecompLauncher" not in play_script:
         raise ValueError("RecompLauncher needs a current staged play.ps1")
     script = "app/tools/r3hd_portable.py"
     # G6-P170 (D-387): Play runs the windowless interpreter (RecompLauncher starts it without hiding a console);
@@ -69,7 +72,8 @@ def check_recomplauncher(raw, members, play_script):
     for action, verb, extra, interpreter in (("start", "play", [], "app/python/pythonw.exe"),
                                              ("prepare", "prepare", ["--source={input:game}"], "app/python/python.exe")):
         command = meta[action]
-        if command["program"] != [interpreter] or interpreter not in members:
+        runs = interpreter if platform == "windows" else RECOMPLAUNCHER_LINUX
+        if command["program"] != [interpreter, RECOMPLAUNCHER_LINUX] or runs not in members:
             raise ValueError(f"Invalid RecompLauncher {action} program")
         if script not in members or command["args"] != ["-I", "-B", "{install}/" + script, "recomplauncher", verb, *extra]:
             raise ValueError(f"Invalid RecompLauncher {action} entry point")
@@ -80,8 +84,9 @@ def check_recomplauncher(raw, members, play_script):
     for action, arg in added:
         if not (play_arg if action == "start" else re.compile(r"--first-profile=(vanilla|hdplus)")).fullmatch(arg):
             raise ValueError(f"Invalid RecompLauncher {action} argument {arg!r}")
-    if ("start", "--open-settings") in added and "app/r3hd_launcher.exe" not in members:
-        raise ValueError("The RecompLauncher Settings choice needs app/r3hd_launcher.exe")
+    window = "app/r3hd_launcher.exe" if platform == "windows" else "app/tools/linux/r3hd_settings_gui.py"
+    if ("start", "--open-settings") in added and window not in members:
+        raise ValueError(f"The RecompLauncher Settings choice needs {window}")
 
 
 def build(stage, out, development_id, crt_dir, public_release=False, recomplauncher=False):
@@ -140,7 +145,7 @@ def build(stage, out, development_id, crt_dir, public_release=False, recomplaunc
     files["app/licenses/portable_crt.json"] = encoded(crt)
     # G6-P31 (D-287): the level editor entry, the same launcher entry as the installed Start menu item
     files.update({"Play.cmd": command("play"), "Settings.cmd": command("settings"),
-                  "Level Editor.cmd": command("level-editor"),
+                  "Level Editor.cmd": command("level-editor"), "Mod Workshop.cmd": command("mod-workshop"),
                   "PORTABLE.txt": (ROOT / "tools/installer/PORTABLE.txt").read_bytes().replace(b"\r\n", b"\n"),
                   lgpl.name: lgpl.read_bytes()})
     if recomplauncher:
@@ -190,7 +195,7 @@ def check(path):
                 raise ValueError("Public portable metadata differs from the approved payload")
         if set(payload["files"]) != defined_members() - {"app/play.cmd", "app/settings.cmd"}:
             raise ValueError("Archive payload differs from the exact release definition")
-        additions = {"Play.cmd", "Settings.cmd", "Level Editor.cmd", "PORTABLE.txt", "payload.json", "app/tools/r3hd_portable.py",
+        additions = {"Play.cmd", "Settings.cmd", "Level Editor.cmd", "Mod Workshop.cmd", "PORTABLE.txt", "payload.json", "app/tools/r3hd_portable.py",
                      "app/python/vcruntime140.dll", "app/licenses/PORTABLE-CRT.txt", "app/licenses/portable_crt.json",
                      f"r3hd-lgpl-source-{payload['version']}.zip"}
         if manifest.get("recomplauncher") is True:

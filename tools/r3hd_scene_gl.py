@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""G6-P37 / G6-P39: a small textured 3D view of a level's static scene (Windows, OpenGL 1.1 through _r3hd_scene_gl).
+"""G6-P37 / G6-P39: a small textured 3D view of a level's static scene (OpenGL 1.1 through _r3hd_scene_gl, on Linux through
+r3hd_scene_x11.py, which has the same calls: D-498).
 
     python tools/r3hd_scene_gl.py render-test LEVEL --out FILE.png [--game DIR] [--view NAME]   # hidden, offscreen
     python tools/r3hd_scene_gl.py view LEVEL [--game DIR]                                     # visible window (a person)
@@ -38,8 +39,12 @@ def bridge():
     global _bridge
     if _bridge is not None:
         return _bridge
+    if sys.platform.startswith("linux"):
+        import r3hd_scene_x11 as b
+        _bridge = b
+        return b
     if sys.platform != "win32":
-        raise ls.SceneError("UNSUPPORTED", "the 3D view needs Windows (opengl32.dll)")
+        raise ls.SceneError("UNSUPPORTED", "the 3D view needs Windows or Linux")
     try:
         import _r3hd_scene_gl as b
     except ImportError:

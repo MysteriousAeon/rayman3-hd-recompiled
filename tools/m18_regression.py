@@ -198,7 +198,15 @@ check(all(word not in section for word in ("0x82836F64", "0x82875F4C", "M18Store
 check("achievement" not in section.lower(), "achievements are not touched")
 sky_body = section[section.index("void SkyClearTest("):section.index("static bool HudGateHidden(")]
 menu_mark = "// G6-P227 (D-453): the Help & Options entry"  # after the HUD code; it writes the menu page on purpose
-hud_section = section[section.index("static bool HudGateHidden("):section.index(menu_mark)]
+subtitle_mark = "// G6-P295: larger subtitles"  # between them; it lends the title a longer text for one call, on purpose
+hud_section = section[section.index("static bool HudGateHidden("):section.index(subtitle_mark)]
+subtitle_section = section[section.index(subtitle_mark):section.index(menu_mark)]
+check(re.findall(r"M18Store\((.*?)\);", subtitle_section) == ["r3hd_subsize::kScreen, screen", "r3hd_subsize::kScreen, shown", "address, t.guest"]
+      and subtitle_section.count("std::memcpy(text, own, sizeof(own));") == 1
+      and subtitle_section.count("std::memcpy(base + r3hd_subsize::kSizeY, keep, 8);") == 1
+      and subtitle_section.count("std::memcpy(base + r3hd_subsize::kScaleY, scale, 8);") == 1
+      and "base[r3hd_subsize::kFont] = font;" in subtitle_section,
+      "larger subtitles: the text record, the font, its size, its shape and the screen are put back after the call")
 menu_section = section[section.index(menu_mark):]
 check(menu_section.count("M18Store(") == 1 and "void Store(uint32_t a, uint32_t v) { M18Store(a, v); }" in menu_section
       and "memcpy(M18Base()" not in menu_section and "r3hd_settings_menu::AddEntry(SettingsMenuGuest{}, place)" in menu_section

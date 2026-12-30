@@ -31,6 +31,7 @@ application interface in bin/r3hd. Its dependencies retain their own terms:
   cppDES                        MIT                  licenses/cppDES-LICENSE.txt
   disruptorplus                 MIT                  licenses/disruptorplus-LICENSE.txt
   TinySHA1                      ISC-style            licenses/TinySHA1-LICENSE.txt
+  AMD FidelityFX FSR 1, CAS     MIT                  licenses/FidelityFX-LICENSE.txt
   DXBC container hash           NCSA                 licenses/DirectXShaderCompiler-LICENSE.txt
 
 Vulkan/SPIR-V components
@@ -48,7 +49,7 @@ Copyright (c) 2015-2020 The Khronos Group Inc. Modifications Copyright (C) 2020
 Advanced Micro Devices, Inc. All rights reserved.
 The SPIRV-Tools optimizer/validation SDK is not bundled. Optional developer
 validation can load a separately installed host SDK; it is not required to play.
-Exact dependency pins are recorded in BUILDINFO.json beside the release archive.
+These libraries are compiled from the sources pinned by the ReXGlue SDK commit above.
 
 Replaceable LGPL libraries
 -------------------------
@@ -62,7 +63,7 @@ bin/libmspack.so: libmspack lzxd.c, commit
 librexruntime.so loads these shared libraries by name. You may replace them with
 compatible builds from modified source; no other program component contains their
 code. Source is distributed from the same download location as this program:
-r3hd-lgpl-source-1.1.0-linux-x86_64.zip. See licenses/LGPL-SOURCE.txt for complete
+r3hd-lgpl-source-<version>-linux-x86_64.zip. See licenses/LGPL-SOURCE.txt for complete
 source contents and rebuild/replacement commands.
 
 Other source-header terms retained by the SDK include stb_image (public domain
@@ -91,6 +92,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+PlayStation button pictures
+---------------------------
+The optional PlayStation button presentation uses nine PS3-derived glyph images under
+app/assets/playstation_prompts. Those images belong to their rights holders and are
+excluded from the project's MIT licence; inclusion is not a claim of redistribution
+rights.
 
 Application icons
 -----------------

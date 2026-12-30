@@ -419,6 +419,14 @@ def main() -> int:
     a = ap.parse_args()
     if a.cmd == "selftest":
         return selftest()
+    if a.cmd in ("build", "portable"):
+        import r3hd_disk_preflight  # G6-P251
+        with r3hd_disk_preflight.guard("package") as go:
+            return run(a) if go else 4
+    return run(a)
+
+
+def run(a) -> int:
     defn = json.loads(DEFINITION.read_text(encoding="utf-8"))
     py = Path(a.python_dir) if a.python_dir else default_python_dir()
     try:

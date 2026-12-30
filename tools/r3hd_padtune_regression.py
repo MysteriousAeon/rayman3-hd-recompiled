@@ -5,6 +5,7 @@ desktop the launcher test path uses; run the whole script under tools/r3hd_isola
 
   * evidence ties: tools/r3hd_padtune.h's title dead zone (9830) and scale are the constants the title's poll
     sub_822331D8 loads (0x82014B70 = 9830.0f, 0x82014B74 = 100 / 32767), read from the decrypted image when present
+  * the inverted camera (G6-P258, D-479) goes the same way: registry, texts, play.ps1, Linux, runtime, launcher list
   * registry: three controller preferences with the header's ranges and defaults (30 / 30 / 100), the same in every
     preset; English and Turkish label and help; engine refuses values outside the range, stores nothing at defaults
   * play.ps1 (source and -DryRun with the built executable and extracted data, read only): parameters, defaults,
@@ -40,6 +41,7 @@ IMAGE = ROOT / "private" / "work" / "default_image.bin"
 KEYS = {"controller_camera_sensitivity": ("ControllerCameraSensitivity", "R3HD_PAD_CAMERA", 20, 100, "100"),
         "controller_left_deadzone": ("ControllerLeftDeadzone", "R3HD_PAD_LEFT_DEADZONE", 5, 60, "30"),
         "controller_right_deadzone": ("ControllerRightDeadzone", "R3HD_PAD_RIGHT_DEADZONE", 5, 60, "30")}
+INVERT, INVERT_VALUES = "controller_invert_camera", ["off", "horizontal", "vertical", "both"]  # G6-P258 (D-479)
 checks, skipped = [], []
 
 
@@ -100,6 +102,13 @@ def registry_checks():
         check(f"strings: {key} label and help in English and Turkish",
               s and all(strings.get(s[f], {}).get("en") == s[f] and strings.get(s[f], {}).get("tr")
                         and strings[s[f]]["tr"] != s[f] for f in ("label", "help")))
+    s = reg["settings"].get(INVERT) or {}
+    check("registry: the inverted camera is a controller preference, off in every preset",
+          s.get("group") == "controller" and s.get("scope") == "preference" and s.get("values") == INVERT_VALUES
+          and s["vanilla"] == s["hdplus"] == "off" and s["launcher"] == "ControllerInvertCamera", s)
+    check("strings: the inverted camera's label, help and values in English and Turkish",
+          s and all(strings.get(x, {}).get("en") == x and strings[x].get("tr", x) != x
+                    for x in [s["label"], s["help"], *(v for v in s["value_labels"].values() if v != "Off")]))
     check("strings: the Controller tab's heading in English and Turkish",
           strings.get("Sticks and camera", {}).get("tr") == "Analog çubuklar ve kamera")
     data = rs.make_settings(reg, "hdplus")
@@ -111,7 +120,7 @@ def registry_checks():
           data["preferences"].get("controller_left_deadzone") == "12" and out["controller_left_deadzone"] == "12"
           and out["controller_camera_sensitivity"] == "55" and out["controller_right_deadzone"] == "30", data)
     for bad in ("controller_left_deadzone=4", "controller_right_deadzone=61", "controller_camera_sensitivity=9",
-                "controller_camera_sensitivity=101", "controller_left_deadzone=abc"):
+                "controller_camera_sensitivity=101", "controller_left_deadzone=abc", INVERT + "=up"):
         try:
             rs.make_settings(reg, "vanilla", pairs=[bad])
             refused = False
@@ -128,11 +137,17 @@ def play_checks():
               f"[ValidateRange({lo}, {hi})][int]${param} = {default}," in src and f"{param} = '{key}'" in src
               and f"$env:{env} = [string]${param}" in src and test_only and f"'{env}'" in test_only[1]
               and src.index(f"$env:{env} = ") > src.index("foreach ($name in $testOnly)"))
+    check("play.ps1: -ControllerInvertCamera, its mapping and variable, cleared before a launch",
+          "[ValidateSet('off', 'horizontal', 'vertical', 'both')][string]$ControllerInvertCamera = 'off'," in src
+          and f"ControllerInvertCamera = '{INVERT}'" in src and "$env:R3HD_PAD_INVERT = $ControllerInvertCamera" in src
+          and test_only and "'R3HD_PAD_INVERT'" in test_only[1]
+          and src.index("$env:R3HD_PAD_INVERT = ") > src.index("foreach ($name in $testOnly)"))
     check("play.ps1: the test-only switch R3HD_PADTUNE_TEST is cleared before a launch",
           test_only and "'R3HD_PADTUNE_TEST'" in test_only[1] and "'R3HD_PADTUNE_TEST_DUTY'" in test_only[1])
     linux = (TOOLS / "linux" / "r3hd_play.py").read_text(encoding="utf-8")
     check("Linux launcher mirrors the parameters and variables",
           all(f'"{p}": "{k}"' in linux and f'"{e}": "{p}"' in linux for k, (p, e, *_r) in KEYS.items())
+          and f'"ControllerInvertCamera": "{INVERT}"' in linux and '"R3HD_PAD_INVERT": "ControllerInvertCamera"' in linux
           and '"R3HD_PADTUNE_TEST"' in linux and '"R3HD_PADTUNE_TEST_DUTY"' in linux)
     if not (BUILD / "r3hd.exe").is_file() or not (GAME / "Default.xex").is_file():
         skip("play.ps1 dry runs", "the built executable or the extracted data is missing")
@@ -147,20 +162,21 @@ def play_checks():
         return r.returncode, line, out
 
     code, line, out = dry()
-    check("play -DryRun: defaults without settings", code == 0 and line == "left_deadzone=30 right_deadzone=30 camera=100",
+    check("play -DryRun: defaults without settings", code == 0 and line == "left_deadzone=30 right_deadzone=30 camera=100 invert=off",
           out[-400:])
     reg = rs.load_registry()
     with tempfile.TemporaryDirectory(prefix="r3hd_padtune_play_") as tmp:
         f = Path(tmp) / "settings.json"
         f.write_text(json.dumps(rs.make_settings(reg, "hdplus", pairs=[
-            "controller_left_deadzone=12", "controller_right_deadzone=45", "controller_camera_sensitivity=60"])),
+            "controller_left_deadzone=12", "controller_right_deadzone=45", "controller_camera_sensitivity=60",
+            INVERT + "=vertical"])),
             encoding="utf-8")
         code, line, out = dry("-SettingsFile", str(f))
         check("play -DryRun: saved choices reach the launch", code == 0
-              and line == "left_deadzone=12 right_deadzone=45 camera=60", out[-400:])
+              and line == "left_deadzone=12 right_deadzone=45 camera=60 invert=vertical", out[-400:])
         code, line, out = dry("-SettingsFile", str(f), "-ControllerCameraSensitivity", "25")
         check("play -DryRun: an explicit parameter wins over the saved choice", code == 0
-              and line == "left_deadzone=12 right_deadzone=45 camera=25", out[-400:])
+              and line == "left_deadzone=12 right_deadzone=45 camera=25 invert=vertical", out[-400:])
 
 
 def runtime_checks():
@@ -202,7 +218,8 @@ def runtime_checks():
         data = dll.read_bytes()
         check("runtime: the built runtime carries the configuration and test lines",
               b"R3HD padtune state=" in data and b"R3HD padtune_test push polls=" in data
-              and b"R3HD_PAD_LEFT_DEADZONE" in data and b"R3HD_PAD_CAMERA" in data)
+              and b"R3HD_PAD_LEFT_DEADZONE" in data and b"R3HD_PAD_CAMERA" in data
+              and b"R3HD_PAD_INVERT" in data)
     else:
         skip("built runtime strings", "no runtime built after the patch")
 
@@ -245,9 +262,14 @@ def launcher_checks(keep):
             check("the sliders show only on the Controller tab (not the Settings page, not the Keyboard tab)",
                   all(" visible=0 " in sl(d.get(n, {}), k) for n in ("settings0", "keys0") for k in KEYS),
                   [sl(d.get("settings0", {}), k) for k in KEYS])
+            check("Controller tab: the inverted camera is a list of four values, shown as Off",
+                  p0.get(f"list.{INVERT}") == "first=off last=both count=4 shown=Off", p0.get(f"list.{INVERT}"))
+            check("the inverted camera's list and hover help in Turkish",
+                  d.get("padtr", {}).get(f"list.{INVERT}", "").endswith("shown=Kapalı")
+                  and "ters çevirir" in d["padtr"].get(f"tooltip.{INVERT}", ""), d.get("padtr", {}).get(f"list.{INVERT}"))
             check("hover help registered for each (English)",
                   all(p0.get(f"tooltip.{k}", "").split(" ", 1)[-1] == rs.load_registry()["settings"][k]["help"]
-                      for k in KEYS), [p0.get(f"tooltip.{k}") for k in KEYS])
+                      for k in [*KEYS, INVERT]), [p0.get(f"tooltip.{k}") for k in KEYS])
             for n in ("pad0", "pad120", "pad144", "padtr", "padtr144"):
                 check(f"Controller tab layout {n}: no overlap, nothing outside, no clipped text",
                       m30.layout_ok(d.get(n, {})) and d.get(n, {}).get("text_clipped", "").startswith("0"),
@@ -265,7 +287,7 @@ def launcher_checks(keep):
             d = run("edit", ["page pad", "focus setting:controller_left_deadzone", "press E04D", "press E04D",
                              "dump right2", "press E04F", "dump end", "press E047", "dump home",
                              "set controller_left_deadzone 12", "set controller_right_deadzone 45",
-                             "set controller_camera_sensitivity 60", "dump set", "click save", "dump saved"])
+                             "set controller_camera_sensitivity 60", f"set {INVERT} vertical", "dump set", "click save", "dump saved"])
             check("keyboard: Right arrow steps exactly 1%, End / Home reach 60% / 5%",
                   " value=32% " in sl(d.get("right2", {}), "controller_left_deadzone")
                   and " value=60% " in sl(d.get("end", {}), "controller_left_deadzone")
@@ -273,22 +295,25 @@ def launcher_checks(keep):
                   and d.get("right2", {}).get("focus") == "controller_left_deadzone",
                   [sl(d.get(n, {}), "controller_left_deadzone") for n in ("right2", "end", "home")])
             st = m30.settings(home)
-            check("save: the three choices stored as preferences",
+            check("save: the four choices stored as preferences",
                   st.get("preferences", {}).get("controller_left_deadzone") == "12"
                   and st["preferences"].get("controller_right_deadzone") == "45"
+                  and st["preferences"].get(INVERT) == "vertical"
                   and st["preferences"].get("controller_camera_sensitivity") == "60", st.get("preferences"))
             d = run("reload", ["page pad", "dump loaded", "click restorepad", "dump restored", "click save",
                                "dump saved2"])
             ld = d.get("loaded", {})
             check("reload shows the saved values",
                   " value=12% " in sl(ld, "controller_left_deadzone") and " value=45% " in sl(ld, "controller_right_deadzone")
+                  and ld.get(f"list.{INVERT}", "").endswith("shown=Up and down")
                   and " value=60% " in sl(ld, "controller_camera_sensitivity"), [sl(ld, k) for k in KEYS])
             rd = d.get("restored", {})
             check("Restore controller defaults puts the sticks and camera back to 30% / 30% / 100%",
                   " value=30% " in sl(rd, "controller_left_deadzone") and " value=30% " in sl(rd, "controller_right_deadzone")
+                  and rd.get(f"list.{INVERT}", "").endswith("shown=Off")
                   and " value=100% " in sl(rd, "controller_camera_sensitivity"), [sl(rd, k) for k in KEYS])
             st = m30.settings(home)
-            check("saved defaults store nothing", not any(k in json.dumps(st) for k in KEYS), st.get("preferences"))
+            check("saved defaults store nothing", not any(k in json.dumps(st) for k in [*KEYS, INVERT]), st.get("preferences"))
         finally:
             for k, v in saved.items():
                 if v is None:

@@ -216,10 +216,11 @@ if EXE.exists() and "--skip-runtime-dry-run" not in sys.argv[1:]:
         code, out, _ = dry()
         check(code == 0 and out.get("preset") == "vanilla (launcher defaults)" and out.get("layer coord") == "original"
               and out.get("texture ori") == "original" and out.get("revisit") == "fixed", "dry run: legacy launch = vanilla")
-        code, out, _ = dry("-Preset", "hdplus")
+        code, out, text = dry("-Preset", "hdplus")
+        notes = set(re.findall(r"^preset note: (\w+): \w+ in HD\+ is provisional", text, re.M))
         check(code == 0 and out.get("preset") == "hdplus" and out.get("layer coord") == "separate"
               and out.get("texture ori") == "corrected" and out.get("combo close") == "delayed"
-              and out.get("preset note", "").startswith("texture_orient"), "dry run: hdplus")
+              and notes == {"texture_orient"}, "dry run: hdplus")
         code, out, _ = dry("-Preset", "vanilla")
         check(code == 0 and out.get("combo close") == "original", "dry run: Vanilla original Combo exit")
         code, out, _ = dry("-Preset", "hdplus", "-TextureOrient", "original")

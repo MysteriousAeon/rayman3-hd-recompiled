@@ -24,8 +24,10 @@ void PauseBeforeControllerLock() {
 }  // namespace rex::input::sdl
 
 #include "driver.inc"
-// The launch hook also starts the live settings session (r3hd_live_apply_test.cpp), which has no part in the pad order.
+// The launch hook also starts the live settings session (r3hd_live_apply_test.cpp) and completes the prepared shaders
+// (r3hd_first_shaders_test.cpp); neither has a part in the pad order.
 void StartLiveSettings() {}
+void CompleteShaderStorage() {}
 #include "launch.inc"
 #include <rex/input/input_system.h>
 

@@ -43,7 +43,9 @@ struct Row {
 inline constexpr Row kRows[] = {
     {"display", "", When::kNow},
     {"window_size", "", When::kNow},
-    {"render_scale", "", When::kRestart},
+    {"ultrawide", "R3HD_ULTRAWIDE", When::kNow},
+    {"field_of_view", "R3HD_FIELD_OF_VIEW", When::kNow},
+    {"render_scale", "", When::kRebuild},
     {"display_vsync", "R3HD_DISPLAY_VSYNC", When::kReconnect},
     {"frame_rate_limit", "", When::kReconnect},
     {"frame_gen", "", When::kReconnect},
@@ -58,13 +60,25 @@ inline constexpr Row kRows[] = {
     {"lockon_far_color", "R3HD_LOCKON_COLOR", When::kNow},
     {"crown_cutout", "R3HD_CROWN_CUTOUT", When::kNextLoad},
     {"seamless_loops", "R3HD_SEAMLESS_LOOPS", When::kNextBank},
+    {"texture_filter", "R3HD_TEXTURE_FILTER", When::kNow},
+    {"edge_smoothing", "R3HD_EDGE_SMOOTHING", When::kNow},
+    {"msaa", "R3HD_MSAA", When::kNow},
+    {"saving_box", "R3HD_SAVING_BOX", When::kNow},
     {"gameplay_subtitles", "R3HD_GAMEPLAY_SUBTITLES", When::kNow},
     {"subtitle_background", "R3HD_SUBTITLE_BACKGROUND", When::kNow},
+    {"subtitle_size", "R3HD_SUBTITLE_SIZE", When::kNow},
     {"hud_toggle", "R3HD_HUD_TOGGLE", When::kNow},
     {"controller_prompts", "R3HD_BUTTON_PROMPTS", When::kNow},
     {"controller_camera_sensitivity", "R3HD_PAD_CAMERA", When::kNow},
+    {"controller_invert_camera", "R3HD_PAD_INVERT", When::kNow},
     {"controller_left_deadzone", "R3HD_PAD_LEFT_DEADZONE", When::kNow},
     {"controller_right_deadzone", "R3HD_PAD_RIGHT_DEADZONE", When::kNow},
+    {"controller_vibration", "R3HD_VIBRATION", When::kNow},
+    {"scale_when_slow", "R3HD_SCALE_WHEN_SLOW", When::kNow},
+    {"picture_scaling", "R3HD_UPSCALE", When::kNow},
+    {"brightness", "R3HD_BRIGHTNESS", When::kNow},
+    {"mono_sound", "R3HD_SOUND_MONO", When::kNow},
+    {"background_sound", "R3HD_SOUND_BACKGROUND", When::kNow},
     {"mouse_camera", "", When::kNow},
     {"mouse_sensitivity", "", When::kNow},
     {"mouse_buttons", "", When::kNow},
@@ -146,20 +160,58 @@ inline Size WindowSize(const std::string& wanted, const Area& area) {
     return {int(std::lround(1280 * area.scale)), int(std::lround(720 * area.scale))};
   static constexpr Size k169[] = {{2560, 1440}, {1920, 1080}, {1600, 900}, {1280, 720}};
   static constexpr Size k1610[] = {{2560, 1600}, {1920, 1200}, {1280, 800}};
+  static constexpr Size kWide[] = {{3440, 1440}, {2560, 1080}, {2560, 720}, {1720, 720}};  // G6-P232
   Size size;
   if (std::sscanf(wanted.c_str(), "%dx%d", &size.width, &size.height) != 2) return {};
   const auto fits = [&](const Size& s) {
     return s.width + area.frame_width <= area.width && s.height + area.frame_height <= area.height;
   };
   if (area.width <= 0 || fits(size)) return size;
-  const bool is1610 = std::find(std::begin(k1610), std::end(k1610), size) != std::end(k1610);
-  for (const Size* s = is1610 ? std::begin(k1610) : std::begin(k169), *end = is1610 ? std::end(k1610) : std::end(k169);
-       s != end; ++s)
-    if (s->width < size.width && fits(*s)) return *s;
+  const auto listed = [&](const auto& list) { return std::find(std::begin(list), std::end(list), size) != std::end(list); };
+  Size smaller;
+  const auto reduce = [&](const auto& list) {
+    for (const Size& s : list)
+      if (!smaller.width && s.width < size.width && fits(s)) smaller = s;
+  };
+  if (listed(kWide)) {  // a wide window keeps its shape: the largest that fits, not the next listed one (often 21:9 for 32:9)
+    const int room = area.width - area.frame_width, high = area.height - area.frame_height;
+    int w = std::min(room, int(int64_t(high) * size.width / size.height));
+    w -= w % 2;
+    const int h = w * size.height / size.width;
+    return {w, h - h % 2};
+  }
+  listed(k1610) ? reduce(k1610) : reduce(k169);
+  if (smaller.width) return smaller;
   int h = std::max(360, std::min(area.height - area.frame_height, (area.width - area.frame_width) * 9 / 16));
   h -= h % 2;
   int w = h * 16 / 9;
   return {w - w % 2, h};
+}
+
+// ------------------------------------------------------------------------------------- render resolution --
+// G6-P243 (D-467): what the renderer is asked for ("COLUMNSxROWS" in steps of 1280 x 720, or "1.5"; rex/r3hd_rescale.h).
+// play.ps1 Get-AutoRenderScale and Get-WideColumns decide the same at a start.
+inline constexpr const char* kDrawScaleEnv = "R3HD_DRAW_SCALE";
+inline std::string DrawScale(const std::string& setting, bool ultrawide, const Size& picture) {
+  if (setting == "1.5") return setting;
+  const bool known = picture.width > 0 && picture.height > 0, automatic = setting == "auto";
+  int rows = std::atoi(setting.c_str());
+  if (automatic) rows = known ? std::min((picture.width + 1279) / 1280, (picture.height + 719) / 720) : 1;
+  rows = std::clamp(rows, 1, 3);
+  int columns = rows;
+  const double aspect = known ? std::min(32.0 / 9.0, double(picture.width) / picture.height) : 0.0;
+  if (ultrawide && aspect >= 1.85) {
+    columns = std::min(4, int(std::ceil(rows * aspect * 9.0 / 16.0 - 0.05)));
+    if (automatic) columns = std::min(columns, (picture.width + 1279) / 1280);
+    columns = std::max(rows, columns);
+  }
+  return std::to_string(columns) + "x" + std::to_string(rows);
+}
+// The renderer's own report (r3hd_live::Table::draw_scale_x2) in the same words; "": it has not started.
+inline std::string DrawScaleNow(uint32_t x2) {
+  if (!x2) return "";
+  if ((x2 & 0xFFFF) == 3) return "1.5";
+  return std::to_string(x2 >> 17) + "x" + std::to_string((x2 & 0xFFFF) / 2);
 }
 
 // --------------------------------------------------------------------------------------------- mouse --
@@ -249,6 +301,7 @@ inline Status StatusOf(const std::string& key, const std::map<std::string, Statu
   std::vector<const char*> names;
   // Not the skeletal switch: only a native mode asks for it, so it says nothing when native rendering was turned off.
   if (key == "frame_rate_limit" || key == "frame_gen") names.assign(std::begin(kRateEnv), std::end(kRateEnv) - 1);
+  else if (key == "render_scale") names.push_back(kDrawScaleEnv);
   else if (const Row* r = RowOf(key); r && r->env[0]) names.push_back(r->env);
   Status s = it->second;
   for (const char* name : names) {

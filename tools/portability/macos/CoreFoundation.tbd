@@ -1,0 +1,11 @@
+--- !tapi-tbd
+# The five names the program uses of Apple's CoreFoundation, for the linker only (G6-P267). Written by hand; nothing of Apple is copied.
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+current-version: 1
+compatibility-version: 150
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _CFPreferencesAppSynchronize, _CFPreferencesSetAppValue, ___CFStringMakeConstantString, _kCFBooleanFalse, _kCFPreferencesCurrentApplication ]
+...

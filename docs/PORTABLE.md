@@ -142,6 +142,23 @@ not for a folder added through Developer tools; its after-play Save History copy
 observed for a Developer-tools folder (E-653). Catalog-install backups are not yet verified. Rayman's saves and save history remain in the portable home, so keep
 independent backups before moving or removing it.
 
+## RecompLauncher on Linux (G6-P317, D-547)
+
+Every download carries the same `config/release/recomplauncher.json`. RecompLauncher starts the first program in
+`start.program` and `prepare.program` that is made for the player's system: `pythonw.exe` / `python.exe` on Windows,
+`RecompLauncher.sh` on Linux. That script needs the system's Python 3.10 or newer and passes the same arguments to
+`r3hd_portable.py`. Without arguments (Easy Setup skipped) it is `Play.sh`.
+`tools/linux/r3hd_linux_package.py` always adds both files, and its `check` refuses a package without them, with a program
+the package lacks, or with a glibc newer than the file promises. Play returns 0 for a clean end, 128 plus the signal number
+for a crash, 1 for another end, and 2 when no game was started.
+
+```sh
+python3 tools/g6p317_recomplauncher_linux_regression.py            # Linux with a C compiler
+python3 tools/g6p317_recomplauncher_linux_regression.py PACKAGE    # any system: can this Linux package start from the launcher?
+```
+
+There is no RecompLauncher for Linux ARM64. The macOS one is for Apple processors; this project publishes no Mac build.
+
 ## Extraction and standalone updates
 
 The one top-level directory is `Rayman3HDRecompiled-Portable/`:

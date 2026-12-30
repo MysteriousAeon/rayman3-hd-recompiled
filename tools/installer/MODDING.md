@@ -1,8 +1,8 @@
-# Making mods for Rayman 3 HD Recompiled 1.8.0
+# Making mods for Rayman 3 HD Recompiled 2.0.0
 
 A mod changes what the game reads, never the game files on disk: when the game starts, the enabled mods are checked
 and laid over the game's data in memory. Turning a mod off (Settings > Mods) gives the original game back at the next
-start. A mod is **data only**: a `mod.json` file plus PNG pictures. Nothing in a mod is ever run.
+start. A mod is **data only**: a `mod.json` file plus pictures, sounds or movies. Nothing in a mod is ever run.
 
 The commands below use the Python that comes with the game. Open a command prompt in the installation folder
 (the folder with `app\`, `bin\`, `data\`) and type them as shown. `--home .` means "this installation".
@@ -24,16 +24,53 @@ Nothing automatically disables, removes or changes a mod. Settings language affe
 | `text` | one string of the game's text (menus, dialogue, item names) | its place in `GAMEDATAbin/fix.lvl` (offset) and a hash of the original string |
 | `glyph` | adds one character the game's font does not have, such as ğ, ą, č, ő, „ or ; | the character; composed from the font's own glyphs, small accents or PNG layers (see "Letters the font does not have") |
 | `glyph-release` | gives up accented letters no English text uses, to make room for more glyphs | the letters |
-| `subtitle` | the text of one cutscene subtitle | `vs.<language>.<movie>.<cue>` and a hash of the original cue |
+| `subtitle` | the text of one movie subtitle, and its times if you want | `vs.<language>.<movie>.<cue>` and a hash of the original cue |
+| `subtitle-line` | one more subtitle in a movie | the movie's name and the language (see "Movie subtitles") |
+| `subtitle-remove` | takes one of the game's movie subtitles away | like `subtitle` |
+| `voice` | one spoken line in one language, from your own WAV recording | the game's name of the line, such as `VD_IN15_Murf_01_00` (see "Voices") |
+| `sound` | one effect or one piece of music, from your own WAV recording | the game's name of the sound, such as `MV_Rm_01PowerGlove` (see "Effects and music") |
+| `movie` | one of the game's twelve movies, from your own Bink 1 file | the movie's name, such as `intro` (see "Movies") |
 
 Experimental gameplay-changing overrides: `script-constant`,
 `macro-constant`, `designer-default`, `actor-position` and `waypoint-position`: one number inside an existing behaviour script, macro or
-actor's starting values, or an existing actor's starting position, in a level (see "Script constants" below).
+actor's starting values, or an existing actor's starting position, in a level; `actor-turn`: which way an existing actor
+looks; and `object-copy`: one more object like one the
+level already has (see "Script constants" below).
 
-Not supported, and not to be expected from this port today: **models, animations, sounds and music, level geometry,
-new, removed or rotated actors, new or longer scripts, any other script change, new files**, executable code of any kind, and
-automatic conversion of arbitrary PC mods. Subtitle timing, order and the number of cues are the game's own and
-cannot change.
+Not supported, and not to be expected from this port today: **models, animations, level geometry,
+actors of a new kind, removed or tilted actors, new or longer scripts, any other script change, new files**, executable code of any kind, and
+automatic conversion of arbitrary PC mods.
+
+## The Mod Workshop: a mod without a command line
+
+Settings > Mods > **Mod Workshop...** (also in the Start menu; `Mod Workshop.cmd` in the portable folder) is a window for
+everything in this guide that needs no numbers from the game's scripts:
+
+1. **New mod...**: a name, your name, and where the mod's folder should be made. **Start with** prepares a translation,
+   voices, sounds or pictures: a working folder beside the mod with everything there is to fill in.
+2. **Add**: choose something of the game from a list you can search, then your own file for it. The Workshop copies your
+   file into the mod and writes the entry in `mod.json`. Adding another file for the same thing replaces the first.
+   - **Voices** and **Sounds**: one recording for one sound of the game, or a folder of WAV files with the game's names.
+   - **A song**: your song is cut into the pieces the game's music is made of.
+   - **A film** (Bink 1) and **Film subtitles** (a `.srt` file; the game's own lines can be saved as a start).
+   - **A picture**: save the game's picture, paint over it, bring it back in the same size or 2, 4 or 8 times as large.
+     Several pictures chosen with Ctrl or Shift are saved to a folder; **Use a folder...** brings all of them back at once.
+   - **A text**: choose a text of the game and write yours.
+3. **Check** says whether the mod fits your game, and what to listen to or look at again.
+4. **Use in the game** installs the mod and turns it on; it counts from the game's next start. After a change, press it again.
+5. **Save as .zip...** makes the file you can share. It holds only your own files.
+
+**Take out** removes entries from the mod. Files that are no longer used go to the folder `<your mod> - removed` beside it;
+nothing of yours is deleted. A mod made by hand can be opened too, and its other entries stay as they are. The rest of this guide
+explains the same things for `mod.json` and the command line.
+
+**Show** puts the game's own beside yours. **Undo** takes the last step back. If a check finds a problem, the rows it is about are selected.
+**Working folder...** is for larger work. It makes `<your mod> - working folder` with a table of all texts, the subtitles of every
+film as `.srt` files, tables of the voices and sounds to record, and folders for recordings, pictures and films. Work there with
+your own programs. **Bring in my files** then takes everything that is new or changed into the mod, as often as you like; a file
+with a mistake is named and the others still come in. **Undo** and **Redo** go through your steps, also on another day.
+
+When another mod of yours changes the same thing, the Workshop names it and says whose version the game uses.
 
 ## Your first mod in four steps
 
@@ -147,7 +184,7 @@ everything else (below). There is no setting to turn on and no environment varia
   `hires` of the same entry is listed as covered.
 - Pictures are prepared in the background while the game runs; until one is ready (usually well under a second) the
   game's own texture is shown. A picture that is missing, has changed since the mod was installed, cannot be read
-  or does not fit the video-memory budget (1 GB by default) is skipped with a line in the session log, and the
+  or does not fit the video-memory budget (1 GB by default; less on a card with under 4 GB, or when other programs need the card) is skipped with a line in the session log, and the
   game's texture stays. The log of a session started with `-Diagnostics detailed` also lists the identity of every
   texture the game loads (`G6P202 seen fmt=... w=... h=... hash=...`).
 - Not replaced: textures the game renders at run time, non-DXT, signed, cube and volume textures. Larger textures
@@ -203,6 +240,107 @@ different game file is refused, not misapplied). A text may be longer than the o
 overrides free enough room; when it does not fit, validation says by how many bytes to shorten. The game's font has
 no `; < > { }` and no `…`; a `glyph` can add them.
 
+### Voices
+
+Voices and movies need version 1.9.0 of the port: set `"min_port_version": "1.9.0"`. Older versions refuse the whole mod and
+change nothing.
+
+```json
+{ "type": "voice", "line": "VD_IN15_Murf_01_00", "language": "en", "sound": "voices/murfy_01.wav" }
+```
+
+- `line` is the game's own name of the line. List the names, their lengths and their levels with
+  `app\python\python.exe app\tools\r3hd_media.py voices data\content IN15` (the last word is a part of the name; leave it
+  out for all 875 lines).
+- `language` is `en`, `fr`, `es`, `it` or `de`: the game language in which your recording is heard. A dub into another
+  language uses one of these, usually `en`, as translations do for text.
+- `sound` is a **WAV: uncompressed, 16-bit, mono, 8000 to 48000 Hz, 0.05 to 60 seconds**. 22050 Hz is what the game
+  uses. A line may be shorter or longer than the original. In the scenes tested the cutscene waited for it; a few
+  scenes run on a timer, so listen to yours in the game.
+- Mouth movement keeps the original line's timing.
+- One level can hold 64 MiB of replaced voices, about 25 minutes at 22050 Hz. The heaviest level has 6 minutes.
+
+**Many recordings at once.** Name each file like its line (`VD_IN15_Murf_01_00.wav`) and put them all in one folder:
+
+    app\python\python.exe app\tools\r3hd_modkit.py --home . voices my-mod\voices --language en --write my-mod\voices.json
+
+It names the files that cannot work, the recordings that are cut off, silent at the start or end, or much quieter than your others,
+and the lines of each level that are still missing. `--write` saves the entries for your `mod.json`.
+
+### Effects and music
+
+*Needs a version newer than 1.9.0. Older ones refuse the whole mod and say so.*
+
+```json
+{ "type": "sound", "name": "MV_Rm_01PowerGlove", "sound": "music/power_glove.wav" }
+```
+
+- `name` is the game's own name of the sound. List the 3,115 names with their lengths and levels:
+  `app\python\python.exe app\tools\r3hd_media.py sounds data\content RmStep` (the last word is a part of the name). Names that begin
+  with `M` are music, `A` are the surroundings (wind, birds), `V` are cries and grunts, the others are effects.
+- `sound` is a **WAV: uncompressed, 16-bit, mono or stereo, 8000 to 48000 Hz, up to 300 seconds**. A stereo recording for a mono
+  sound becomes mono, a mono one for stereo sound is heard on both sides.
+- A name counts in every level that has it. One level can hold 64 MiB of replaced voices and sounds together: about 12 minutes of
+  stereo music at 22050 Hz, which is what the game uses, or 6 minutes at 44100 Hz.
+- **Many effects at once.** Name each file like its sound and put them into one folder; the kit checks them and writes the entries:
+  `app\python\python.exe app\tools\r3hd_modkit.py --home . sounds my-mod\effects --write my-mod\effects.json`. (Where a name has an
+  apostrophe, write `_` in the file's name.)
+
+**A whole song.** The game puts its music together from short pieces. The kit lists the tracks of a level, and cuts your song into
+pieces of the right length:
+
+    app\python\python.exe app\tools\r3hd_modkit.py --home . music intro_15
+    app\python\python.exe app\tools\r3hd_modkit.py --home . music MI_For_01ExploA,MI_For_02ExploA song.wav --write my-mod\music
+
+The second line writes the pieces to `my-mod\music` and their entries to `my-mod\music.json`. A short song starts again from its beginning.
+The game may repeat a piece or change to another track when the action changes, and then your song jumps with it: several tracks
+of a level belong together, so listen to it in the level.
+
+### Movies
+
+```json
+{ "type": "movie", "name": "kna60", "video": "movies/kna60.bik" }
+```
+
+- `name` is one of `ubi`, `Logo_ESRB`, `trailer`, `intro`, `mount4x`, `fact22`, `kna60`, `menu10`, `menu20`, `menu30`,
+  `outro`, `swamp51`. `r3hd_media.py movies data\content` lists their lengths and sound tracks.
+- `video` must be a **Bink 1** file (it starts with the letters BIK and f, g, h or i; the maker of Bink offers
+  tools that write it). MP4 and Bink 2 files cannot work: the game plays Bink 1 only.
+- The picture must be 16:9, 320 to 1920 pixels wide, 10 to 60 frames per second.
+- Sound: one track with ID 1, or five tracks with the IDs 1 to 5 for English, French, Spanish, Italian and German. Any other
+  arrangement would be silent, so it is refused.
+- Subtitles keep the original movie's times unless your mod sets them (next section). `check` gives a note when your movie is more
+  than half a second shorter or longer and has no times of its own.
+- A movie may have 256 MiB, all movies of a mod together 1 GiB.
+
+`r3hd_media.py check-movie FILE data\content kna60` tests one file without a mod.
+
+### Movie subtitles
+
+*Needs a version newer than 1.9.0. Older ones refuse the whole mod and say so.*
+
+Work with a SubRip file (`.srt`), which every subtitle program opens. First save the game's own subtitles of a movie as one:
+
+    app\python\python.exe app\tools\r3hd_modkit.py --home . subtitles kna60 --language en --write kna60.srt
+
+Change words, times, or the number of lines. Then turn your file into the entries for `mod.json`:
+
+    app\python\python.exe app\tools\r3hd_modkit.py --home . subtitles kna60 kna60.srt --language en --write kna60.json
+
+The tool names lines that go too fast to read, have more than two rows, are too wide, or begin after the movie's end. The game never
+breaks a row by itself: what does not fit is cut off at both sides of the screen, so press Enter where a new row should start. Lines at the same time are
+refused, because the game shows one at a time. Save the file as UTF-8. In the game, look with **Options > Audio > Subtitles** on: a new
+profile starts with it off, so the intro of a new game shows none.
+
+- `intro` and `mount4x` have no subtitles in the game; you can give them some. `ubi`, `Logo_ESRB` and `trailer` never show any.
+- The game shows the subtitles of its own language: a mod for English needs `--language en`, and one for all five languages needs
+  five files.
+- By hand: `"start_ms"` and `"end_ms"` in a `subtitle` are milliseconds from the start of the movie. A new line looks like this:
+
+```json
+{ "type": "subtitle-line", "movie": "intro", "language": "en", "start_ms": 3000, "end_ms": 9500, "text": "First row\\lSecond row" }
+```
+
 ### Letters the font does not have
 
 The font already has the English letters and these: `¡ © ® ° ² ¼ ½ ¿ À Á Â Ã Ä Æ Ç È É Ê Ë Ì Í Î Ï Ñ Ò Ó Ô Õ Ö Ù Ú Û Ü Ý ß`
@@ -210,7 +348,15 @@ and their small letters except `ý`, and `ÿ`. Any other single character can be
 other than `ğ Ğ ş Ş ı İ … Œ œ` need `"min_port_version": "1.8.0"`; older versions refuse the mod, they never show
 wrong letters.
 
-For Latin letters with one accent, stroke or tail, and for `„ ” ; – —`, a tool writes the overrides:
+**Plan first.** Before you translate much, let a tool read a sample, or all of your text (`.txt`, `.csv`, `.json`, or a mod):
+
+    app\python\python.exe app\tools\r3hd_modkit.py --home . letters my_texts.txt --write letters.json
+
+It says which letters the font has, which ones can be made for you, which you have to draw, and which can never work. It tries
+them in the font's picture and names the fewest letters to give up if there is no room. `--write` saves the overrides, ready for
+your `mod.json`. The room of letters you have to draw is only estimated.
+
+For Latin letters with one accent, stroke or tail, and for `ı … „ ” ; – —`, you can also name them yourself:
 
     app\python\python.exe app\tools\r3hd_modkit.py --home . glyphs "ąćęłńśźżĄĆĘŁŃŚŹŻ„”" polish.json --release "ÿãîñêâäÚßÝÑÊÛÜ"
 
@@ -309,6 +455,24 @@ can be added. List a level's behaviours, then one behaviour's scripts and number
   (along paths, onto waypoints): a new starting position matters only for actors that stay where they are placed.
   Whether a moved actor's collision moves with it has not been shown. Moving an actor into a wall, out of reach or
   out of its area can break the level. The same warnings, achievement rule and priority apply.
+- **Turned objects** (development prototype, D-529): which way an actor looks. Override: the keys of an `actor-position` with
+  `"type": "actor-turn"` and, in place of `position`, `"degrees"`: from -180 to 180 and not 0, to the left when seen from above,
+  counted from the way the original looks. The actor turns about the vertical where it stands; its place and size stay, so an
+  `actor-position` of the same actor may stand beside it. Everything an `actor-position` refuses is refused here too. An actor whose
+  scripts turn it, such as one that looks at Rayman, does not keep the new direction. The level editor has it as Turned by.
+- **Copied objects** (development prototype, D-528): one more object like one the level already has. Override: the same keys as
+  an `actor-position`, with `"type": "object-copy"`; `model` and `instance` name the original, `position` is the place of the copy.
+  `degrees` may be added: the copy then looks another way, as an `actor-turn` would do it.
+  Up to 32 in one mod, all in one level; not together with a level patch in the same mod. The copy has a name, a state and a place
+  of its own and shares the look and the scripts of its original. Refused: the first and last object of a level, objects without
+  a second one of their kind, objects that another object carries, that are always active or whose scripts start sounds of their
+  own, everything an `actor-position` refuses, and levels that leave too little memory. Scripts that name the original do not
+  name the copy: a power-up that waits for a bonus generator was there at once when it was copied (E-823). Lums and gems were
+  collected and counted. A saved game keeps totals and no list of single objects (seen with one added lum, E-485 and E-486): a
+  loaded level has its copies again. Keep solid copies away from walls and from the place
+  where Rayman starts: in one of seven test runs the level was no longer drawn after he had been pushing between copied barrels. The level file grows, so the mod needs a version
+  of this game that knows `object-copy`, and it stays off at the start after a game that did not end normally. The level editor
+  makes these with Edit > Copy selected objects.
 - **Waypoint positions** (development prototype, D-231): moving actors such as the `intro_10` flight follow a graph
   of waypoints that one of their designer variables names. `script-info LEVEL --model TEXT` lists, per graph
   variable of each actor, every node's `waypoint_sha256`, position and radius, or why it cannot move. Override:
@@ -343,15 +507,15 @@ rest of the mod still applies. Up to 64 characters for a name, 160 for a descrip
 ## Order and priority
 
 Settings > Mods lists the installed mods; the **higher a mod is, the higher its priority**: when two mods change the
-same thing, the upper one wins. Use the arrows to reorder, the check box to turn a mod on or off, Remove to delete it.
+same thing, the upper one wins. For movie subtitles, "the same thing" is one movie in one language. Use the arrows to reorder, the check box to turn a mod on or off, Remove to delete it.
 Changes apply the next time the game starts. A mod applies whole or not at all: if an enabled mod no longer fits (a
 game file differs, a required mod is missing), it is left out, the list says why, and the other mods still apply.
 
-## Level Remix Editor (`intro_10`, `intro_15`, `intro_20`)
+## Level Remix Editor
 
 Start **Rayman 3 HD Recompiled - Level Editor** (Start menu), **Classic / Advanced Editor...** on Settings > Mods, or
 `Level Editor.cmd` in the portable folder. **Experimental 3D Level Viewer...** on Settings > Mods shows the same levels
-with their original geometry and textures and offers limited editing of supported objects, paths and terrain. The Level Remix Editor changes three **existing** levels from your own
+with their original geometry and textures and offers limited editing of supported objects, paths and terrain. The Level Remix Editor changes **existing** levels from your own
 game data and saves the result as a mod. It does not create new levels or maps and is not a free-form level editor.
 Choose the mode and level at the top right:
 
@@ -366,14 +530,37 @@ Choose the mode and level at the top right:
     yourself.
   - **LOCKED / SCRIPT-OVERRIDDEN:** cannot be moved.
 
-  Rotation, new actors, new waypoints and new links are not supported. Each project and each mod covers one level.
+- **Actor remix (55 other levels):** every level was measured once in the running game. You can move an actor by up to
+  5 units if it was seen to take a new place, and the points of a route by up to 2 units if an actor was seen walking
+  the moved route. Everything else is locked and says why. This includes many objects whose own script can also move them: where
+  the running game showed that one stays at its new place at the start of the level, that one object is free, and the others of
+  its kind stay locked. An object that is still asleep at the start stays locked too, unless the others of its kind
+  all took their new places. Level exits stay locked: a moved one may not open the next level. The list shows readable names
+  where the game's script name is plain, and you can search for them ("crate", "door"). Nobody has checked what a moved actor does when the player
+  comes near, so save under another name and try the level.
+
+  Objects can be turned about the vertical where the running game kept the new direction, and copied where a copy was seen in the
+  running game; every copy is experimental. Tilting, actors of a new kind, new waypoints and new links are not supported. Each project and each mod covers one level.
   The ground readout and **Snap to ground** are a geometric prediction from the static collision, not a behaviour
   guarantee. Warnings after Validate are advisory; the compiler decides. The **Presets** menu holds tested edits, for
   example two intro_10 red lums moved onto the flight path, the intro_20 FairyLight loop and three moved intro_20
   actors. Each is labelled with exactly the evidence of its tested items (VERIFIED, PLACEMENT VERIFIED or ROUTE
   SUPPORTED). The route panel lists each graph and can revert single nodes.
 
-Edit, press **Validate**, then **File > Export mod folder** and **File > Import + enable exported mod**. The mod
+**Several things at once.** Shift+click adds a thing to the selection or takes it out, Shift+drag selects everything movable in a box. They
+move together and keep their places relative to each other; where one of them reaches its limit, all stop. The dashed circle shows how far the
+selected thing may go. The arrow keys and Page Up / Page Down move the selection by one step, Delete puts it back, Esc ends it. **Changed only** in the
+finder lists what you have changed.
+
+**Objects that belong together.** Many scripts name another object of the level: a switch names its door, a generator what it makes. When you
+select an object, blue arrows lead from the script that names to the object it names, and the panel lists both directions. **Go to...** selects
+one of them, **Select them too** adds those that can be moved, so that they keep their distances. After Validate a note says when you moved an
+object that others name and left those where they were. Only the names stored in the level file are shown; what a script looks up while the game
+runs is not.
+
+Edit, press **Validate**, then **Use in the game**: it exports the mod, imports it and turns it on. Press it again after the next change. **File >
+Export mod folder** and **File > Import + enable exported mod** do the same in two steps, for a folder you want to keep or share. Work that you have
+not saved is kept every 15 seconds; after a crash the editor offers it again. The mod
 appears in Settings > Mods like any other, marked `[changes game logic]`, and applies the next time the game starts.
 While it is enabled the game awards no new achievements. Your game files and saves are never changed by the editor,
 but progress saved while such a mod is on may depend on it: back up your saves first (each play session also keeps a
@@ -411,8 +598,20 @@ under `...<archive>.cnt\<folder>\<name>.gf`) can often be converted:
 - The rights stay with the original mod's authors (and with Ubisoft for anything derived from the game's art):
   convert only what you may use, and do not share a converted mod unless its authors allow it.
 
+## Looking at a mod before you share it
+
+    app\python\python.exe app\tools\r3hd_modkit.py --home . inspect my_mod.zip another_mod.zip
+
+`inspect` installs nothing. For each mod (a folder or a `.zip`) it says what the mod changes and the oldest version of the port
+that understands it, the memory its larger pictures and voices need in the level that needs most, voice lines much longer than the
+game's, movie subtitles too fast to read, files that no change uses, and required mods that are missing. For a translation it also
+says how many of the game's texts are done, which ones lost a button picture or colour of the original, and which have a line wider
+than the same text in each of the game's five languages: those may not fit on the screen, so look at them in the game. With several
+mods, given in the order of your mod list, it also says which of them change the same things and which one wins. Add `--json` for a tool.
+
 ## Sharing a mod
 
 Share the `.zip` that `pack` wrote. Never put files exported from the game (`texture-export` pictures, game text,
 sounds, anything from `data\`) into a mod you share, unless you made them yourself: a mod that changes a texture
-should carry your own picture, a text mod only your own words.
+should carry your own picture, a text mod only your own words, a voice or movie mod only recordings you may give away.
+The dialogue and movies of any edition of the game, dubbed ones included, belong to its publisher.

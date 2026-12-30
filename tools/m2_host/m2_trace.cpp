@@ -10,6 +10,10 @@
 #include "r3hd_seamless_loops.h"
 #include "r3hd_settings_menu.h"
 #include "r3hd_aspect_cull.h"
+#include "r3hd_picture.h"
+#include "r3hd_ultrawide.h"
+#include "r3hd_view_angle.h"
+#include "r3hd_subtitle_size.h"
 #include <rex/hook.h>
 #include <spdlog/sinks/base_sink.h>
 #include <mutex>
@@ -251,16 +255,17 @@ bool M18RevisitRedirect(PPCRegister& r1) {
   auto action = m18::Action::kOriginal;
   if (!M18Original() && name_ok)
     action = m18::Decide({name, world, end_of_game, backup_ok ? backup : nullptr});
-  const uint32_t interrupted = M18Load(kM18IntWorld);
+  // The Tower is world 9 whatever the save holds as the interrupted world.
+  const uint32_t interrupted = action == m18::Action::kEnterTower ? 9 : M18Load(kM18IntWorld);
   PPCContext* ctx = m2_current_context;
-  if (action == m18::Action::kReturnToCampaign && (interrupted > 9 || !ctx)) action = m18::Action::kOriginal;
+  if (action != m18::Action::kPass && (interrupted > 9 || !ctx)) action = m18::Action::kOriginal;
   REXLOG_INFO("M18 revisit redirect name={} revisited_world={} end_of_game={} backup={} mode={} action={}", name, world,
               end_of_game, backup_ok ? backup : "?", M18Original() ? "original" : "fixed", m18::Name(action));
   if (action == m18::Action::kOriginal) return false;
   if (action == m18::Action::kPass) return true;
   // The title's own transition back to the interrupted game (menu branch 82108518 .. 82108578), in its order:
   // clear the flag, let the title settle its score bookkeeping, restore the interrupted world's index and
-  // running score, request the interrupted level.
+  // running score, request the interrupted level (the Tower: the requested name stays).
   M18Store(kM18Flag, 0);
   const PPCContext saved = *ctx;
   sub_82104BE0(*ctx, M18Base());
@@ -271,7 +276,8 @@ bool M18RevisitRedirect(PPCRegister& r1) {
   M18Store(0x8287610C, score);
   M18Store(0x82876110, score);
   M18Store(0x82876128, score);
-  std::memcpy(M18Base() + r1.u32 + 0x80, backup, std::strlen(backup) + 1);
+  if (action == m18::Action::kReturnToCampaign)
+    std::memcpy(M18Base() + r1.u32 + 0x80, backup, std::strlen(backup) + 1);
   return true;
 }
 
@@ -560,15 +566,16 @@ static void RecordFrameGenScene(const uint8_t* base) {
   static thread_local uint32_t previous_camera = 0;
   static thread_local R3Matrix previous_pose{};
   static thread_local bool previous_pose_valid = false;
-  constexpr uint32_t kCinematicCameraState = 0x82C06220 + 6996;
 
   if (!pages.Readable(base, kLevelNameAddr, 31) ||
       !pages.Readable(base, kPauseWordAddr, 4) ||
-      !pages.Readable(base, kCinematicCameraState, 4)) return;
+      !pages.Readable(base, r3hd_view_angle::kFilm, 4)) return;
   char level[32]{};
   std::memcpy(level, base + kLevelNameAddr, 31);
   const bool paused = LoadBE32(base, kPauseWordAddr) != 0;
-  const uint32_t cinema = LoadBE32(base, kCinematicCameraState) != 0;
+  const uint32_t film = LoadBE32(base, r3hd_view_angle::kFilm);  // G6-P280: the object stays; its camera comes and goes
+  const uint32_t cinema = film && pages.Readable(base, film + r3hd_view_angle::kFilmCamera, 4) &&
+                          LoadBE32(base, film + r3hd_view_angle::kFilmCamera) != 0;
   uint32_t reasons = 0;
   if (std::strcmp(level, previous_level) != 0) {
     pages.Clear();
@@ -656,7 +663,15 @@ void Native120SkelShadowPre(PPCRegister& r29) {
       M18Base(), r29.u32, 1, ctrl.IsRenderOnlyPhase(), ctrl.CurrentAlpha(),
       ctrl.TargetFps(), ctrl.CanInterpThisFrame());
 }
-static r3hd_aspect_cull::ViewShape g_view_shape;
+static r3hd_aspect_cull::ViewShape g_view_shape, g_view_width;  // 16:10 height; ultrawide width (G6-P232)
+static r3hd_aspect_cull::ViewShape g_view_angle;                // a wider field of view (G6-P280)
+static float WiderView() {
+  static r3hd_live::Cached<float> choice;
+  const float factor = choice.Get([] { return r3hd_view_angle::Parse(r3hd_live::Env("R3HD_FIELD_OF_VIEW").c_str()); });
+  if (!(factor > 1.0f)) return 1.0f;
+  const uint32_t film = M18Load(r3hd_view_angle::kFilm);
+  return film && M18Load(film + r3hd_view_angle::kFilmCamera) ? 1.0f : factor;
+}
 void Aspect1610ProjectionY(PPCRegister& f7) {
   const float scale = g_view_shape.Build(R3HDAspectProjectionYScale());
   if (scale != 1.0f) {
@@ -709,6 +724,19 @@ void SeamlessLoopLength(PPCRegister& r5, PPCRegister& r8, PPCRegister& r9, PPCRe
 REX_EXTERN(__imp__sub_821C0DC0);
 REX_HOOK_RAW(sub_821C0DC0) {
   const uint32_t camera = ctx.r5.u32;
+  const float wide = g_view_width.Build(R3HDAspectWide());
+  const bool perspective = camera && M18Load(camera) == r3hd_aspect_cull::kPerspectiveCamera;
+  const r3hd_view_angle::Wider wider_view(perspective ? base + camera : nullptr, g_view_angle.Build(WiderView()));
+  if (wide > 1.0f && perspective) {  // G6-P232 (r3hd_ultrawide.h)
+    uint8_t* const pixel_width = base + ctx.r3.u32 + r3hd_ultrawide::kDisplayPixelWidth;
+    const float view_ratio = float(int32_t(M18Load(ctx.r4.u32 + 8))) / float(int32_t(M18Load(ctx.r4.u32 + 12)));
+    const float own = r3hd_ultrawide::LoadF(pixel_width);
+    r3hd_ultrawide::StoreF(pixel_width, own * wide);
+    __imp__sub_821C0DC0(ctx, base);
+    r3hd_ultrawide::StoreF(pixel_width, own);
+    r3hd_ultrawide::FixSidePlanes(base + camera, view_ratio, wide);
+    return;
+  }
   __imp__sub_821C0DC0(ctx, base);
   const float scale = g_view_shape.InUse();  // the projection hook ran inside the call for every perspective camera
   if (scale == 1.0f || !camera || !r3hd_aspect_cull::WidenCameraPlanes(base + camera, scale)) return;
@@ -722,14 +750,22 @@ REX_HOOK_RAW(sub_821C0DC0) {
 REX_EXTERN(__imp__sub_8211DAA8);
 REX_EXTERN(sub_82110468);
 REX_HOOK_RAW(sub_8211DAA8) {
-  const float scale = R3HDAspectProjectionYScale();
-  if (g_view_shape.NeedsSetUp(scale)) {
+  static const bool scene_limits = [] {
+    const char* value = std::getenv("R3HD_ULTRAWIDE_SCENES");
+    return !value || std::strcmp(value, "off") != 0;
+  }();
+  if (scene_limits) {  // G6-P232: a scene that ends inside a wider picture
+    R3HDAspectSceneLimit(r3hd_ultrawide::SceneLimit(reinterpret_cast<const char*>(base + r3hd_native120::kLevelNameAddr)));
+  }
+  const float scale = R3HDAspectProjectionYScale(), wide = R3HDAspectWide(), view = WiderView();
+  const bool taller = g_view_shape.NeedsSetUp(scale), wider = g_view_width.NeedsSetUp(wide), further = g_view_angle.NeedsSetUp(view);
+  if (taller || wider || further) {
     const PPCContext saved = ctx;
     sub_82110468(ctx, base);
     const auto fpscr = ctx.fpscr;  // mirrors the host's rounding and flush mode, so it is not put back
     ctx = saved;
     ctx.fpscr = fpscr;
-    REXLOG_INFO("R3HD aspect views set up again y_scale={:.3f}", scale);
+    REXLOG_INFO("R3HD aspect views set up again y_scale={:.3f} width={:.3f} view={:.2f}", scale, wide, view);
   }
   __imp__sub_8211DAA8(ctx, base);
 }
@@ -767,6 +803,168 @@ REX_HOOK_RAW(sub_8218C338) {
   __imp__sub_8218C338(ctx, base);
   std::memcpy(entry, before, kSize);
 }
+// G6-P235: texture filtering of the world, the title's own edge smoothing, the box behind "Saving...". What and why is in
+// r3hd_picture.h. Whole-function hooks: the translated code and its pinned digest stay the same.
+REX_EXTERN(__imp__sub_8230B220);  // Direct3D of the title: device, slot, magnification (0 nearest, 1 linear)
+REX_EXTERN(__imp__sub_8230B078);  // the same for minification
+static void WorldFilters(PPCContext& ctx, uint8_t* base, bool linear) {
+  const uint32_t device = M18Load(r3hd_picture::kDevicePointer);
+  if (!device) return;
+  const PPCContext saved = ctx;
+  for (uint32_t slot = 0; slot < r3hd_picture::kSlots; ++slot) {
+    ctx.r3.u64 = device; ctx.r4.u64 = slot; ctx.r5.u64 = linear;
+    __imp__sub_8230B220(ctx, base);
+    ctx.r3.u64 = device; ctx.r4.u64 = slot; ctx.r5.u64 = linear;
+    __imp__sub_8230B078(ctx, base);
+  }
+  const auto fpscr = ctx.fpscr;  // mirrors the host's rounding and flush mode, so it is not put back
+  ctx = saved;
+  ctx.fpscr = fpscr;
+}
+static bool g_world_filters = false;  // render thread: between the world pass and the end-of-frame passes
+REX_EXTERN(__imp__sub_8210DD98);
+REX_HOOK_RAW(sub_8210DD98) {
+  static int applied = -1;
+  static const std::string launch = rex::cvar::GetFlagByName("anisotropic_override");
+  const int filter = r3hd_picture::Filter();
+  if (filter != applied) {
+    rex::cvar::SetFlagByName("anisotropic_override", filter < 0 ? launch : std::to_string(filter));
+    REXLOG_INFO("R3HD texture_filter anisotropy={} world={}", filter, filter < 0 ? "original" : "linear");
+    applied = filter;
+  }
+  g_world_filters = filter >= 0;
+  if (g_world_filters) WorldFilters(ctx, base, true);
+  __imp__sub_8210DD98(ctx, base);
+}
+REX_EXTERN(__imp__sub_821F78A0);  // the scene is put together with its shadows, prepared and drawn: it keeps its own filters
+REX_HOOK_RAW(sub_821F78A0) {
+  if (g_world_filters) WorldFilters(ctx, base, false);
+  __imp__sub_821F78A0(ctx, base);
+  if (g_world_filters) WorldFilters(ctx, base, true);
+}
+static std::pair<float, float> DrawScale() {  // columns, rows
+#ifdef R3HD_LIVE_DRAW_SCALE
+  if (const uint32_t x2 = r3hd_live::Shared().draw_scale_x2.load()) return {float(x2 >> 16) / 2, float(x2 & 0xFFFF) / 2};
+#endif
+  return {1.0f, 1.0f};
+}
+// G6-P318: what sub_821DB128 draws and copies with. Nothing between its calls reads the results, so "none" leaves just these two out.
+static thread_local bool g_no_smoothing = false;
+bool R3hdSkipNoSmoothingDraw() { return g_no_smoothing; }
+#ifdef R3HD_NATIVE_RENDERER
+void Native120FastForward(bool) {}
+#else
+REX_EXTERN(__imp__sub_82326228);  // Direct3D of the title: draw from memory
+REX_HOOK_RAW(sub_82326228) { if (!g_no_smoothing) __imp__sub_82326228(ctx, base); }
+#endif
+REX_EXTERN(__imp__sub_82329500);  // Direct3D of the title: copy the picture into a texture
+REX_HOOK_RAW(sub_82329500) { if (!g_no_smoothing) __imp__sub_82329500(ctx, base); }
+REX_EXTERN(__imp__sub_821DB128);
+REX_HOOK_RAW(sub_821DB128) {
+  using namespace r3hd_picture;
+  if (g_world_filters) WorldFilters(ctx, base, false);
+  g_world_filters = false;
+  static SmoothingEdits edits;
+  const auto place = [](uint32_t shader, uint32_t field) -> uint8_t* {
+    const uint32_t object = M18Load(shader), at = object ? M18Load(object + field) : 0;
+    return at ? REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(at) : nullptr;
+  };
+  const auto [columns, rows] = DrawScale();
+  switch (edits.Update(place(kEdgeVertexShader, kVertexCode), place(kWeightPixelShader, kPixelCode), Smoothing(), columns, rows)) {
+    case SmoothingEdits::Result::kApplied: REXLOG_INFO("R3HD edge_smoothing={} scale={}x{}", Smoothing() == Edges::kOff ? "off" : "corrected", columns, rows); break;
+    case SmoothingEdits::Result::kRestored: REXLOG_INFO("R3HD edge_smoothing=original"); break;
+    case SmoothingEdits::Result::kNotFound: REXLOG_WARN("R3HD edge_smoothing: shaders not as shipped, left alone"); break;
+    default: break;
+  }
+  g_no_smoothing = Smoothing() == Edges::kNone;
+  if (g_no_smoothing) {
+    static std::once_flag logged;
+    std::call_once(logged, [] { REXLOG_INFO("R3HD edge_smoothing=none"); });
+  }
+  __imp__sub_821DB128(ctx, base);
+  g_no_smoothing = false;
+}
+static bool g_saving_box = false;
+REX_EXTERN(__imp__sub_82112E98);  // "Saving..."; the game's messages use the same box through sub_821121F0
+REX_HOOK_RAW(sub_82112E98) {
+  g_saving_box = r3hd_picture::LightSavingBox();
+  __imp__sub_82112E98(ctx, base);
+  g_saving_box = false;
+}
+REX_EXTERN(__imp__sub_821E43E8);  // a plain rectangle; r9 = colour
+REX_HOOK_RAW(sub_821E43E8) {
+  if (g_saving_box && ctx.r9.u32 == r3hd_picture::kSavingBox) {
+    ctx.r9.u64 = r3hd_picture::kSavingBoxLight;
+    static std::once_flag logged;
+    std::call_once(logged, [] { REXLOG_INFO("R3HD saving_box=light"); });
+  }
+  __imp__sub_821E43E8(ctx, base);
+}
+// G6-P232: the interface keeps its proportions in a wider picture (r3hd_ultrawide.h). Every 2D function writes its vertices,
+// unlocks the buffer, binds it to stream 0 and draws it; the vertices are moved right before the draw. The functions
+// write all vertices of a draw anew each time, so none is moved twice.
+static uint32_t g_2d_stream = 0;  // render thread: the vertex buffer the last 2D function bound
+static bool From2D(uint32_t return_address) {
+  return return_address >= r3hd_ultrawide::kFirst2D && return_address < r3hd_ultrawide::kEnd2D;
+}
+static bool g_menu_picture = false;  // render thread: a function of the menu is drawing a picture
+static void Narrow2D(uint32_t first, uint32_t count) {
+  const float wide = R3HDAspectWide();
+  if ((wide <= 1.0f && !g_menu_picture) || !g_2d_stream) return;
+  const uint32_t data = M18Load(g_2d_stream + 24) & ~3u;
+  if (!data) return;
+  uint8_t* const vertices = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(data + first * r3hd_ultrawide::kVertexBytes);
+  if (g_menu_picture && r3hd_ultrawide::CoversAll(vertices, count)) {
+    R3HDAspectPage();
+    return;
+  }
+  r3hd_ultrawide::Narrow(vertices, count, wide);
+}
+static void SubtitleBox(PPCContext& ctx, uint8_t* base, uint32_t from);  // G6-P295
+REX_EXTERN(__imp__sub_821E30E0);  // a picture; the four corners in percent
+REX_HOOK_RAW(sub_821E30E0) {
+  const uint32_t from = uint32_t(ctx.lr);
+  SubtitleBox(ctx, base, from);
+  g_menu_picture = from >= r3hd_ultrawide::kFirstMenu && from < r3hd_ultrawide::kEndMenu;
+  __imp__sub_821E30E0(ctx, base);
+  g_menu_picture = false;
+}
+REX_EXTERN(__imp__sub_821C9DD0);  // one frame of the loading screen, drawn and shown on a thread of its own
+REX_HOOK_RAW(sub_821C9DD0) {
+  R3HDAspectPage();
+  __imp__sub_821C9DD0(ctx, base);
+}
+REX_EXTERN(__imp__sub_8230BC28);  // Direct3D of the title: device, stream, vertex buffer, offset, bytes a vertex
+REX_HOOK_RAW(sub_8230BC28) {
+  if (From2D(uint32_t(ctx.lr)))
+    g_2d_stream = ctx.r4.u32 == 0 && ctx.r6.u32 == 0 && ctx.r7.u32 == r3hd_ultrawide::kVertexBytes ? ctx.r5.u32 : 0;
+  __imp__sub_8230BC28(ctx, base);
+}
+void R3hdUltrawideBefore823266E0(PPCContext& ctx) {
+  if (From2D(uint32_t(ctx.lr))) Narrow2D(ctx.r5.u32, r3hd_ultrawide::QuadVertices(ctx.r7.u32));
+}
+void R3hdUltrawideBefore823262C8(PPCContext& ctx) {
+  if (From2D(uint32_t(ctx.lr))) Narrow2D(ctx.r5.u32, ctx.r6.u32);
+}
+#ifndef R3HD_NATIVE_RENDERER
+REX_EXTERN(__imp__sub_823266E0);  // device, kind, first vertex, first index, indices
+REX_HOOK_RAW(sub_823266E0) {
+  R3hdUltrawideBefore823266E0(ctx);
+  __imp__sub_823266E0(ctx, base);
+}
+REX_EXTERN(__imp__sub_823262C8);  // device, kind, first vertex, vertices
+REX_HOOK_RAW(sub_823262C8) {
+  R3hdUltrawideBefore823262C8(ctx);
+  __imp__sub_823262C8(ctx, base);
+}
+#endif
+REX_EXTERN(__imp__sub_8227AC50);  // result (x, y in percent, depth), scene point, view
+REX_HOOK_RAW(sub_8227AC50) {
+  const uint32_t result = ctx.r3.u32;
+  __imp__sub_8227AC50(ctx, base);
+  const float wide = R3HDAspectWide();
+  if (wide > 1.0f) r3hd_ultrawide::StoreF(base + result, r3hd_ultrawide::FromScene(r3hd_ultrawide::LoadF(base + result), wide));
+}
 static r3hd_subbg::Mode SubtitleBgModeOnce() {
   const auto mode = r3hd_subbg::ActiveMode();
   static std::once_flag logged;
@@ -792,6 +990,123 @@ void SubtitleBgBinkAlpha(PPCRegister& f1) {
   if (mode == r3hd_subbg::Mode::kSubtle) {
     f1.f64 = double(r3hd_subbg::ApplyAlpha(mode, float(f1.f64)));
   }
+}
+// G6-P295: larger subtitles (r3hd_subtitle_size.h). The guest's own thread only.
+REX_EXTERN(__imp__sub_82224B10);
+REX_EXTERN(__imp__sub_82225418);
+static float SubtitleSize() {
+  static r3hd_live::Cached<float> choice;
+  return choice.Get([] {
+    const float size = r3hd_subsize::Parse(r3hd_live::Env("R3HD_SUBTITLE_SIZE").c_str());
+    REXLOG_INFO("R3HD_SUBSIZE size={:.2f}", size);
+    return size;
+  });
+}
+struct SubtitleText {
+  std::string string;            // with larger size codes
+  float size = 1.0f;             // the text's own size, larger
+  float width = 0, taller = 0;   // shares of the screen: at the new size; what it needs more in height
+  float rise = 0, lift = 0;      // how much of that goes upwards; how far up the first row goes
+  uint32_t guest = 0;            // `string` in the title's memory, below the caller's stack
+  bool on = false;
+};
+// `string`: the title's text, `prefix` what the title will put in front of it, `size`: its own size, `screen`: +8 height, +12 width in pixels,
+// `y`: the middle of its first row as a share of the screen; 1 for a text that only grows upwards.
+static SubtitleText SubtitleMeasure(const PPCContext& ctx, uint8_t* base, uint32_t string, float size, uint32_t screen, float y,
+                                     const char* prefix = "") {
+  using r3hd_ultrawide::LoadF, r3hd_ultrawide::StoreF;
+  SubtitleText t;
+  const float wanted = SubtitleSize(), high = float(int32_t(M18Load(screen + 8))), wide = float(int32_t(M18Load(screen + 12)));
+  const size_t length = wanted > 1.0f && string ? strnlen(reinterpret_cast<const char*>(base + string), r3hd_subsize::kLongest) : 0;
+  if (!length || length == r3hd_subsize::kLongest || !(size > 0.0f) || !(high > 0.0f) || !(wide > 0.0f)) return t;
+  const std::string own = prefix + std::string(reinterpret_cast<const char*>(base + string), length);
+  t.guest = (ctx.r1.u32 - 0x1400u) & ~0xFu;
+  uint8_t keep[8], scale[8];
+  std::memcpy(keep, base + r3hd_subsize::kSizeY, 8);  // height, then width
+  std::memcpy(scale, base + r3hd_subsize::kScaleY, 8);  // the same order
+  const uint32_t shown = M18Load(r3hd_subsize::kScreen);  // 0 until the title has drawn its first text
+  const auto letters = r3hd_subsize::ScaleOf(wide, high);
+  M18Store(r3hd_subsize::kScreen, screen);
+  StoreF(base + r3hd_subsize::kScaleX, letters.x);
+  StoreF(base + r3hd_subsize::kScaleY, letters.y);
+  const uint8_t font = base[r3hd_subsize::kFont];
+  const auto measure = [&](const std::string& s, float at, float& w, float& h) {
+    std::memcpy(base + t.guest, s.c_str(), s.size() + 1);
+    StoreF(base + r3hd_subsize::kSizeX, at);
+    StoreF(base + r3hd_subsize::kSizeY, at);
+    base[r3hd_subsize::kFont] = 0;  // where the title starts, too
+    PPCContext c = ctx;
+    c.r1.u64 = t.guest - 0x100u;
+    c.r3.u64 = t.guest;
+    c.r4.u64 = c.r1.u32 + 0x80u;
+    c.r5.u64 = c.r1.u32 + 0x84u;
+    __imp__sub_82224B10(c, base);
+    w = LoadF(base + c.r1.u32 + 0x80u) / wide;
+    h = LoadF(base + c.r1.u32 + 0x84u) / high;
+  };
+  float w = 0, h = 0, larger = 0;
+  measure(own, size, w, h);
+  const float factor = r3hd_subsize::Fit(wanted, w);
+  if (factor > 1.0f) {
+    t.string = r3hd_subsize::Codes(own, factor);
+    t.size = size * factor;
+    measure(t.string, t.size, t.width, larger);
+    t.taller = std::max(0.0f, larger - h);
+    const float rows = r3hd_subsize::Rows(own);
+    t.rise = r3hd_subsize::Rise(y, h, t.taller, rows);
+    t.lift = r3hd_subsize::Lift(t.taller, t.rise, rows);
+    t.on = true;
+    static uint32_t told = 0;  // the guest's own thread only
+    static float last = 0;
+    if (last != w && told < 40) {
+      last = w, ++told;
+      REXLOG_INFO("R3HD_SUBSIZE text width={:.3f}->{:.3f} height={:.3f}->{:.3f} factor={:.2f} y={:.3f} rise={:.3f}", w, t.width, h, larger, factor, y, t.rise);
+    }
+  }
+  std::memcpy(base + r3hd_subsize::kSizeY, keep, 8);
+  std::memcpy(base + r3hd_subsize::kScaleY, scale, 8);
+  M18Store(r3hd_subsize::kScreen, shown);
+  base[r3hd_subsize::kFont] = font;
+  return t;
+}
+static float SubtitleOwnSize(const uint8_t* text) {
+  return text[r3hd_subsize::kTextPlain] ? 1.0f : r3hd_ultrawide::LoadF(text + r3hd_subsize::kTextSize);
+}
+static float SubtitleOwnY(const uint8_t* text) { return r3hd_ultrawide::LoadF(text + r3hd_subsize::kTextY) / 1000.0f; }
+REX_HOOK_RAW(sub_82225418) {
+  const uint32_t from = uint32_t(ctx.lr);
+  const bool voice = (from == r3hd_subsize::kVoiceText[0] || from == r3hd_subsize::kVoiceText[1]) &&
+                     ctx.r4.u32 == r3hd_subsize::SlotOf(M18Load(r3hd_subsize::kVoiceSlot));  // the others are menus and hints
+  if (!voice && from != r3hd_subsize::kMovieText)
+    return __imp__sub_82225418(ctx, base);
+  uint8_t* const text = base + ctx.r4.u32;
+  const auto t = SubtitleMeasure(ctx, base, M18Load(ctx.r4.u32), SubtitleOwnSize(text), ctx.r3.u32, voice ? SubtitleOwnY(text) : 1.0f);
+  if (!t.on) return __imp__sub_82225418(ctx, base);
+  uint8_t own[r3hd_subsize::kTextBytes];
+  std::memcpy(own, text, sizeof(own));
+  const uint32_t address = ctx.r4.u32, stack = ctx.r1.u32;
+  M18Store(address, t.guest);  // measured last, so it holds the larger string
+  r3hd_ultrawide::StoreF(text + r3hd_subsize::kTextSize, t.size);
+  r3hd_ultrawide::StoreF(text + r3hd_subsize::kTextY, r3hd_ultrawide::LoadF(own + r3hd_subsize::kTextY) - t.lift * 1000.0f);
+  text[r3hd_subsize::kTextPlain] = 0;
+  ctx.r1.u64 = t.guest - 0x100u;
+  __imp__sub_82225418(ctx, base);
+  ctx.r1.u64 = stack;
+  std::memcpy(text, own, sizeof(own));
+}
+static void SubtitleBox(PPCContext& ctx, uint8_t* base, uint32_t from) {
+  const bool movie = from == r3hd_subsize::kMovieBox;  // its text is not in place yet: r29, without what comes in front
+  if ((!movie && from != r3hd_subsize::kVoiceBox) || !(SubtitleSize() > 1.0f)) return;
+  const uint32_t slot = r3hd_subsize::SlotOf(M18Load(r3hd_subsize::kVoiceSlot));
+  if (!movie && !slot) return;
+  const auto t = movie ? SubtitleMeasure(ctx, base, ctx.r29.u32, SubtitleOwnSize(base + r3hd_subsize::kMovieTextAt), ctx.r3.u32, 1.0f, r3hd_subsize::kMoviePrefix)
+                       : SubtitleMeasure(ctx, base, M18Load(slot), SubtitleOwnSize(base + slot), ctx.r3.u32, SubtitleOwnY(base + slot));
+  if (!t.on) return;
+  const auto b = r3hd_subsize::Grow({float(ctx.f1.f64) / 100, float(ctx.f2.f64) / 100, float(ctx.f3.f64) / 100, float(ctx.f4.f64) / 100}, t.width, t.taller, t.rise);
+  ctx.f1.f64 = double(b.left * 100);
+  ctx.f2.f64 = double(b.top * 100);
+  ctx.f3.f64 = double(b.right * 100);
+  ctx.f4.f64 = double(b.bottom * 100);
 }
 // G6-P227 (D-453): the Help & Options entry of the settings page. The label and its place: r3hd_settings_menu.h.
 static bool settings_menu_added = false;  // the guest's main thread only
@@ -902,3 +1217,8 @@ void M11GpuWaitStep(PPCRegister&) {
   if ((n & (n - 1)) == 0) REXLOG_INFO("M11 gpu_wait mode=timed sleeps={}", n);
 }
 #endif
+// G6-P291: the title's own image, for the shaders in it. Before the title starts.
+const uint8_t* FirstShaderImage(uint32_t address, uint32_t) {
+  const uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
+  return base ? base + address : nullptr;
+}

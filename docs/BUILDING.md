@@ -20,7 +20,7 @@ Most players do not need this: the setup on the Releases page does the same work
   - CMake (4.3.2 observed)
   - Python 3.11 or later
   - Git
-- About 4 GB of free disk space (SDK checkout and build, extracted game files, generated code) and a network
+- 8 GB of free disk space (SDK checkout and build, extracted game files, generated code, tests) and a network
   connection for the SDK download.
 
 If LLVM or the Build Tools are installed somewhere else, set `R3HD_LLVM_BIN` (the folder with `clang++.exe`) or

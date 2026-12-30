@@ -279,26 +279,30 @@ def real() -> int:
         shutil.rmtree(home)
     margs = {"mods": home / "mods", "cache": home / "cache", "game": game, "home": None}
 
-    def mk(mid, text):
+    def mk(mid, text, *movies):
         d = home / "src" / mid
         d.mkdir(parents=True)
         ovs = [{"type": "subtitle", "id": sid, "source_sha256": rm.sub_hash(sub, i), "text": text}
-               for sid, i in sub["ids"].items() if sid.startswith("vs.en.42.")]
+               for sid, i in sub["ids"].items() if sid.startswith(movies)]
         (d / "mod.json").write_text(json.dumps({"format": 1, "id": mid, "name": mid, "version": "1.0.0",
                                                 "target": {"title_id": rm.TITLE_ID, "releases": ["x360-xbla-5841123F-v1"],
                                                            "min_port_version": "0.36.0"}, "overrides": ovs}),
                                     encoding="utf-8")
         return d
-    a = rm.cmd_import(margs, mk("t.grow.a", "Uzun bir deneme: ölçü, süre ve düzen\\lçok daha uzun bir metinle."),
+    a = rm.cmd_import(margs, mk("t.grow.a", "Uzun bir deneme: ölçü, süre ve düzen\\lçok daha uzun bir metinle.", "vs.en.42."),
                       enable=True)
-    b = rm.cmd_import(margs, mk("t.grow.b", "Öteki deneme: üç ipucu ve uzun\\lsöz öbekleri de var."),
+    b = rm.cmd_import(margs, mk("t.grow.b", "Öteki deneme: üç ipucu ve uzun\\lsöz öbekleri de var.", "vs.en.42.", "vs.en.40."),
                       enable=True)
     res = rm.resolve_all(margs, home / "plan")
     st = {r["id"]: (r["state"], r.get("code")) for r in res["mods"]}
-    check("conflict: two subtitle mods on the same cues: the first in priority applies, the other is refused whole",
-          st.get("t.grow.a") == ("active", None) and st.get("t.grow.b") == ("invalid", "CONFLICT"), st)
     plan = Path(res["plan"])
     text = plan.read_text(encoding="utf-8")
+    (line,) = [x for x in text.splitlines() if x.startswith("range ")]
+    both = rm.parse_vs_sub(data[:int(line.split()[2])] + Path(line.split(" ", 7)[7]).read_bytes())
+    got = {m: {both["strings"][i].decode("cp1254")[:6] for sid, i in both["ids"].items() if sid.startswith(m)} for m in ("vs.en.42.", "vs.en.40.")}
+    check("two subtitle mods on one movie: the first in priority wins it, the other keeps its other movie (G6-P259, D-484)",
+          st == {"t.grow.a": ("active", None), "t.grow.b": ("active", None)} and got == {"vs.en.42.": {"Uzun b"}, "vs.en.40.": {"Öteki "}}
+          and [r["shadowed"] for r in res["mods"] if r["id"] == "t.grow.b"] == [["subtitles of menu10, en (by t.grow.a)"]], (st, got))
     check("plan: the grown VS.sub carries its grow record", "\ngrow 0 " in text)
     before = rm.sha256_bytes(data)
     check("game data unchanged", rm.sha256_bytes((game / rm.SUB_FILE).read_bytes()) == before)

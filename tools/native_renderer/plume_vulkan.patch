@@ -1,0 +1,315 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a7c5018..c46254b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -21,6 +21,7 @@ cmake_dependent_option(PLUME_SDL2_VULKAN_ENABLED "Enable SDL2 Vulkan integration
+ cmake_dependent_option(PLUME_SDL3_VULKAN_ENABLED "Enable SDL3 Vulkan integration" OFF IS_LINUX OFF)
+ cmake_dependent_option(PLUME_D3D12_AGILITY_SDK_ENABLED "Enable D3D12 Agility SDK" OFF WIN32 OFF)
+ cmake_dependent_option(PLUME_APPLE_RETINA_ENABLED "Enable Apple Retina display support" ON APPLE ON)
++cmake_dependent_option(PLUME_NATIVE_SURFACE_ENABLED "Use the XCB or Wayland window of the application" OFF IS_LINUX OFF)
+ option(PLUME_BUILD_EXAMPLES "Build example applications" OFF)
+ 
+ # Windows-specific definitions
+@@ -47,6 +48,10 @@ elseif(PLUME_SDL3_VULKAN_ENABLED)
+     endif()
+ endif()
+ 
++if(PLUME_NATIVE_SURFACE_ENABLED AND NOT PLUME_SDL2_VULKAN_ENABLED AND NOT PLUME_SDL3_VULKAN_ENABLED)
++    set(PLUME_NATIVE_SURFACE ON)
++endif()
++
+ # Enable D3D12 Agility SDK support
+ if(PLUME_D3D12_AGILITY_SDK_ENABLED)
+     find_package(directx-headers CONFIG REQUIRED)
+@@ -99,6 +104,10 @@ if(WIN32)
+     )
+ endif()
+ 
++if(PLUME_NATIVE_SURFACE)
++    target_compile_definitions(plume PUBLIC PLUME_NATIVE_SURFACE_ENABLED)
++endif()
++
+ if(PLUME_SDL2_VULKAN_ENABLED)
+     target_compile_definitions(plume PUBLIC PLUME_SDL2_VULKAN_ENABLED)
+     target_include_directories(plume PUBLIC ${SDL2_INCLUDE_DIRS})
+diff --git a/plume_render_interface_types.h b/plume_render_interface_types.h
+index 02bdbfe..56c4272 100644
+--- a/plume_render_interface_types.h
++++ b/plume_render_interface_types.h
+@@ -23,7 +23,7 @@
+ #include <Windows.h>
+ #elif defined(__ANDROID__)
+ #include "android/native_window.h"
+-#elif defined(__linux__) && !defined(PLUME_SDL_VULKAN_ENABLED)
++#elif defined(__linux__) && !defined(PLUME_SDL_VULKAN_ENABLED) && !defined(PLUME_NATIVE_SURFACE_ENABLED)
+ #include "X11/Xlib.h"
+ #undef None
+ #undef Status
+@@ -47,6 +47,21 @@ namespace plume {
+     typedef ANativeWindow* RenderWindow;
+ #elif defined(PLUME_SDL_VULKAN_ENABLED)
+     typedef SDL_Window *RenderWindow;
++#elif defined(__linux__) && defined(PLUME_NATIVE_SURFACE_ENABLED)
++    // Window of an application that has its own window code: either Wayland (waylandSurface is set) or XCB.
++    // A Wayland surface does not know its size, so the application reports it.
++    struct RenderWindow {
++        void* xcbConnection = nullptr;  // xcb_connection_t*
++        uint32_t xcbWindow = 0;
++        void* waylandDisplay = nullptr;  // wl_display*
++        void* waylandSurface = nullptr;  // wl_surface*
++        void (*getSize)(uint32_t& width, uint32_t& height) = nullptr;  // in pixels
++        bool operator==(const struct RenderWindow& rhs) const {
++            return xcbConnection == rhs.xcbConnection && xcbWindow == rhs.xcbWindow &&
++                waylandDisplay == rhs.waylandDisplay && waylandSurface == rhs.waylandSurface;
++        }
++        bool operator!=(const struct RenderWindow& rhs) const { return !(*this == rhs); }
++    };
+ #elif defined(__linux__)
+     struct RenderWindow {
+         Display* display;
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index 6be006c..ebd074d 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -53,7 +53,7 @@ namespace plume {
+ #   elif defined(__ANDROID__)
+         VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,
+ #   elif defined(__linux__)
+-#   if !defined(PLUME_SDL_VULKAN_ENABLED)
++#   if !defined(PLUME_SDL_VULKAN_ENABLED) && !defined(PLUME_NATIVE_SURFACE_ENABLED)
+         VK_KHR_XLIB_SURFACE_EXTENSION_NAME,
+ #   endif
+ #   elif defined(__APPLE__)
+@@ -65,6 +65,11 @@ namespace plume {
+ #   if defined(__APPLE__)
+         // Tells the system Vulkan loader to enumerate portability drivers, if supported.
+         VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME,
++#   endif
++#   if defined(__linux__) && defined(PLUME_NATIVE_SURFACE_ENABLED)
++        // The kind of window is only known when the swap chain is created.
++        VK_KHR_XCB_SURFACE_EXTENSION_NAME,
++        VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,
+ #   endif
+     };
+     
+@@ -87,6 +92,7 @@ namespace plume {
+         VK_KHR_PRESENT_ID_EXTENSION_NAME,
+         VK_KHR_PRESENT_WAIT_EXTENSION_NAME,
+         VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME,
++        VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
+     };
+ 
+     // Common functions.
+@@ -135,6 +141,10 @@ namespace plume {
+             return VK_FORMAT_R32G32_SFLOAT;
+         case RenderFormat::R32G32_FLOAT:
+             return VK_FORMAT_R32G32_SFLOAT;
++        case RenderFormat::R32G32_UINT:
++            return VK_FORMAT_R32G32_UINT;
++        case RenderFormat::R32G32_SINT:
++            return VK_FORMAT_R32G32_SINT;
+         case RenderFormat::R8G8B8A8_TYPELESS:
+             return VK_FORMAT_R8G8B8A8_UNORM;
+         case RenderFormat::R8G8B8A8_UNORM:
+@@ -1264,6 +1274,39 @@ namespace plume {
+             setLayoutHandles.emplace_back(setLayout->vk);
+         }
+ 
++        // Root descriptors are push descriptors in Vulkan. They need a descriptor set of their own: their register space
++        // is its number and has to follow directly after the other sets; the register is the binding.
++        if (desc.rootDescriptorDescsCount > 0) {
++            assert(device->pushDescriptorSupported && "Root descriptors need VK_KHR_push_descriptor.");
++            rootSetIndex = uint32_t(setLayoutHandles.size());
++
++            std::vector<VkDescriptorSetLayoutBinding> rootBindings;
++            for (uint32_t i = 0; i < desc.rootDescriptorDescsCount; i++) {
++                const RenderRootDescriptorDesc &rootDesc = desc.rootDescriptorDescs[i];
++                assert(rootDesc.registerSpace == rootSetIndex && "The register space of root descriptors must be the number of descriptor sets.");
++                VkDescriptorSetLayoutBinding binding = {};
++                binding.binding = rootDesc.shaderRegister;
++                binding.descriptorCount = 1;
++                binding.stageFlags = VK_SHADER_STAGE_ALL;
++                binding.descriptorType = (rootDesc.type == RenderRootDescriptorType::CONSTANT_BUFFER) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++                rootBindings.emplace_back(binding);
++                rootDescriptors.emplace_back(binding.binding, binding.descriptorType);
++            }
++
++            VkDescriptorSetLayoutCreateInfo rootInfo = {};
++            rootInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
++            rootInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
++            rootInfo.pBindings = rootBindings.data();
++            rootInfo.bindingCount = uint32_t(rootBindings.size());
++            VkResult rootRes = vkCreateDescriptorSetLayout(device->vk, &rootInfo, nullptr, &rootSetLayout);
++            if (rootRes != VK_SUCCESS) {
++                fprintf(stderr, "vkCreateDescriptorSetLayout failed with error code 0x%X.\n", rootRes);
++                return;
++            }
++
++            setLayoutHandles.emplace_back(rootSetLayout);
++        }
++
+         layoutInfo.pSetLayouts = !setLayoutHandles.empty() ? setLayoutHandles.data() : nullptr;
+         layoutInfo.setLayoutCount = uint32_t(setLayoutHandles.size());
+ 
+@@ -1279,6 +1322,10 @@ namespace plume {
+             vkDestroyPipelineLayout(device->vk, vk, nullptr);
+         }
+ 
++        if (rootSetLayout != VK_NULL_HANDLE) {
++            vkDestroyDescriptorSetLayout(device->vk, rootSetLayout, nullptr);
++        }
++
+         for (VulkanDescriptorSetLayout *setLayout : descriptorSetLayouts) {
+             delete setLayout;
+         }
+@@ -2124,6 +2171,27 @@ namespace plume {
+             fprintf(stderr, "vkCreateAndroidSurfaceKHR failed with error code 0x%X.\n", res);
+             return;
+         }
++#   elif defined(__linux__) && defined(PLUME_NATIVE_SURFACE_ENABLED)
++        VulkanInterface *renderInterface = commandQueue->device->renderInterface;
++        if (desc.renderWindow.waylandSurface != nullptr) {
++            VkWaylandSurfaceCreateInfoKHR surfaceCreateInfo = {};
++            surfaceCreateInfo.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
++            surfaceCreateInfo.display = static_cast<wl_display *>(desc.renderWindow.waylandDisplay);
++            surfaceCreateInfo.surface = static_cast<wl_surface *>(desc.renderWindow.waylandSurface);
++            res = (vkCreateWaylandSurfaceKHR != nullptr) ? vkCreateWaylandSurfaceKHR(renderInterface->instance, &surfaceCreateInfo, nullptr, &surface) : VK_ERROR_EXTENSION_NOT_PRESENT;
++        }
++        else {
++            VkXcbSurfaceCreateInfoKHR surfaceCreateInfo = {};
++            surfaceCreateInfo.sType = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR;
++            surfaceCreateInfo.connection = static_cast<xcb_connection_t *>(desc.renderWindow.xcbConnection);
++            surfaceCreateInfo.window = desc.renderWindow.xcbWindow;
++            res = (vkCreateXcbSurfaceKHR != nullptr) ? vkCreateXcbSurfaceKHR(renderInterface->instance, &surfaceCreateInfo, nullptr, &surface) : VK_ERROR_EXTENSION_NOT_PRESENT;
++        }
++
++        if (res != VK_SUCCESS) {
++            fprintf(stderr, "Creating the window surface failed with error code 0x%X.\n", res);
++            return;
++        }
+ #   elif defined(__linux__)
+         assert(desc.renderWindow.display != 0);
+         assert(desc.renderWindow.window != 0);
+@@ -2348,7 +2416,9 @@ namespace plume {
+         createInfo.imageExtent.width = width;
+         createInfo.imageExtent.height = height;
+         createInfo.imageArrayLayers = 1;
+-        createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++        createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
++        // Only the use as a color attachment is guaranteed for a swap chain.
++        createInfo.imageUsage |= surfaceCapabilities.supportedUsageFlags & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+         createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+         createInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+         createInfo.compositeAlpha = pickedAlphaFlag;
+@@ -2422,6 +2492,10 @@ namespace plume {
+         if (immediatePresentModeSupported && !vsyncEnabled) {
+             requiredPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+         }
++        // Without support for tearing (e.g. on many Wayland compositors), mailbox is the mode that does not wait for the screen.
++        else if (mailboxPresentModeSupported && !vsyncEnabled) {
++            requiredPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
++        }
+         // FIFO is guaranteed to be supported.
+         else {
+             requiredPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+@@ -2429,7 +2503,7 @@ namespace plume {
+     }
+ 
+     bool VulkanSwapChain::isVsyncEnabled() const {
+-        return (createdPresentMode == VK_PRESENT_MODE_FIFO_KHR) || (createdPresentMode == VK_PRESENT_MODE_MAILBOX_KHR);
++        return createdPresentMode == VK_PRESENT_MODE_FIFO_KHR;
+     }
+ 
+     uint32_t VulkanSwapChain::getWidth() const {
+@@ -2473,6 +2547,11 @@ namespace plume {
+         GetClientRect(desc.renderWindow, &rect);
+         dstWidth = rect.right - rect.left;
+         dstHeight = rect.bottom - rect.top;
++#   elif defined(__linux__) && defined(PLUME_NATIVE_SURFACE_ENABLED)
++        dstWidth = dstHeight = 0;
++        if (desc.renderWindow.getSize != nullptr) {
++            desc.renderWindow.getSize(dstWidth, dstHeight);
++        }
+ #   elif defined(PLUME_SDL_VULKAN_ENABLED)
+         SDL_GetWindowSizeInPixels(desc.renderWindow, (int *)(&dstWidth), (int *)(&dstHeight));
+ #   elif defined(__ANDROID__)
+@@ -2884,6 +2963,11 @@ namespace plume {
+             imageMemoryBarrier.subresourceRange.aspectMask = toAspectFlags(interfaceTexture->desc.format, interfaceTexture->desc.flags);
+             imageMemoryBarriers.emplace_back(imageMemoryBarrier);
+             srcStageMask |= toStageFlags(interfaceTexture->barrierStages, geometryEnabled, rtEnabled);
++            if (!interfaceTexture->ownership) {
++                // An image of the swap chain: its layout must not change before the semaphore of the acquisition, which
++                // executeCommandLists() waits for in this stage.
++                srcStageMask |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++            }
+             interfaceTexture->textureLayout = textureBarrier.layout;
+             interfaceTexture->barrierStages = stages;
+         }
+@@ -3012,7 +3096,25 @@ namespace plume {
+     }
+ 
+     void VulkanCommandList::setGraphicsRootDescriptor(RenderBufferReference bufferReference, uint32_t rootDescriptorIndex) {
+-        assert(false && "Root descriptors are not supported in Vulkan.");
++        assert(activeGraphicsPipelineLayout != nullptr);
++        assert(rootDescriptorIndex < activeGraphicsPipelineLayout->rootDescriptors.size());
++
++        const auto &[binding, type] = activeGraphicsPipelineLayout->rootDescriptors[rootDescriptorIndex];
++        const VulkanBuffer *interfaceBuffer = static_cast<const VulkanBuffer *>(bufferReference.ref);
++        const VkPhysicalDeviceLimits &limits = queue->device->physicalDeviceProperties.limits;
++        const VkDeviceSize maxRange = (type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) ? limits.maxUniformBufferRange : limits.maxStorageBufferRange;
++        VkDescriptorBufferInfo bufferInfo = {};
++        bufferInfo.buffer = interfaceBuffer->vk;
++        bufferInfo.offset = bufferReference.offset;
++        bufferInfo.range = std::min<VkDeviceSize>(interfaceBuffer->desc.size - bufferReference.offset, maxRange);
++
++        VkWriteDescriptorSet write = {};
++        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
++        write.dstBinding = binding;
++        write.descriptorCount = 1;
++        write.descriptorType = type;
++        write.pBufferInfo = &bufferInfo;
++        vkCmdPushDescriptorSetKHR(vk, VK_PIPELINE_BIND_POINT_GRAPHICS, activeGraphicsPipelineLayout->vk, activeGraphicsPipelineLayout->rootSetIndex, 1, &write);
+     }
+ 
+     void VulkanCommandList::setRaytracingPipelineLayout(const RenderPipelineLayout *pipelineLayout) {
+@@ -4174,6 +4276,7 @@ namespace plume {
+ #   endif
+ 
+         // Fill Vulkan-only capabilities.
++        pushDescriptorSupported = supportedOptionalExtensions.find(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) != supportedOptionalExtensions.end();
+         loadStoreOpNoneSupported = supportedOptionalExtensions.find(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME) != supportedOptionalExtensions.end();
+ 
+         if (!nullDescriptorSupported) {
+diff --git a/plume_vulkan.h b/plume_vulkan.h
+index 1d36b12..204b1ac 100644
+--- a/plume_vulkan.h
++++ b/plume_vulkan.h
+@@ -18,6 +18,10 @@
+ #define VK_USE_PLATFORM_WIN32_KHR
+ #elif defined(__ANDROID__)
+ #define VK_USE_PLATFORM_ANDROID_KHR
++#elif defined(__linux__) && defined(PLUME_NATIVE_SURFACE_ENABLED)
++#define VK_USE_PLATFORM_XCB_KHR
++#define VK_USE_PLATFORM_WAYLAND_KHR
++#include <xcb/xcb.h>
+ #elif defined(__linux__) && !defined(PLUME_SDL_VULKAN_ENABLED)
+ #define VK_USE_PLATFORM_XLIB_KHR
+ #elif defined(__APPLE__)
+@@ -132,6 +136,9 @@ namespace plume {
+         VkPipelineLayout vk = VK_NULL_HANDLE;
+         std::vector<VkPushConstantRange> pushConstantRanges;
+         std::vector<VulkanDescriptorSetLayout *> descriptorSetLayouts;
++        VkDescriptorSetLayout rootSetLayout = VK_NULL_HANDLE;
++        uint32_t rootSetIndex = 0;
++        std::vector<std::pair<uint32_t, VkDescriptorType>> rootDescriptors; // Binding and type.
+         VulkanDevice *device = nullptr;
+ 
+         VulkanPipelineLayout(VulkanDevice *device, const RenderPipelineLayoutDesc &desc);
+@@ -416,6 +423,7 @@ namespace plume {
+         VkPhysicalDeviceSampleLocationsPropertiesEXT sampleLocationProperties = {};
+         std::unique_ptr<RenderBuffer> nullBuffer;
+         bool loadStoreOpNoneSupported = false;
++        bool pushDescriptorSupported = false;
+         bool nullDescriptorSupported = false;
+ 
+         VulkanDevice(VulkanInterface *renderInterface, const std::string &preferredDeviceName);

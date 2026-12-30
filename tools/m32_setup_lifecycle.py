@@ -73,6 +73,12 @@ def tree_hash(root: Path, skip=("cache", "sessions")) -> str:
 
 
 def main() -> int:
+    import r3hd_disk_preflight  # G6-P251
+    with r3hd_disk_preflight.guard("test-install") as go:
+        return run() if go else 4
+
+
+def run() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("setup", type=Path)
     ap.add_argument("package", type=Path)

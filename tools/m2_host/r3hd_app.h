@@ -15,11 +15,16 @@
 #include "r3hd_settings_menu.h"
 #include "r3hd_hud_toggle.h"
 #include "r3hd_live_session.h"
+#include "r3hd_first_shaders_table.h"
+#ifdef R3HD_NATIVE_RENDERER
+#include "../native_renderer/src/app_bridge.h"
+#endif
 #include <fstream>
 #include <limits>
 #include <sstream>
 #include <thread>
 void R3hdSwirlInitialize();
+const uint8_t* FirstShaderImage(uint32_t address, uint32_t bytes);  // m2_trace.cpp
 #ifdef R3HD_PRIVATE_CAPTURE
 #include "trailer_capture_input.h"
 #include <limits>
@@ -34,6 +39,12 @@ class R3hdApp : public rex::ReXApp {
     return std::unique_ptr<R3hdApp>(new R3hdApp(ctx, "r3hd", PPCImageConfig));
   }
   void OnPostInitLogging() override { M2InstallCrashHandler(); REXLOG_INFO("M2 host_start"); R3hdSwirlInitialize(); M9SelectLicenseMode(); }
+#ifdef R3HD_NATIVE_RENDERER
+  void OnPreSetup(rex::RuntimeConfig& config) override { r3port::Configure(config); }
+  std::unique_ptr<rex::ui::ImmediateDrawer> OnCreateImmediateDrawer() override {
+    return r3port::CreateDrawer(window(), app_context());
+  }
+#endif
   // D-032: this private build runs the title as its full version unless trial mode is requested.
   // Only bit 0 of the upstream license_mask setting is set (the bit the title's full-version latch
   // tests); R3HD_TRIAL leaves the runtime default 0. An explicit non-default license_mask is not
@@ -71,7 +82,18 @@ class R3hdApp : public rex::ReXApp {
 #endif
     REXLOG_INFO("R3HD prompts launch_selection={} published={}", value, published);
     REXLOG_INFO("M2 launch_prepared");
+    CompleteShaderStorage();
     StartLiveSettings();
+  }
+  // G6-P291 (D-521): the renderer reads its shader storage right after this.
+  void CompleteShaderStorage() {
+    const char* test = std::getenv("R3HD_FIRST_SHADERS");   // private test switch
+    if (cache_root().empty() || game_data_root().empty() || (test && !std::strcmp(test, "off"))) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = r3hd_first::Complete(r3hd_first::kTable, cache_root() / "shaders" / "shareable", "5841123F", game_data_root(),
+                                        FirstShaderImage);
+    REXLOG_INFO("R3HD first_shaders added={} pipelines={} ms={} note={}", r.shaders, r.pipelines,
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), r.note);
   }
   void OnPostLaunchModule(rex::system::XThread*) override {
     REXLOG_INFO("R3HD discord policy={}", std::getenv("R3HD_NONINTRUSIVE") ? "suppressed" :
@@ -308,9 +330,14 @@ class R3hdApp : public rex::ReXApp {
       window()->AddListener(&icon_);
       icon_.Apply();
     }
+    size_.live = &live_;
+    if (window()) window()->AddListener(&size_);
     return true;
   }
   void OnShutdown() override {
+#ifdef R3HD_NATIVE_RENDERER
+    r3port::Shutdown();
+#endif
     live_.Close();  // a reconnection that still waits does nothing
     live_test_ = {};
 #ifdef R3HD_PRIVATE_CAPTURE
@@ -447,6 +474,10 @@ class R3hdApp : public rex::ReXApp {
   r3hd_live_apply::Session live_;  // G6-P221 (D-450)
   std::string pcset_revision_;  // the settings.json revision this session runs (r3hd_pcset::Host::session_revision)
   std::jthread live_test_;
+  struct SizeListener : rex::ui::WindowListener {  // G6-P243: Auto and the ultrawide view follow a window size chosen here
+    r3hd_live_apply::Session* live = nullptr;
+    void OnResize(rex::ui::UISetupEvent&) override { live->WindowResized(); }
+  } size_;
   struct IconListener : rex::ui::WindowListener {
     rex::ui::Window* window = nullptr;
     std::filesystem::path file;

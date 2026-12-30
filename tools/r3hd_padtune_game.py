@@ -18,9 +18,10 @@ ground speed under left-stick holds of 0.20 / 0.45 / 1.00 forward and back. Came
   sweep      E-705 calibration: R3HD_PADTUNE_TEST_DUTY, each listed per-mille duty on a -1 and a +1 hold
   movebase / movedz60   movement only (the camera stays where the level starts it): 0.20 / 0.45 / 1.00 / 0.65
              through the original and the largest left deadzone, the same walking directions
+  inverth / invertv   G6-P258 (D-479): the inverted camera, left and right / up and down, against base
 Menu case:
   menu       M32's menu path (title -> Help & Options -> back -> New -> name -> intro_10) with deadzones 60 / 60 and
-             camera 20 %: menus are navigated as before (keys give full deflection; the camera time is gameplay-only)
+             camera 20 %, inverted camera both: menus are navigated as before (keys give full deflection; the camera time is gameplay-only)
 Rows: private/work/padtune/game_TAG.json. The M21 / M22 / M23 haptics judges run on every run afterwards.
 """
 import argparse
@@ -44,7 +45,8 @@ import r3hd_settings as rs  # noqa: E402
 WORK = ROOT / "private" / "work" / "padtune"
 LEVEL = "menu_20"
 INTERVAL = 0.1
-TUNE_VARS = ("R3HD_PADTUNE_TEST", "R3HD_PAD_LEFT_DEADZONE", "R3HD_PAD_RIGHT_DEADZONE", "R3HD_PAD_CAMERA")
+TUNE_VARS = ("R3HD_PADTUNE_TEST", "R3HD_PAD_LEFT_DEADZONE", "R3HD_PAD_RIGHT_DEADZONE", "R3HD_PAD_CAMERA",
+             "R3HD_PAD_INVERT")
 RATE_MODES = {   # as tools/g6p202_texture_game.py / g6p196_fg_matrix.py set them for hidden runs
     "native120": {"R3HD_EXP_NATIVE_120_SKEL": "on", "R3HD_EXP_NATIVE_FPS": "120"},
     "fg120": {"R3HD_EXP_FRAMEGEN": "1", "R3HD_EXP_FRAMEGEN_HIDDEN_TEST": "1"},
@@ -73,6 +75,12 @@ CASES["sweep"] = {"R3HD_PADTUNE_TEST_DUTY": ",".join(str(d) for d in SWEEP for _
 # through the largest left deadzone against the original.
 # Diagnostic: cam20 with the mouse option on, so the runtime logs the gameplay / Look Mode facts' changes.
 CASES["cam20log"] = {"R3HD_PAD_CAMERA": "20", "R3HD_HIDDEN_EXTRA": "--mnk_mouse=true"}
+CASES["inverth"] = {"R3HD_PAD_INVERT": "horizontal"}
+CASES["invertv"] = {"R3HD_PAD_INVERT": "vertical"}
+# Controls: the same with the first push the other way, so `lowbase` has the low camera without an inversion and
+# `invertvup` the high camera with one.
+CASES["lowbase"] = {}
+CASES["invertvup"] = {"R3HD_PAD_INVERT": "vertical"}
 CASES["movebase"] = {}
 CASES["movedz60"] = {"R3HD_PAD_LEFT_DEADZONE": "60", "R3HD_PAD_RIGHT_DEADZONE": "60"}
 
@@ -91,6 +99,8 @@ def camera_segments(case):
     if case.startswith("thresh"):
         return [CAMERA[0]] + [([(0.0, 302, m * (1 if i % 2 else -1)), (2.0, 302, 0.0)], 3.0,
                                f"rx {m * (1 if i % 2 else -1):+.2f} 2s", "turn") for i, m in enumerate(THRESH)]
+    if case in ("lowbase", "invertvup"):
+        return [([(0.0, 303, 1.0), (1.5, 303, 0.0)], 2.5, "raise", "setup")] + CAMERA[1:]
     if case != "sweep":
         return CAMERA
     out = [CAMERA[0]]
@@ -203,7 +213,7 @@ def play_case(tag, case):
     finally:
         row.update(kg.finish(proc, log, run_dir, seconds))
     text = kg.runtime_log(run_dir)
-    st = re.search(r"R3HD padtune state=(\w+) (left_deadzone=\d+ right_deadzone=\d+ camera=\d+)", text)
+    st = re.search(r"R3HD padtune state=(\w+) (left_deadzone=\d+ right_deadzone=\d+ camera=\d+(?: invert=\w+)?)", text)
     row["padtune_line"] = st.group(0) if st else None
     row["pushes"] = [(int(a), int(b), int(c) if c else None) for a, b, c in
                      re.findall(r"R3HD padtune_test push polls=(\d+) turning=(\d+)(?: duty=(\d+))?", text)]
@@ -218,14 +228,14 @@ def menu_case(tag):
     for k in TUNE_VARS:
         os.environ.pop(k, None)
     os.environ.update(R3HD_PADTUNE_TEST="1", R3HD_PAD_LEFT_DEADZONE="60", R3HD_PAD_RIGHT_DEADZONE="60",
-                      R3HD_PAD_CAMERA="20")
+                      R3HD_PAD_CAMERA="20", R3HD_PAD_INVERT="both")
     try:
         row = kg.menu(f"padtune{tag}menu", eff, sc, extra)
     finally:
         for k in TUNE_VARS:
             os.environ.pop(k, None)
     text = kg.runtime_log(kg.RUNS / row["run"])
-    st = re.search(r"R3HD padtune state=(\w+) (left_deadzone=\d+ right_deadzone=\d+ camera=\d+)", text)
+    st = re.search(r"R3HD padtune state=(\w+) (left_deadzone=\d+ right_deadzone=\d+ camera=\d+(?: invert=\w+)?)", text)
     row.update(case="menu", padtune_line=st.group(0) if st else None)
     row["pass"] = bool(row["intro_10_loaded"] and row["exit_code"] == 0 and st and st.group(1) == "custom")
     return row
@@ -249,6 +259,8 @@ def main() -> int:
         summary = {k: row.get(k) for k in ("padtune_line", "exit_code", "game_foreground_events", "error",
                                            "intro_10_loaded", "pushes")}
         summary["turns"] = {s["label"]: (s["total_deg"], s.get("moving_deg_per_s")) for s in row.get("segments", [])}
+        summary["heights"] = {s["label"]: [s["trace_t_az_dist_h"][i][3] for i in (0, -1)] for s in row.get("segments", [])
+                              if s.get("trace_t_az_dist_h")}
         summary["moves"] = {m["label"]: (m["forward"].get("speed"), m["back"].get("speed")) for m in row.get("moves", [])}
         print(f"PADTUNE_GAME {row['case']} {row['run']} " + json.dumps(summary), flush=True)
         print("  judges: " + " | ".join(row["judges"].values()), flush=True)

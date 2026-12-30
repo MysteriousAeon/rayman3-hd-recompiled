@@ -1,0 +1,28 @@
+# Cross toolchain for the ARM64 study: Clang 19 and Ubuntu's own ARM64 GNU libraries, run under QEMU's user mode.
+# Header-only use of /usr/include for X11, Wayland and the sound servers is right: those headers do not depend on the
+# processor, and SDL loads the libraries at run time.
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(triple aarch64-linux-gnu)
+set(CMAKE_C_COMPILER clang-19)
+set(CMAKE_CXX_COMPILER clang++-19)
+set(CMAKE_ASM_COMPILER clang-19)
+set(CMAKE_C_COMPILER_TARGET ${triple})
+set(CMAKE_CXX_COMPILER_TARGET ${triple})
+set(CMAKE_ASM_COMPILER_TARGET ${triple})
+set(gcc "--gcc-install-dir=/usr/lib/gcc-cross/${triple}/13")
+set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES R3HD_FLAGS R3HD_LINK)
+if(NOT R3HD_FLAGS)  # linux_arm64.sh adds the options that keep folder names out of the programs
+    set(R3HD_FLAGS "-march=armv8-a")
+endif()
+set(CMAKE_C_FLAGS_INIT "${gcc} ${R3HD_FLAGS}")
+set(CMAKE_CXX_FLAGS_INIT "${gcc} ${R3HD_FLAGS}")
+set(CMAKE_AR llvm-ar-19)
+set(CMAKE_RANLIB llvm-ranlib-19)
+set(CMAKE_NM llvm-nm-19)
+set(CMAKE_OBJCOPY llvm-objcopy-19)
+set(CMAKE_STRIP llvm-strip-19)
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld ${R3HD_LINK}")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "-fuse-ld=lld ${R3HD_LINK}")
+set(CMAKE_MODULE_LINKER_FLAGS_INIT "-fuse-ld=lld")
+set(CMAKE_CROSSCOMPILING_EMULATOR "qemu-aarch64-static;-L;/usr/${triple}")
