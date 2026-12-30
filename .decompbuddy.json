@@ -1,0 +1,6 @@
+{
+  "title": "Rayman 3 HD Recompiled",
+  "description": "A native static recompilation of the Xbox 360 version of Rayman 3 HD for Windows, with experimental Linux, Android and Nintendo Switch support. Features optional HD+ graphical corrections, native high-FPS rendering, frame generation, ultrawide support, modern controller and DualSense features, gameplay subtitles, mod support and experimental level editing tools.",
+  "install_notes": "Requires your own legally obtained Xbox 360 copy of Rayman 3 HD without a title update. No game files are included. Windows offers an installer, a portable edition and RecompLauncher integration. Linux uses a portable archive. Android and Nintendo Switch setup can be completed without a PC. See the project README for platform-specific instructions.",
+  "video": "https://www.youtube.com/watch?v=OxQLvGyhB7s"
+}
