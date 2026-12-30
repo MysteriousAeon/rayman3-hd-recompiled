@@ -11,10 +11,13 @@
   "project": "Rayman 3 HD Recompiled",
   "status": "released",
   "targets": [
-    "Windows"
+    "Windows",
+    "Linux",
+    "Android",
+    "Switch"
   ],
   "toolchain": "Rexglue",
-  "approach": "Static recompilation of the Xbox 360 PowerPC executable using ReXGlue, with a native Windows runtime and D3D12 rendering.",
+  "approach": "Static recompilation of the Xbox 360 PowerPC executable using ReXGlue, with Xenos graphics backends and a Plume-based native renderer on Android and Nintendo Switch.",
   "maintainers": [
     {
       "name": "MysteriousAeon",
@@ -25,7 +28,15 @@
     {
       "label": "GitHub Releases",
       "url": "https://github.com/MysteriousAeon/rayman3-hd-recompiled/releases"
+    },
+    {
+      "label": "RecompLauncher",
+      "url": "https://recomplauncher.com/game/rayman3-hd-recompiled"
+    },
+    {
+      "label": "Decomp Buddy",
+      "url": "https://decompbuddy.com/games/rayman-3-hd-rayman-3-hd-recompiled-xbox-360"
     }
   ],
-  "notes": "Public Windows release v1.0.1. The game has been completed from start to finish. Includes optional HD+ visual corrections, Turkish localization, achievements, mod support and DualSense enhancements."
+  "notes": "The game has been completed from start to finish on Windows. Features optional HD+ visual corrections, native high-FPS rendering, frame generation, ultrawide support, modern controller support, DualSense enhancements, achievements, gameplay subtitles, Turkish localization, Mod Workshop and experimental level editing tools. Linux, Android and Nintendo Switch support is experimental."
 }
