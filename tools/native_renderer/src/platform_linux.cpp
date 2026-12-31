@@ -3,6 +3,8 @@
 
 #if defined(__SWITCH__)
 #include <switch.h>
+#elif defined(__PS4__)
+#include <cstdint>
 #else
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -25,6 +27,12 @@ std::filesystem::path CacheFolder() {
 #if defined(__ANDROID__) || defined(__SWITCH__)
   const rex::Runtime* runtime = rex::Runtime::instance();
   return runtime ? runtime->cache_root() : std::filesystem::path();
+#elif defined(__PS4__)
+  std::error_code ec;
+  if (std::filesystem::is_regular_file("/app0/cache/native_renderer_shaders.bin", ec)) {
+    return "/app0/cache";
+  }
+  return "/data/R3HD/cache";
 #else
   std::error_code ec;
   const std::filesystem::path dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
@@ -39,7 +47,7 @@ std::filesystem::path PathFromEnvironment(const char* name) {
 }
 
 void SetThreadPriority(Priority priority) {  // a nice value belongs to a thread on Linux
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) || defined(__PS4__)
   (void)priority;
 #else
   setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), priority == Priority::kLowest ? 15 : 5);
@@ -81,6 +89,13 @@ plume::RenderWindow SwapChainWindow(void* window) {
 #elif defined(__SWITCH__)
   plume::RenderWindow out;
   out.window = window;
+  out.getSize = [](uint32_t& width, uint32_t& height) { r3port::WindowPixels(width, height); };
+  return out;
+#elif defined(__PS4__)
+  (void)window;
+  plume::RenderWindow out;
+  out.width = 1920;
+  out.height = 1080;
   out.getSize = [](uint32_t& width, uint32_t& height) { r3port::WindowPixels(width, height); };
   return out;
 #else

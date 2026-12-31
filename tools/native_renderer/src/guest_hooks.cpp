@@ -40,6 +40,9 @@
 #include "texture_decode.h"
 #include "texture_replacement.h"
 #include "title_shaders.h"
+#if defined(__PS4__)
+#include "ps4_album.h"
+#endif
 
 // --- Capture of one frame (R3HD_NATIVE_DEBUG=1, then F9) ---------------------------------------------
 // Writes the next frame to r3capture/frame_N/. The files contain data of the game: keep them private.
@@ -610,6 +613,13 @@ TexMemo g_texMemo[256];
 
 bool g_textureOfHud = false;  // TextureFor is called for a draw of the HUD or of a menu
 
+#if defined(__PS4__)
+bool AlbumPhoto(const r3plume::XenosTextureInfo& t) {
+  return t.dimension == 1 && t.format == 18 && t.width == r3plume::kAlbumSize && t.height == r3plume::kAlbumSize &&
+         r3plume::IsOwnAlbumPhoto(Ptr(t.base, r3plume::kAlbumBytes), r3plume::kAlbumBytes);
+}
+#endif
+
 uint64_t TextureFor(unsigned texObj, bool dynamic = false) {
   if (!texObj) return 0;
   // The same texture again in this frame: enough that its header did not change.
@@ -621,6 +631,12 @@ uint64_t TextureFor(unsigned texObj, bool dynamic = false) {
   uint32_t fetch[6];
   for (int i = 0; i < 6; ++i) fetch[i] = Be32(h + 0x1C + 4 * i);
   r3plume::XenosTextureInfo ti = r3plume::ParseTextureFetch(fetch);
+#if defined(__PS4__)
+  if (g_textureOfHud && AlbumPhoto(ti)) {
+    ti.tiled = false;
+    ti.endian = 0;
+  }
+#endif
   if (!r3plume::CanDecode(ti)) {  // drawn white
     ReportMiss(Miss::Texture, g_missVs, g_missPs,
           ti.format | (uint32_t(ti.tiled) << 8) | (ti.dimension << 9) | (std::min(ti.width, 4095u) << 12),
@@ -1204,7 +1220,13 @@ void LiveDrawPrimUP(PPCContext& c) {
   unsigned char* cb = g_frame.consts.data() + batch.constOffset;
   std::memset(cb, 0, r3plume::kVsConstBytes);
   const float screen[4] = {batch.viewport[2] > 0 ? batch.viewport[2] : 1280.0f,
-                           batch.viewport[3] > 0 ? batch.viewport[3] : 720.0f, -1.0f, 0.0f};
+                           batch.viewport[3] > 0 ? batch.viewport[3] : 720.0f,
+#if defined(__PS4__)
+                           1.0f,
+#else
+                           -1.0f,
+#endif
+                           0.0f};
   std::memcpy(cb, screen, sizeof(screen));
   std::memcpy(cb + r3plume::kHeaderOffset, &hd, sizeof(hd));
   batch.psOffset = PixelConsts(d);
@@ -1412,7 +1434,11 @@ void LiveDrawCommon(unsigned dev, unsigned prim, unsigned base, unsigned start, 
     if ((psId.samplers & (1u << i)) && !(psId.role == 5 && i == 1)) {  // soft particles: scene depth in slot 1 (below)
       const unsigned obj = Be32(d + kOffTex + 4 * i);
       r3plume::XenosTextureInfo rt;
-      if (RtTexture(obj, &rt)) {  // a render target used as a texture: our copy from its Resolve
+      bool copied = RtTexture(obj, &rt);
+#if defined(__PS4__)
+      if (copied && batch.hud && AlbumPhoto(rt)) copied = false;  // the address held a render target before
+#endif
+      if (copied) {  // a render target used as a texture: our copy from its Resolve
         batch.tex[i] = r3plume::ResolvedKey(rt.base);
         if (rt.width == 1280 && rt.height == 720) batch.sceneColor = true;  // copy of the scene (mirrors)
       } else {

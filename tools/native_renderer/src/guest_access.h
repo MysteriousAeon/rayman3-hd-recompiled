@@ -36,7 +36,12 @@ inline const unsigned char* Translate(uint32_t addr) {
   const uint32_t now = g_pageEpoch.load(std::memory_order_relaxed);
   if (seen.load(std::memory_order_relaxed) != now) {
     rex::memory::BaseHeap* heap = m->LookupHeap(addr);
+#if defined(__PS4__)  // the port's heap keeps the protection by page, not in the table that IsPageReadable reads
+    uint32_t protect = 0;
+    if (!heap || !heap->QueryProtect(addr, &protect) || !(protect & rex::memory::kMemoryProtectRead)) return nullptr;
+#else
     if (!heap || !heap->IsPageReadable(addr)) return nullptr;
+#endif
     seen.store(now, std::memory_order_relaxed);
   }
   return m->TranslateVirtual<const unsigned char*>(addr);

@@ -8,6 +8,16 @@
    "sha256": "4708c4f82482134b29de9195aedd2e6b7a4757d23fb3a19af5db29813ef9db8c"
   }
  },
+ "ps4": {
+  "note": "G6-P363: make_shader_pack.py --target ps4, for ports/ps4 only.",
+  "recipe": "fc7105dc026b6688dd84289cee4a5363",
+  "packs": {
+   "x360-xbla-5841123F-v1": {
+    "size": 1276160,
+    "sha256": "5a30220b93cd36d8bcd10e91669d1bd472ad780f853d70d072d9af63fa1470a5"
+   }
+  }
+ },
  "dxc": {
   "name": "DirectX Shader Compiler 1.8.2407.7",
   "repository": "https://github.com/renderbag/dxc-bin",

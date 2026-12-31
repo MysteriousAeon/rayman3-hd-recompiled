@@ -1,1 +1,4 @@
 *.sh text eol=lf
+# G6-P363: patches of the PS4 port apply only with their original line ends.
+ports/ps4/** text eol=lf
+tools/native_renderer/ps4/** text eol=lf

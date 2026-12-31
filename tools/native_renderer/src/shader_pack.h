@@ -14,7 +14,11 @@ namespace r3plume {
 
 constexpr uint32_t kPackVersion = 2;
 // make_shader_pack.py --recipe: the conversion and the headers in shaders/ that this program was built with.
+#if !defined(__PS4__)
 constexpr char kPackRecipe[] = "22f55997b0a1b58e40419faadfbe15a4";
+#else  // --recipe --target ps4: other headers, so the two kinds of pack refuse each other
+constexpr char kPackRecipe[] = "fc7105dc026b6688dd84289cee4a5363";
+#endif
 constexpr size_t kPackMost = 64u << 20;  // bytes; a real one has 1.1 MB
 
 struct PackShader {

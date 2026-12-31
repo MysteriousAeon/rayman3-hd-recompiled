@@ -7,7 +7,11 @@
 
 Texture2D<float4> r3Scene : register(t0);
 
+#ifdef R3_PRESENT_TABLE_IN_SET  // PlayStation 4, see kSceneRanges in renderer.cpp
+cbuffer R3Present : register(b1, space0) {
+#else
 cbuffer R3Present : register(b0, space1) {
+#endif
     float4 r3Lut[256];  // rgb: output for the inputs 0..255
     float4 r3Gamma;  // x = 1: curve on
     float4 r3Map;  // scene pixel = window pixel * xy + zw

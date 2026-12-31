@@ -7,6 +7,7 @@ into the cache folder of the game home. The pack is private data like the game i
 
     python3 make_shader_pack.py GAME_FOLDER PACK_FILE [--dxc PATH] [--force]
     python3 make_shader_pack.py --check PACK_FILE
+    ... --target ps4        for the PlayStation 4 port: ps4/shaders/ goes before shaders/, and the recipe is another one
 
 GAME_FOLDER is the extracted game (with psm/). Nothing happens when the pack already fits the game and this version.
 DXC: --dxc, the environment variable R3HD_DXC, dxc/dxc next to this script (Linux package), or `dxc` in PATH. Its
@@ -41,6 +42,7 @@ import port_game_shaders as port  # noqa: E402
 VERSION = 2  # kVersion in src/shader_pack.h; also to be raised when exact() changes
 HEAD = 64
 FLAGS = ["-spirv", "-fspv-target-env=vulkan1.0", "-fvk-use-dx-layout", "-Wno-ignored-attributes", f"-I{HERE}"]
+TARGETS = ("", "ps4")  # "": every other system
 KINDS = {"vs": 0, "ps": 1, "pass": 2}
 ENTRY = {"vs": "R3VSMain", "ps": "R3PSMain", "pass": "PSMain"}
 
@@ -60,12 +62,22 @@ def find_dxc(given):
     fail("DXC (DirectX Shader Compiler) not found; use --dxc")
 
 
-def recipe():
+def folders(target=""):
+    """Where the shaders find their headers, in this order. A target of TARGETS has headers of its own before the common ones."""
+    if target not in TARGETS:
+        fail(f"no target {target}")
+    return ([HERE / target] if target else []) + [HERE]
+
+
+def recipe(target=""):
     """What decides whether a pack fits a renderer: the conversion, its options and the shared headers. Nothing of the game."""
     h = hashlib.sha256(repr((VERSION, FLAGS[:-1], sorted(ENTRY.items()))).encode())
     for path in [Path(port.__file__), *sorted((HERE / "shaders").glob("*.hlsli"), key=lambda p: p.name)]:
         data = path.read_bytes().replace(b"\r\n", b"\n")  # a checkout of Windows is the same recipe
         h.update(f"{path.name}:{len(data)}:".encode() + data)
+    for path in sorted((folders(target)[0] / "shaders").glob("*.hlsli"), key=lambda p: p.name) if target else []:
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        h.update(f"{target}/{path.name}:{len(data)}:".encode() + data)
     return h.digest()[:16]
 
 
@@ -93,9 +105,9 @@ def parallel(work, count):
     return results
 
 
-def key(psm):
+def key(psm, target=""):
     """The recipe and the title's shaders. In an order that does not depend on the system."""
-    h = hashlib.sha256(recipe())
+    h = hashlib.sha256(recipe(target))
     for path in sorted((p for p in psm.iterdir() if p.is_file()), key=lambda p: p.name.lower()):
         data = path.read_bytes()
         h.update(f"{path.name.lower()}:{len(data)}:".encode() + data)
@@ -153,25 +165,25 @@ def problem(data, want_recipe=None):
     return "" if data[32:48] == (want_recipe or recipe()) else "recipe"
 
 
-def state(pack):
+def state(pack, target=""):
     """"" (usable), missing, damaged, version or recipe."""
     try:
-        return problem(Path(pack).read_bytes())
+        return problem(Path(pack).read_bytes(), recipe(target))
     except FileNotFoundError:
         return "missing"
     except OSError:
         return "damaged"
 
 
-def current(pack, want):
+def current(pack, want, target=""):
     try:
         data = Path(pack).read_bytes()
     except OSError:
         return False
-    return not problem(data) and data[16:32] == want
+    return not problem(data, recipe(target)) and data[16:32] == want
 
 
-def make(game, pack, dxc=None, force=False, expect=None, step=None):
+def make(game, pack, dxc=None, force=False, expect=None, step=None, target=""):
     """Returns True when the pack was written, False when it was up to date. An earlier pack stays until the new one is
     complete and checked. expect: the SHA-256 that the file must have. step: called for each shader, may raise to stop."""
     if not Path(game).is_dir():
@@ -179,8 +191,9 @@ def make(game, pack, dxc=None, force=False, expect=None, step=None):
     psm = next((p for p in Path(game).iterdir() if p.name.lower() == "psm" and p.is_dir()), None)
     if psm is None:
         fail(f"no psm folder in {game}")
-    pack, want = Path(pack), key(psm)
-    if not force and current(pack, want):
+    pack, want = Path(pack), key(psm, target)
+    flags = [*FLAGS[:-1], *(f"-I{f}" for f in folders(target))]
+    if not force and current(pack, want, target):
         return False
     dxc = find_dxc(dxc)
     env = dict(os.environ)
@@ -203,7 +216,7 @@ def make(game, pack, dxc=None, force=False, expect=None, step=None):
             out = Path(tmp) / f"{i}.spv"
             stage = ["-T", "vs_6_0", "-fvk-invert-y"] if kind == "vs" else ["-T", "ps_6_0"]
             try:
-                r = subprocess.run([str(dxc), *FLAGS, *stage, "-E", ENTRY[kind], "-Fo", str(out), file], env=env,
+                r = subprocess.run([str(dxc), *flags, *stage, "-E", ENTRY[kind], "-Fo", str(out), file], env=env,
                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120, **quiet)
             except (OSError, subprocess.TimeoutExpired) as e:
                 fail(f"DXC: {name}: {e}")
@@ -218,9 +231,9 @@ def make(game, pack, dxc=None, force=False, expect=None, step=None):
         text = name.encode("latin-1") + b"\0"
         data += [struct.pack("<5I", KINDS[kind], extra, len(text), len(ucode), len(code)), pad(text), pad(ucode), pad(code)]
     data = b"".join(data)
-    data = (b"R3SP" + struct.pack("<III", VERSION, len(entries), HEAD + len(data)) + want + recipe()
+    data = (b"R3SP" + struct.pack("<III", VERSION, len(entries), HEAD + len(data)) + want + recipe(target)
             + struct.pack("<I", zlib.crc32(data)) + bytes(12) + data)
-    if problem(data):
+    if problem(data, recipe(target)):
         fail("the result is not complete")
     if expect and hashlib.sha256(data).hexdigest() != expect:
         fail("the result differs from the tested one")
@@ -246,19 +259,20 @@ def main():
     ap.add_argument("--check", type=Path, metavar="PACK_FILE")
     ap.add_argument("--recipe", action="store_true")
     ap.add_argument("--dxc")
+    ap.add_argument("--target", choices=TARGETS[1:], default="")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     if a.recipe:
-        print(recipe().hex())
+        print(recipe(a.target).hex())
         return
     if a.check:
-        bad = state(a.check)
+        bad = state(a.check, a.target)
         print(f"NATIVE_RENDERER_PACK {'FAIL ' + bad if bad else 'OK complete'} {a.check}")
         sys.exit(1 if bad else 0)
     if not a.game or not a.pack:
         ap.error("GAME_FOLDER and PACK_FILE are needed")
     try:
-        written = make(a.game, a.pack, a.dxc, a.force)
+        written = make(a.game, a.pack, a.dxc, a.force, target=a.target)
     except PackError as e:
         raise SystemExit(f"NATIVE_RENDERER_PACK FAIL {e}")
     print(f"NATIVE_RENDERER_PACK OK {'written' if written else 'up to date'} {a.pack}")
