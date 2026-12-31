@@ -1,0 +1,14 @@
+out/
+build/
+*.pkg
+*.bin
+*.xex
+*.oelf
+*.log
+*.ppm
+.DS_Store
+sce_sys/pic1.png
+sce_sys/icon0.png
+sce_sys/save_data.png
+*.trp
+*.dat
