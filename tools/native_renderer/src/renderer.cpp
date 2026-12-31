@@ -13,6 +13,9 @@
 #include "shadow_area.h"
 #include "texture_replacement.h"
 #include "baked_occlusion.h"
+#if defined(__PS4__)
+#include <rex/input/ps4/r3hd_ps4_photo.h>
+#endif
 #include "block_compression.h"
 #include "frame_generation.h"
 #include "gpu_backend.h"
@@ -587,7 +590,8 @@ struct Renderer final : FrameResources {
   // Final pass: texture t0, and s4 as a fixed part of the layout, so that the sets need no place in the sampler heap.
   std::unique_ptr<RenderSampler> sceneLinear;
   const RenderSampler* sceneSampler = nullptr;
-  RenderDescriptorRange sceneRanges[2] = {{RenderDescriptorRangeType::TEXTURE, 0, 1},
+  RenderDescriptorRange sceneRanges[3] = {{RenderDescriptorRangeType::TEXTURE, 0, 1},
+                                          {RenderDescriptorRangeType::CONSTANT_BUFFER, 1, 1},
                                           {RenderDescriptorRangeType::SAMPLER, 4, 1, &sceneSampler}};
 
   // SMAA: textures t0-t2, samplers s4 (linear) and s5 (nearest), root CBV b0 = metrics of the target.
@@ -1195,6 +1199,12 @@ struct Renderer final : FrameResources {
     }
 #endif
 
+#if defined(__PS4__)
+    // Avoid spawning multiple concurrent Mesa/ACO shader-compiler threads on PS4.
+    warmTotal = int(items->size());
+    warmLeft = 0;
+    return;
+#endif
     warmTotal = int(items->size());
     warmLeft = warmTotal;
     auto next = std::make_shared<std::atomic<size_t>>(0);
@@ -1317,7 +1327,7 @@ struct Renderer final : FrameResources {
     set(smaaEdgeSet, {scene.get()});
     set(smaaWeightSet, {smaaEdges.get(), textures[kAreaTexKey].get(), textures[kSearchTexKey].get()});
     set(smaaBlendSet, {scene.get(), smaaWeights.get()});
-    smaaPresentSet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 2));
+    smaaPresentSet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 3));
     smaaPresentSet->setTexture(0, smaaOut.get(), RenderTextureLayout::SHADER_READ);
     {
       const RenderTexture* color = smaaOut.get();
@@ -1349,7 +1359,7 @@ struct Renderer final : FrameResources {
       desc.colorAttachments = &work;
       desc.depthAttachment = nullptr;
       t.workFb = device->createFramebuffer(desc);
-      t.set = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 2));
+      t.set = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 3));
       t.set->setTexture(0, t.color.get(), RenderTextureLayout::SHADER_READ);
       set(t.workSet, {t.color.get()});
       set(scaleSet, {scene.get()});
@@ -1882,7 +1892,7 @@ struct Renderer final : FrameResources {
       desc.depthAttachmentReadOnly = true;  // the shadow pass reads the scene depth
       sceneFbRO = device->createFramebuffer(desc);
     }
-    sceneSet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 2));
+    sceneSet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 3));
     sceneSet->setTexture(0, scene.get(), RenderTextureLayout::SHADER_READ);
     {
       const RenderTexture* color = scene.get();
@@ -1898,7 +1908,7 @@ struct Renderer final : FrameResources {
       desc.colorAttachments = &color;
       desc.colorAttachmentsCount = 1;
       depthCopyFb = device->createFramebuffer(desc);
-      depthCopySet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 2));
+      depthCopySet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 3));
       depthCopySet->setTexture(0, depth.get(), RenderTextureLayout::DEPTH_READ, depthSrv.get());
       textures[kSceneDepthCopyTexKey] = std::move(dc);
       texSizes[kSceneDepthCopyTexKey] = {w, h};
@@ -2241,15 +2251,12 @@ struct Renderer final : FrameResources {
     if (!Pipeline(0, 0, 0x00010001, 0x36)) return false;
     Prewarm();
 
-    // Final pass: scene -> window through the gamma curve (t0 = scene, b0 = table).
+    // Final pass: scene -> window through the gamma curve (t0 = scene, b1 = table in set 0).
     {
-      RenderDescriptorSetDesc presentSet(sceneRanges, 2);
-      RenderRootDescriptorDesc lutRoot(0, 1, RenderRootDescriptorType::CONSTANT_BUFFER);
+      RenderDescriptorSetDesc presentSet(sceneRanges, 3);
       RenderPipelineLayoutDesc ld;
       ld.descriptorSetDescs = &presentSet;
       ld.descriptorSetDescsCount = 1;
-      ld.rootDescriptorDescs = &lutRoot;
-      ld.rootDescriptorDescsCount = 1;
       presentLayout = device->createPipelineLayout(ld);
       presentVs = Shader(R3_SHADER(r3PresentVert), "VSMain");
       presentPs = Shader(R3_SHADER(r3PresentFrag), "PSMain");
@@ -2573,8 +2580,8 @@ struct Renderer final : FrameResources {
     list->setScissors(RenderRect(0, 0, w, h));
     list->setPipeline(presentPipe.get());
     list->setGraphicsPipelineLayout(presentLayout.get());
+    set->setBuffer(1, lutBuf.get());
     list->setGraphicsDescriptorSet(set, 0);
-    list->setGraphicsRootDescriptor(RenderBufferReference(lutBuf.get()), 0);
     list->drawInstanced(3, 1, 0, 0);
     // Overlays of the runtime (settings, console, notifications) + optional built-in FPS/res OSD.
     {
@@ -3043,6 +3050,8 @@ struct Renderer final : FrameResources {
           }();
           if (softDepth == kSceneDepthTexKey && (forceDepthCopy || WritesDepth(b))) {  // cannot read it at the same time
             copyDepth();
+            bindScene();
+            bound = nullptr;
             boundPipe = pipe;
             list->setPipeline(pipe);
           }
@@ -3097,7 +3106,7 @@ struct Renderer final : FrameResources {
         // top.
         if (!real) {
           real = device->createTexture(RenderTextureDesc::ColorTarget(sceneW, sceneH, kSwapFormat));
-          realSet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 2));
+          realSet = device->createDescriptorSet(RenderDescriptorSetDesc(sceneRanges, 3));
           realSet->setTexture(0, real.get(), RenderTextureLayout::SHADER_READ);
         }
         list->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(scene.get(), RenderTextureLayout::COPY_SOURCE));
@@ -3154,6 +3163,7 @@ struct Renderer final : FrameResources {
       queue->waitForCommandFence(fence.get());
       workMs = MsSince(t0);
       list->begin();
+#if !defined(__PS4__)
     } else if (vsyncNow && list2) {
       // V-Sync with two back buffers: work that uses a back buffer starts only when the screen has released it. So the
       // scene goes in a separate list and runs during that time, and only the final pass is left afterwards. Together
@@ -3168,6 +3178,7 @@ struct Renderer final : FrameResources {
       queue->executeCommandLists(list.get(), nullptr);
       std::swap(list, list2);
       list->begin();
+#endif
     }
     Mark(kFinal);
     PresentPass(tex, hidden ? benchFb.get() : framebuffers[image].get(), w, h, sceneSet.get());
@@ -3182,10 +3193,24 @@ struct Renderer final : FrameResources {
     static uint32_t drawnFrames = 0;
     bool runPixelProbe = false;
     std::unique_ptr<RenderBuffer> probeReadback;
+    std::unique_ptr<RenderBuffer> photoReadback;
     const uint32_t sceneRowPixels = (sceneW + 63) & ~63u;
-    if (!hidden && shot.empty() && !pixelVerified && !pixelCheckFailed && !fr.batches.empty() && scene && sceneW && sceneH) {
+#if defined(__PS4__)
+    const bool runPhotoCapture = !hidden && shot.empty() && !fr.batches.empty() && scene && sceneW && sceneH &&
+                                 rex::r3hd_ps4_photo::TakeCaptureRequest();
+    if (runPhotoCapture) {
+      photoReadback = device->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(sceneRowPixels) * 4 * sceneH));
+      list->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(scene.get(), RenderTextureLayout::COPY_SOURCE));
+      list->copyTextureRegion(RenderTextureCopyLocation::PlacedFootprint(photoReadback.get(), kSwapFormat, sceneW, sceneH, 1, sceneRowPixels),
+                              RenderTextureCopyLocation::Subresource(scene.get()));
+      list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(scene.get(), RenderTextureLayout::SHADER_READ));
+    }
+#else
+    constexpr bool runPhotoCapture = false;
+#endif
+    if (!hidden && shot.empty() && !pixelVerified && !pixelCheckFailed && !fr.batches.empty() && scene && sceneW && sceneH && !runPhotoCapture) {
       ++drawnFrames;
-      if (drawnFrames == 1 || drawnFrames == 30 || drawnFrames == 60 || drawnFrames == 120) {
+      if (drawnFrames == 1 || drawnFrames == 30 || drawnFrames == 60 || drawnFrames == 120 || drawnFrames == 300) {
         runPixelProbe = true;
         probeReadback = device->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(sceneRowPixels) * 4 * sceneH));
         list->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(scene.get(), RenderTextureLayout::COPY_SOURCE));
@@ -3234,10 +3259,19 @@ struct Renderer final : FrameResources {
       if (!okPresent) surfaceBad = true;
       NotePresentedFrame(sceneW, sceneH, swap->getWidth(), swap->getHeight(), gpu.get(), okPresent);
     }
-    if (!g_twoFrames || vsyncNow || capture || generate || !shot.empty() || runPixelProbe) {
+    if (!g_twoFrames || vsyncNow || capture || generate || !shot.empty() || runPixelProbe || runPhotoCapture) {
       WaitFor(*this);
       g_gpuBound = false;
     }
+#if defined(__PS4__)
+    if (runPhotoCapture && photoReadback) {
+      if (const auto* p = static_cast<const unsigned char*>(photoReadback->map())) {
+        rex::r3hd_ps4_photo::SetSnapshotFromBGRA(p, sceneW, sceneH, sceneRowPixels);
+        photoReadback->unmap();
+      }
+      photoReadback.reset();
+    }
+#endif
     if (runPixelProbe && probeReadback) {
       if (const auto* p = static_cast<const unsigned char*>(probeReadback->map())) {
         uint64_t sampled = 0, nonzero = 0;
@@ -3259,7 +3293,9 @@ struct Renderer final : FrameResources {
           pixelCheckFailed = true;
           REXLOG_ERROR("R3PLUME render_check_failed reason=\"all_black_scene\" drawn_frames={} batches={} sampled={}",
                        drawnFrames, fr.batches.size(), sampled);
+#if !defined(__PS4__)
           r3port::RecordPlumeFailure("all_black_output");
+#endif
         }
         probeReadback->unmap();
       }
