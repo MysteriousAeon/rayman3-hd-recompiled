@@ -10,7 +10,7 @@
    "paths": ["config/arm64/*.txt", "config/g6p62/finished_tower_revisit.txt", "config/g6p84/swamp60_play.txt", "config/g6p202/newgame_level.txt", "config/g6p203/bog_reload_quit.txt", "config/fist_charge/k69_charge_frames.txt", "config/high_refresh/swamp60_motion.txt", "config/lighting/idle_four_frames.txt", "config/lighting/pause_frames.txt", "config/lighting/redcorr_frames.txt", "config/lighting/redcorr_split_frames.txt", "config/sky/sky_ab_frames.txt", "config/sky/sky_alt_frames.txt"]},
   {"origin": "project", "licence": "MIT (LICENSE)", "optional": true,
    "detail": "Public project metadata retained from the recorded public Git history; absent from development exports. Never substitute the untracked development file.",
-   "paths": [".recomp.json"]},
+   "paths": [".recomp.json", ".decompbuddy.json"]},
   {"origin": "third-party", "licence": "MIT (Microsoft Fluent UI System Icons)",
    "detail": "Unchanged SVG sources pinned at a347af95478f989038cccbf085978865264c048a; rendered as recolored utility icons. Upstream copyright retained in the staged licence.",
    "paths": ["tools/icons/fluent/*.svg", "tools/installer/Fluent-System-Icons-LICENSE.txt"]},
