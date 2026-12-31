@@ -32,6 +32,10 @@
 #include <SDL3/SDL.h>
 #elif defined(__SWITCH__)
 #include <switch.h>
+#elif defined(__PS4__)
+#include <ps4_vk_wsi.h>
+#include <rex/graphics/graphics_system.h>
+#include <rex/graphics/r3_null_graphics.h>
 #else
 #include <dlfcn.h>
 #include <SDL3/SDL.h>
@@ -212,13 +216,13 @@ std::shared_ptr<const OverlayFrame> g_latest;
 
 #ifndef _WIN32
 LinuxWindow g_native;
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) && !defined(__PS4__)
 SDL_Window* g_sdlWindow = nullptr;
 #endif
 std::atomic<float> g_refreshRate{0.0f};
 
 void ReadRefreshRate() {  // UI thread
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) || defined(__PS4__)
   g_refreshRate = 60.0f;
 #else
   const SDL_DisplayMode* mode = g_sdlWindow ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_sdlWindow)) : nullptr;
@@ -257,7 +261,10 @@ void BuildOverlay() {  // UI thread
   std::shared_ptr<OverlayFrame> frame;
   if (g_imgui && g_drawer && g_window) {
     g_drawer->Take();
-    const uint32_t w = g_window->GetActualPhysicalWidth(), h = g_window->GetActualPhysicalHeight();
+    uint32_t w = g_window->GetActualPhysicalWidth(), h = g_window->GetActualPhysicalHeight();
+#if defined(__PS4__)
+    if (!w || !h) { w = 1920; h = 1080; }
+#endif
     if (w && h) {
       rex::ui::AppUIDrawContext context(w, h);
       g_imgui->Draw(context);
@@ -368,7 +375,11 @@ void Configure(rex::RuntimeConfig& config) {
     }
     REXLOG_INFO("R3PLUME latch=outdated reason=\"{}\": another graphics file or program, one new try", why);
   }
+#if defined(__PS4__)
+  config.graphics.reset(rex::graphics::CreateNullGraphicsSystem());
+#else
   config.graphics = rex::system::LoadGpuPlugin("xenos", "null");
+#endif
   if (!config.graphics) {
     REXLOG_ERROR("R3PLUME fallback=xenos reason=\"null_gpu_unavailable\"");
     REXLOG_INFO("R3PLUME renderer=xenos");
@@ -450,6 +461,9 @@ std::unique_ptr<rex::ui::ImmediateDrawer> CreateDrawer(rex::ui::Window* window, 
   g_hwnd = nwindowGetDefault();
   ReadRefreshRate();
   if (!g_hwnd) REXLOG_ERROR("R3PLUME no Switch NWindow");
+#elif defined(__PS4__)
+  g_hwnd = &g_native;
+  ReadRefreshRate();
 #else
   g_sdlWindow = static_cast<SDL_Window*>(window->GetNativeWindowHandle());  // sdk_patch.py
   const SDL_PropertiesID p = SDL_GetWindowProperties(g_sdlWindow);
@@ -534,11 +548,17 @@ LinuxWindow NativeWindow() {
 }
 
 bool WindowPixels(uint32_t& width, uint32_t& height) {
+#if defined(__PS4__)
+  width = 1920;
+  height = 1080;
+  return true;
+#else
   std::lock_guard<std::mutex> l(g_mu);
   if (!g_window) return false;
   width = g_window->GetActualPhysicalWidth();
   height = g_window->GetActualPhysicalHeight();
   return true;
+#endif
 }
 
 float RefreshRate() { return g_refreshRate; }
@@ -594,7 +614,7 @@ void WaitWhileAway() {
 #endif
 
 bool KeyHeld(int key) {
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) || defined(__PS4__)
   (void)key;
   return false;
 #else

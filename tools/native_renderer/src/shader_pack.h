@@ -14,7 +14,7 @@ namespace r3plume {
 
 constexpr uint32_t kPackVersion = 2;
 // make_shader_pack.py --recipe: the conversion and the headers in shaders/ that this program was built with.
-constexpr char kPackRecipe[] = "22f55997b0a1b58e40419faadfbe15a4";
+constexpr char kPackRecipe[] = "3fb22ba73caf0e6fbff30f0444924c51";
 constexpr size_t kPackMost = 64u << 20;  // bytes; a real one has 1.1 MB
 
 struct PackShader {

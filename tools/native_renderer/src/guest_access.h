@@ -36,7 +36,9 @@ inline const unsigned char* Translate(uint32_t addr) {
   const uint32_t now = g_pageEpoch.load(std::memory_order_relaxed);
   if (seen.load(std::memory_order_relaxed) != now) {
     rex::memory::BaseHeap* heap = m->LookupHeap(addr);
-    if (!heap || !heap->IsPageReadable(addr)) return nullptr;
+    uint32_t prot = 0;
+    if (!heap || !heap->QueryProtect(addr, &prot) || !(prot & rex::memory::kMemoryProtectRead))
+      return nullptr;
     seen.store(now, std::memory_order_relaxed);
   }
   return m->TranslateVirtual<const unsigned char*>(addr);
