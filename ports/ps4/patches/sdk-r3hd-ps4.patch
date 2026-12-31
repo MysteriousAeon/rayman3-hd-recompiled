@@ -3503,7 +3503,7 @@ index 78734b4..a8c2eab 100644
 +      // all-zero photos on Open regardless of whether a new snapshot was captured in RAM.
 +      if (XSUCCEEDED(result) && content_data.file_name().find("P_") != std::string::npos) {
 +        const std::filesystem::path pdir =
-+            std::filesystem::path("/data/R3HD/profiles/B13EBABEBABEBABE/5841123F/00000001") /
++            rex::r3hd_ps4_savedata::RuntimeProfileDir() / "00000001" /
 +            content_data.file_name() / content_data.file_name();
 +        if (std::FILE* pf = std::fopen(pdir.string().c_str(), "rb")) {
 +          std::fseek(pf, 0, SEEK_END);
@@ -3548,7 +3548,7 @@ index 78734b4..a8c2eab 100644
 +  // Never allocate 128 KB on the guest thread stack, and never spawn detached SaveData threads
 +  // during save enumeration / close (which races and crashes PS4 when Laden scans all slots).
 +  if (result == X_ERROR_SUCCESS && rex::r3hd_ps4_photo::HasSnapshot()) {
-+    const std::filesystem::path save_root("/data/R3HD/profiles/B13EBABEBABEBABE/5841123F/00000001");
++    const std::filesystem::path save_root = rex::r3hd_ps4_savedata::RuntimeProfileDir() / "00000001";
 +    std::error_code ec;
 +    if (std::filesystem::exists(save_root, ec)) {
 +      for (const auto& entry : std::filesystem::recursive_directory_iterator(save_root, ec)) {

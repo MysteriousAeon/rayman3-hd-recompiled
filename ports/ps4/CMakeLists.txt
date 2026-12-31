@@ -9,8 +9,8 @@ if(NOT REXGLUE_PLATFORM_PS4)
     message(FATAL_ERROR "r3hd-ps4 requires -DREXGLUE_PLATFORM_PS4=ON with ps4-kit toolchain")
 endif()
 
-set(REXSDK_DIR "/Users/softwarerat/.gemini/antigravity/scratch/r3hd-ps4-sdk" CACHE PATH "Path to PS4-patched rexglue-sdk")
-set(R3HD_CODEGEN_DIR "/Users/softwarerat/.gemini/antigravity/scratch/rayman3-hd-recompiled/private/work/rex/generated/default"
+set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/rexglue-sdk" CACHE PATH "Path to PS4-patched rexglue-sdk")
+set(R3HD_CODEGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../private/work/rex/generated/default"
     CACHE PATH "Path to generated/default directory from rexglue codegen")
 
 if(NOT EXISTS "${R3HD_CODEGEN_DIR}/sources.cmake")
@@ -62,10 +62,10 @@ target_compile_options(r3hd PRIVATE -ffp-contract=off -fno-strict-aliasing)
 option(R3HD_NATIVE_RENDERER "Enable Rayman 3 HD v2.0.0 Plume native Vulkan renderer" ON)
 
 if(R3HD_NATIVE_RENDERER)
-    set(R3NR_ROOT "/Users/softwarerat/.gemini/antigravity/scratch/rayman3-hd-recompiled")
+    set(R3NR_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Path to rayman3-hd-recompiled repository root")
     set(R3NR "${R3NR_ROOT}/tools/native_renderer")
     set(R3NR_EXT "${R3NR_ROOT}/external")
-    set(R3NR_SHADER_DIR "/Users/softwarerat/.gemini/antigravity/scratch/r3hd-ps4-build/native_shaders")
+    set(R3NR_SHADER_DIR "${CMAKE_BINARY_DIR}/native_shaders" CACHE PATH "Path to generated native_shaders directory")
     include("${R3NR_SHADER_DIR}/shaders.cmake")
 
     add_library(r3_plume STATIC

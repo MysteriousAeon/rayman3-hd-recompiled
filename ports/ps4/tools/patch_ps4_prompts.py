@@ -17,7 +17,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 # Reuse r3hd_mods DXT5 codec and font/texture helpers from upstream repo.
-UPSTREAM_TOOLS = Path("/Users/softwarerat/.gemini/antigravity/scratch/rayman3-hd-recompiled/tools")
+UPSTREAM_TOOLS = Path(__file__).resolve().parents[3] / "tools"
 sys.path.insert(0, str(UPSTREAM_TOOLS))
 import r3hd_mods as m
 import r3hd_button_prompts as bp
