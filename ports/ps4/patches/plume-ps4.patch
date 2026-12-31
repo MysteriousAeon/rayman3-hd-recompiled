@@ -1,0 +1,107 @@
+diff --git a/plume_render_interface_types.h b/plume_render_interface_types.h
+index 1b284ac..38c31bd 100644
+--- a/plume_render_interface_types.h
++++ b/plume_render_interface_types.h
+@@ -23,6 +23,8 @@
+ #include <Windows.h>
+ #elif defined(__ANDROID__)
+ #include "android/native_window.h"
++#elif defined(__PS4__)
++// The screen is the window.
+ #elif defined(__linux__) && !defined(PLUME_SDL_VULKAN_ENABLED) && !defined(PLUME_NATIVE_SURFACE_ENABLED)
+ #include "X11/Xlib.h"
+ #undef None
+@@ -45,6 +47,15 @@ namespace plume {
+     typedef HWND RenderWindow;
+ #elif defined(__ANDROID__)
+     typedef ANativeWindow* RenderWindow;
++#elif defined(__PS4__)
++    // There is one screen and no window. The application may report a size of its own.
++    struct RenderWindow {
++        uint32_t width = 0;
++        uint32_t height = 0;
++        void (*getSize)(uint32_t& width, uint32_t& height) = nullptr;
++        bool operator==(const RenderWindow& rhs) const { return width == rhs.width && height == rhs.height; }
++        bool operator!=(const RenderWindow& rhs) const { return !(*this == rhs); }
++    };
+ #elif defined(__SWITCH__)
+     struct RenderWindow {
+         void* window = nullptr;
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index cf637b7..6e3df45 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -11,6 +11,8 @@
+ #include "plume_vulkan.h"
+ #if defined(__SWITCH__)
+ extern "C" PFN_vkVoidFunction r3hd_switch_vk_get_instance_proc_addr(VkInstance, const char*);
++#elif defined(__PS4__)
++extern "C" void* ps4kit_vk_get_instance_proc_addr(void);  // ps4-kit, gpu/ps4_vk_wsi.h
+ #endif
+ 
+ #include <algorithm>
+@@ -57,6 +59,8 @@ namespace plume {
+         VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,
+ #   elif defined(__SWITCH__)
+         VK_NN_VI_SURFACE_EXTENSION_NAME,
++#   elif defined(__PS4__)
++        VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME,
+ #   elif defined(__linux__)
+ #   if !defined(PLUME_SDL_VULKAN_ENABLED) && !defined(PLUME_NATIVE_SURFACE_ENABLED)
+         VK_KHR_XLIB_SURFACE_EXTENSION_NAME,
+@@ -2196,6 +2200,19 @@ namespace plume {
+             fprintf(stderr, "vkCreateViSurfaceNN failed with error code 0x%X.\n", res);
+             return;
+         }
++#   elif defined(__PS4__)
++        VulkanInterface *renderInterface = commandQueue->device->renderInterface;
++        if (vkCreateHeadlessSurfaceEXT == nullptr) {
++            fprintf(stderr, "vkCreateHeadlessSurfaceEXT is null.\n");
++            return;
++        }
++        VkHeadlessSurfaceCreateInfoEXT surfaceCreateInfo = {};
++        surfaceCreateInfo.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT;
++        res = vkCreateHeadlessSurfaceEXT(renderInterface->instance, &surfaceCreateInfo, nullptr, &surface);
++        if (res != VK_SUCCESS) {
++            fprintf(stderr, "vkCreateHeadlessSurfaceEXT failed with error code 0x%X.\n", res);
++            return;
++        }
+ #   elif defined(__linux__) && defined(PLUME_NATIVE_SURFACE_ENABLED)
+         VulkanInterface *renderInterface = commandQueue->device->renderInterface;
+         if (desc.renderWindow.waylandSurface != nullptr) {
+@@ -2593,6 +2610,12 @@ namespace plume {
+ #   elif defined(__SWITCH__)
+         dstWidth = dstHeight = 0;
+         if (desc.renderWindow.getSize) desc.renderWindow.getSize(dstWidth, dstHeight);
++#   elif defined(__PS4__)
++        dstWidth = desc.renderWindow.width;
++        dstHeight = desc.renderWindow.height;
++        if (desc.renderWindow.getSize != nullptr) {
++            desc.renderWindow.getSize(dstWidth, dstHeight);
++        }
+ #   elif defined(__ANDROID__)
+         dstWidth = ANativeWindow_getWidth(desc.renderWindow);
+         dstHeight = ANativeWindow_getHeight(desc.renderWindow);
+@@ -4717,6 +4740,9 @@ namespace plume {
+ #if defined(__SWITCH__)
+         volkInitializeCustom(&r3hd_switch_vk_get_instance_proc_addr);
+         VkResult res = VK_SUCCESS;
++#elif defined(__PS4__)
++        volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(ps4kit_vk_get_instance_proc_addr()));
++        VkResult res = VK_SUCCESS;
+ #else
+         VkResult res = volkInitialize();
+ #endif
+diff --git a/plume_vulkan.h b/plume_vulkan.h
+index 10f5815..fea799b 100644
+--- a/plume_vulkan.h
++++ b/plume_vulkan.h
+@@ -20,6 +20,8 @@
+ #define VK_USE_PLATFORM_ANDROID_KHR
+ #elif defined(__SWITCH__)
+ #define VK_USE_PLATFORM_VI_NN
++#elif defined(__PS4__)
++// VK_EXT_headless_surface, which needs no platform define
+ #elif defined(__linux__) && defined(PLUME_NATIVE_SURFACE_ENABLED)
+ #define VK_USE_PLATFORM_XCB_KHR
+ #define VK_USE_PLATFORM_WAYLAND_KHR
