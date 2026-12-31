@@ -615,8 +615,20 @@ bool g_textureOfHud = false;  // TextureFor is called for a draw of the HUD or o
 
 #if defined(__PS4__)
 bool AlbumPhoto(const r3plume::XenosTextureInfo& t) {
-  return t.dimension == 1 && t.format == 18 && t.width == r3plume::kAlbumSize && t.height == r3plume::kAlbumSize &&
-         r3plume::IsOwnAlbumPhoto(Ptr(t.base, r3plume::kAlbumBytes), r3plume::kAlbumBytes);
+  if (t.dimension != 1 || t.format != 18 || t.width != r3plume::kAlbumSize || t.height != r3plume::kAlbumSize) return false;
+  const auto* data = Ptr(t.base, r3plume::kAlbumBytes);
+  const bool ours = r3plume::IsOwnAlbumPhoto(data, r3plume::kAlbumBytes, t.tiled);
+  static std::map<uint32_t, uint64_t> seen;  // one line for a new picture at an address (this runs in the game's thread only)
+  if (data && seen.size() < 64) {
+    const r3plume::AlbumOrder n = r3plume::OrderOfAlbum(data);
+    const uint64_t state = uint64_t(n.ours) << 40 | uint64_t(n.titles) << 20 | n.plain;
+    if (auto [at, added] = seen.try_emplace(t.base, state); added || at->second != state) {
+      at->second = state;
+      REXLOG_INFO("R3PLUME album_photo address={:08X} ours={} wrong_blocks={}/{} plain={} tiled={} endian={} first={:02X}{:02X}{:02X}{:02X}", t.base,
+                  ours ? 1 : 0, n.ours, n.titles, n.plain, t.tiled ? 1 : 0, uint32_t(t.endian), data[0], data[1], data[2], data[3]);
+    }
+  }
+  return ours;
 }
 #endif
 

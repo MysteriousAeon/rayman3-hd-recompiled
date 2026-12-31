@@ -7,6 +7,7 @@
     ps4_build.py build            eboot.bin
     ps4_build.py data             the user's own files for the console: game folder with PlayStation prompts, the shader pack, icons
     ps4_build.py pack             a package for the user's own console, from the results of build and data
+    ps4_build.py headers --sdk D  only puts this repository's headers into the engine folder D (CMakeLists.txt calls it)
 
 Everything is made below private/work/ps4 (--work). It contains the user's own game data and code made from it, so it is never
 committed or passed on. The script fetches no tool, no file of Sony and no key.
@@ -52,6 +53,8 @@ class Setup:
     def __init__(self, a):
         self.work = a.work.resolve()
         self.sdk, self.kit, self.external = self.work / "rexglue-sdk", self.work / "ps4-kit", self.work / "external"
+        if a.sdk:
+            self.sdk = a.sdk.resolve()
         self.shaders, self.build, self.data, self.out = (self.work / n for n in ("shaders", "build", "data", "out"))
         self.code, self.game = a.code.resolve(), a.game.resolve()
         self.dxc = a.dxc or shutil.which("dxc")
@@ -83,10 +86,11 @@ def prerequisites(s):
     for name in ("cmake", "ninja", "glslangValidator"):
         tool("build", name, source="your system")
     add("build", f"{s.oo}/link.x", (s.oo / "link.x").is_file(), "OpenOrbis PS4 Toolchain (GPL-3.0) from PacBrew; OPENORBIS names another folder")
-    add("build", f"{s.oo}/cmake/ps4.cmake", (s.oo / "cmake/ps4.cmake").is_file(), "PacBrew's OpenOrbis package; the plain OpenOrbis release does not have it")
+    add("build", f"{s.oo}/cmake/ps4.cmake", (s.oo / "cmake/ps4.cmake").is_file() or (s.kit / "toolchain/openorbis-ps4.cmake").is_file(),
+        "PacBrew's OpenOrbis package; the plain OpenOrbis release does not have it (or a toolchain/openorbis-ps4.cmake of your own in ps4-kit, which its public repository lacks)")
     add("build", f"{s.oo}/lib/libkernel_sys.so", (s.oo / "lib/libkernel_sys.so").is_file(), "OpenOrbis PS4 Toolchain")
     add("build", f"{s.sysroot}/lib/libc++.a", (s.sysroot / "lib/libc++.a").is_file(), "ps4-kit: toolchain/prepare-sysroot.sh, then toolchain/build-libcxx.sh")
-    add("build", f"{s.sysroot}/lib/libz.a", (s.sysroot / "lib/libz.a").is_file(), "zlib built with ps4-kit's toolchain file; ps4-kit has no script for it")
+    add("build", f"{s.sysroot}/lib/libz.a", (s.sysroot / "lib/libz.a").is_file(), "zlib built with ps4-kit's toolchain file into $PSB/sysroot/lib; the public ps4-kit has no script for it")
     add("build", f"{s.mesa}/src/amd/vulkan/libvulkan_radeon.a", (s.mesa / "src/amd/vulkan/libvulkan_radeon.a").is_file(), "ps4-kit: gpu/build-mesa.sh (Mesa 26.0.8, RADV)")
     add("build", f"{s.code}/sources.cmake", (s.code / "sources.cmake").is_file(), "a finished Windows build of this repository from your own copy of the game (BUILDING.md)")
     for name in GAME:
@@ -184,6 +188,15 @@ def install_headers(sdk):
         if not target.is_file() or target.read_bytes() != data:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
+    return [source for source, _ in copies]
+
+
+def headers(s):
+    """For a build that calls CMake itself: the engine folder may be anywhere, and its headers may be missing or old."""
+    if not (s.sdk / "include/rex").is_dir():
+        fail(f"{s.sdk} is no engine folder (no include/rex)")
+    for source in install_headers(s.sdk):
+        print(source.as_posix())  # CMake configures again when one of them changes
 
 
 def shaders(s):
@@ -271,8 +284,9 @@ def pack(s, no_modules):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("check", "sources", "shaders", "build", "data", "pack"))
+    ap.add_argument("step", choices=("check", "sources", "shaders", "build", "data", "pack", "headers"))
     ap.add_argument("--work", type=Path, default=ROOT / "private/work/ps4")
+    ap.add_argument("--sdk", type=Path, help="only for the step headers: an engine folder of your own")
     ap.add_argument("--code", type=Path, default=ROOT / "private/work/rex/generated/default", help="translated code of a finished Windows build")
     ap.add_argument("--game", type=Path, default=ROOT / "private/extracted/5841123F", help="your own extracted game folder; only read")
     ap.add_argument("--dxc", type=Path)

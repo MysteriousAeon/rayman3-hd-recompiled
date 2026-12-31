@@ -18,11 +18,21 @@ if(NOT EXISTS "${R3HD_CODEGEN_DIR}/sources.cmake")
     message(FATAL_ERROR "R3HD_CODEGEN_DIR must contain sources.cmake (got '${R3HD_CODEGEN_DIR}')")
 endif()
 
+# Headers of this repository that the engine and the hooks include as <rex/...>, into whichever engine folder is used.
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/ps4_build.py" headers --sdk "${REXSDK_DIR}"
+    OUTPUT_VARIABLE _r3hd_headers OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _r3hd_headers_rc)
+if(NOT _r3hd_headers_rc EQUAL 0)
+    message(FATAL_ERROR "r3hd-ps4: ps4_build.py headers failed (${_r3hd_headers_rc})")
+endif()
+string(REPLACE "\n" ";" _r3hd_headers "${_r3hd_headers}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_r3hd_headers})
+
 add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 message(STATUS "r3hd-ps4: ReXGlue SDK from ${REXSDK_DIR}")
 
 # Prepare PS4-adapted generated tree (REX_PHYS_HOST_OFFSET for PS4 + unfused REX_FMA for Jaguar)
-find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 set(R3HD_TREE "${CMAKE_BINARY_DIR}/generated_ps4")
 execute_process(
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/prepare_ps4_tree.py"

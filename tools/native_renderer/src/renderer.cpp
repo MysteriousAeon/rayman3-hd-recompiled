@@ -3301,6 +3301,10 @@ struct Renderer final : FrameResources {
     if (runPhotoCapture && photoReadback) {
       if (const auto* p = static_cast<const unsigned char*>(photoReadback->map())) {
         rex::r3hd_ps4_photo::SetSnapshotFromBGRA(p, sceneW, sceneH, sceneRowPixels);
+        uint64_t sum = 0, n = 0;  // a white or black photo: taken like that, or lost on the way?
+        for (uint32_t y = 0; y < sceneH; y += 16)
+          for (uint32_t x = 0; x < sceneW; x += 16, ++n) sum += p[(size_t(y) * sceneRowPixels + x) * 4 + 1];
+        REXLOG_INFO("R3PLUME album_capture scene={}x{} mean_green={}", sceneW, sceneH, n ? sum / n : 0);
         photoReadback->unmap();
       }
       photoReadback.reset();

@@ -234,6 +234,31 @@ for p in files:
         check(not re.search(rb"(?i)(?<![0-9a-f])(?:[0-9a-f]{32}|[0-9a-f]{48})(?![0-9a-f])|(?:0x[0-9a-f]{2},\s*){16}|BEGIN [A-Z ]*PRIVATE KEY", data), f"packaging: no key in {name}")
 check(not [p for p in files if p.suffix in (".prx", ".sprx", ".trp", ".png", ".pkg", ".bin", ".xex")] and not (PORT / "tools/validate_trp.py").exists()
       and not (PORT / "tools/build_trophy_trp.py").exists(), "packaging: no console file, picture or trophy tool")
+# A build that calls CMake itself: the headers come along, and thread_local needs no start-up function (create-fself refuses one)
+hooks = [text(p) for p in ("tools/m2_host/m2_trace.cpp", "tools/m2_host/r3hd_swirl.cpp")] + [p.read_text(encoding="utf-8") for p in (PORT / "src").iterdir()]
+with tempfile.TemporaryDirectory() as t:
+    sdk = Path(t) / "sdk"
+    step = [sys.executable, "-I", "-B", str(PORT / "ps4_build.py"), "headers", "--sdk", str(sdk)]
+    check(subprocess.run(step, capture_output=True).returncode != 0 and not sdk.exists(), "headers: a folder that is no engine is refused")
+    (sdk / "include/rex").mkdir(parents=True)
+    (sdk / "include/rex/m24_event_trace.h").write_text("old")
+    r = subprocess.run(step, capture_output=True, text=True)
+    listed_headers = r.stdout.split()
+    check(r.returncode == 0 and listed_headers and all(Path(p).is_file() for p in listed_headers), "headers: installed, and named for CMake", r.stderr)
+    ours = {p.name for p in (ROOT / "tools").glob("*.h")} | {p.name for p in (PORT / "patches/ps4_headers").iterdir()}
+    used = {h for code in hooks for h in re.findall(r"#include <(rex/[\w/]+\.h)>", code) if Path(h).name in ours}
+    check({"rex/m24_event_trace.h", "rex/g6p195_scene_history.h"} <= used and not [h for h in used if not (sdk / "include" / h).is_file()], "headers: all that the hooks include", used)
+    check("FirstPress" in (sdk / "include/rex/m24_event_trace.h").read_text(encoding="utf-8"), "headers: an old one is replaced")
+    lists = text("ports/ps4/CMakeLists.txt")
+    check(0 < lists.find("ps4_build.py\" headers --sdk") < lists.find("add_subdirectory(\"${REXSDK_DIR}\""), "headers: CMake installs them before the engine")
+    declared = re.findall(r"^extern .*thread_local.*$", text("tools/m2_host/m2_trace.h"), re.M)
+    check(len(declared) == 2 and all("constinit" in d for d in declared), "thread_local: declared constinit", declared)
+    if cxx:
+        user = Path(t) / "user.cpp"
+        user.write_text("struct PPCContext;\n" + "\n".join(declared) + "\nvoid g();\nvoid h() { auto* a = m2_current_function; auto* b = m2_current_context; g(); m2_current_function = a; m2_current_context = b; }\n")
+        for target in ("x86_64-pc-freebsd12-elf", "x86_64-scei-ps4"):
+            r = subprocess.run([cxx, f"--target={target}", "-std=c++23", "-O2", "-fPIC", "-c", str(user), "-o", str(user.with_suffix(".o"))], capture_output=True, text=True)
+            check(r.returncode == 0 and b"_ZTH" not in user.with_suffix(".o").read_bytes(), f"thread_local: no start-up function for {target}", r.stderr)
 kit = text("ports/ps4/patches/ps4-kit.patch")
 check("ps4_vk_wsi.cpp" not in kit and ".ppm" not in kit and "NO_SAMPLE_MODULES" in kit, "packaging: the kit patch has no debug output")
 build = module(PORT / "ps4_build.py")

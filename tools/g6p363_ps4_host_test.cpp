@@ -240,12 +240,22 @@ static void Photos(const fs::path& root) {
   const std::string made = Read(root)["P_7"];
   Check(made.size() == empty.size() && made.compare(0, 8, empty, 0, 8) == 0, "size and header stay");
   const auto* data = reinterpret_cast<const uint8_t*>(made.data()) + 8;
-  Check(r3plume::IsOwnAlbumPhoto(data, r3plume::kAlbumBytes), "our photo is recognized");
-  Check(!r3plume::IsOwnAlbumPhoto(data, r3plume::kAlbumBytes - 1), "not a shorter one");
-  std::vector<uint8_t> swapped(data, data + r3plume::kAlbumBytes);
+  const auto ours = [](const uint8_t* d, bool tiled = false, size_t n = r3plume::kAlbumBytes) { return r3plume::IsOwnAlbumPhoto(d, n, tiled); };
+  Check(ours(data) && ours(data, true), "our photo is recognized");
+  Check(!ours(data, true, r3plume::kAlbumBytes - 1) && !ours(nullptr, true), "not a shorter one, or none");
+  std::vector<uint8_t> swapped(data, data + r3plume::kAlbumBytes), marked = swapped;
   for (size_t i = 0; i < swapped.size(); i += 2) std::swap(swapped[i], swapped[i + 1]);
-  Check(!r3plume::IsOwnAlbumPhoto(swapped.data(), swapped.size()), "a big-endian picture is not ours");
-  Check(!r3plume::IsOwnAlbumPhoto(std::vector<uint8_t>(r3plume::kAlbumBytes).data(), r3plume::kAlbumBytes), "nor an empty one");
+  Check(!ours(swapped.data()), "a linear big-endian picture is not ours");
+  for (uint8_t value : {0x00, 0xFF}) {  // drawn white on a console before
+    const std::vector<uint8_t> plain(r3plume::kAlbumBytes, value);
+    Check(ours(plain.data(), true), "a photo without a picture is read our way");
+  }
+  for (size_t i = 0; i < 100 * 8; i += 8) {  // 100 blocks in the order that an encoder of opaque pictures does not write
+    marked[i] = marked[i + 1] = marked[i + 3] = 0, marked[i + 2] = 1;
+    swapped[i] = swapped[i + 1] = swapped[i + 2] = 0, swapped[i + 3] = 1;
+  }
+  Check(ours(marked.data()), "a few odd blocks do not change it");
+  Check(!ours(swapped.data()), "nor for a picture of the title");
   Check(!photo::FillCreated("save0"), "filled once only");
 }
 

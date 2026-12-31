@@ -4,7 +4,9 @@ Rayman 3 HD Recompiled for a PS4 that runs homebrew. Written and tested on their
 [SoftwareRat](https://github.com/SoftwareRat) ([pull request 34](https://github.com/MysteriousAeon/rayman3-hd-recompiled/pull/34)),
 then integrated here with changes. What to build and to test on the console, and the open questions: [TESTING.md](TESTING.md).
 
-**State: the integrated version has not run on a PS4 yet.** SoftwareRat's own builds did. This folder is source code only.
+**State: experimental.** SoftwareRat built commit `74eb5e22` of this branch and ran it on their PS4 on 2026-12-31: native renderer
+at 1080p with 59.7 to 59.9 FPS, saves and speaker work, the Album showed a white picture. The changes made after that have not run
+on a console, and the list in [TESTING.md](TESTING.md) is still open. This folder is source code only.
 There is no package to download, and the project publishes none: a package holds code and data made from the game.
 It contains no game file, no file of Sony, no key and no converted game shader.
 
@@ -19,7 +21,7 @@ It contains no game file, no file of Sony, no key and no converted game shader.
 | Prompts | PlayStation buttons, made on the user's computer from the user's own files. |
 | Language | The one of the console, if the game has it; otherwise English. |
 | Achievements | The game's own twelve, with a message and a list of our own. They are not console trophies, and the project makes no trophy pack. |
-| Album | Photos taken with this version show their picture. Empty photos of earlier builds stay empty. |
+| Album | Photos taken with the native renderer get their picture. Photos of earlier builds, or taken while the compatible renderer (Xenos) was active, have none and stay black. Corrected after the console test, not seen on a console yet. |
 
 Leaderboards are left out of the two menus, because there is no server for them.
 
@@ -54,14 +56,17 @@ What it asks for:
 1. **Tools of your system:** git, CMake, Ninja, glslangValidator, Python 3.10 with Pillow 10.1, clang/lld/llvm 21, and
    [DXC](https://github.com/microsoft/DirectXShaderCompiler).
 2. **[OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)** as packaged by PacBrew, in
-   `/opt/pacbrew/ps4/openorbis`. The plain OpenOrbis release lacks `cmake/ps4.cmake`.
+   `/opt/pacbrew/ps4/openorbis`. The plain OpenOrbis release lacks `cmake/ps4.cmake`. Without that file, the kit looks for
+   `ps4-kit/toolchain/openorbis-ps4.cmake`. SoftwareRat's kit has one; the public ps4-kit does not, and neither does this
+   repository. With PacBrew's package it is not needed.
 3. **What [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit) builds from source:** `toolchain/prepare-sysroot.sh`,
-   `toolchain/build-libcxx.sh` and `gpu/build-mesa.sh` (Mesa 26.0.8 with RADV). zlib (`libz.a`) has to be built into the
-   same sysroot; the kit has no script for it. The step `sources` below puts the kit at its fixed commit into
+   `toolchain/build-libcxx.sh` and `gpu/build-mesa.sh` (Mesa 26.0.8 with RADV). zlib (`libz.a`) has to be in the same
+   sysroot: `$PSB/sysroot/lib/libz.a` (`$PSB` is `~/ps4kit-build` if it is not set). In SoftwareRat's setup the sysroot build made
+   it. The public kit has no step for it: there, build zlib yourself with `toolchain/ps4-kit-toolchain.cmake`. The step `sources` below puts the kit at its fixed commit into
    `private/work/ps4/ps4-kit`; run the three scripts from there.
 4. **For the package:** `PkgTool.Core` and `create-gp4`. Many homebrew packages also carry `libc.prx` and `libSceFios2.prx`.
    These are files of Sony. The project does not supply them or say where to get them; `--no-modules` makes the package
-   without them. Whether that starts has not been tested.
+   without them. SoftwareRat's packages always had both (52 KB each), so **whether it starts without them is still unknown**.
 
 Then, in this order:
 
@@ -72,6 +77,13 @@ python3 ports/ps4/ps4_build.py build      # eboot.bin
 python3 ports/ps4/ps4_build.py data --dxc /path/to/dxc
 python3 ports/ps4/ps4_build.py pack --no-modules
 ```
+
+After an update of this repository run `data` again. An older shader pack is refused: the game then runs with the slower
+compatible renderer, and the log says `fallback=xenos reason="shader_pack_recipe"`.
+
+**With CMake directly:** configure `ports/ps4` with the options that `ps4_build.py build` prints. CMake then puts this
+repository's headers (`rex/m24_event_trace.h`, `rex/g6p195_scene_history.h` and the others) into the engine folder `REXSDK_DIR` by
+itself. Nothing has to be copied by hand, and no `_ZTH...` functions have to be added for `create-fself`.
 
 Everything is made in `private/work/ps4`, which git ignores. The user's game folder is only read. The package is for the
 user's own console and must not be passed on. The icon is the project's neutral symbol; `--icon` takes a picture of your own.

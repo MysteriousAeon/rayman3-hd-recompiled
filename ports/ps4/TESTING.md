@@ -1,8 +1,17 @@
 # Test build for SoftwareRat
 
-**This branch has not been linked or started for a PS4 by anybody.** All PS4 sources compile (syntax only), and what can be
-tested without a console passes. Your own earlier builds ran; this version has changes in saves, menus, renderer and build.
 It is for testing only: not a release, not merged, and no package of it is handed out.
+
+**Reported by SoftwareRat for `74eb5e22`, 2026-12-31, their own PS4** (`-DPS4_KIT_NETFS=OFF`, `SFO_ATTRIBUTE=0`):
+
+| | |
+|---|---|
+| Build | links; `check-oelf: segments OK`, after two corrections by hand |
+| Native renderer | runs ("AMD Liverpool (PS4) (RADV BONAIRE)", Vulkan 1.3.335, 95 shaders) |
+| Speed, 1080p | 59.7 to 59.9 FPS; middle 16.66 to 16.71 ms, slowest 5 % 17.32 to 18.41 ms; memory 432.3 MB graphics, 144.0 MB system |
+| Compatible renderer | 59.8 to 60.0 in the game, 44 to 55 in heavy menus and changes of scene |
+| Saves of the user, speaker | work |
+| Album | black with the compatible renderer, white with the native one |
 
 ## 1. What changed since your pull request
 
@@ -10,9 +19,21 @@ It is for testing only: not a release, not merged, and no package of it is hande
 - The last picture pass gets a new descriptor set each time. Before, a set was rewritten while the chip could still read it.
 - HD+ and Vanilla use the same settings table as every other system.
 - The changes to the translated code are made by `prepare_ps4_tree.py`, which stops when a place is not found.
-- Two parts that the pull request needed are written new: `patches/plume-ps4.patch` and `tools/make_shaders.py`. **They are
-  the first suspects if something does not build or no picture comes.** Yours may be better; please send them.
-- Removed: the trophy pack tools (one held a key), debug pictures and pixel logs. The achievements have their own list.
+- Two parts that the pull request needed are written new: `patches/plume-ps4.patch` and `tools/make_shaders.py`.
+- Removed: the trophy pack tools, debug pictures and pixel logs. The achievements have their own list.
+
+### Since `74eb5e22` (the log says `ps4-test2`)
+
+- **Headers:** CMake itself puts them into the engine folder, also when `ps4_build.py` is not used.
+- **`_ZTH...`:** the two variables are declared `constinit`. The compiler then knows that they need no start-up function and does
+  not ask for one. **Please remove your two empty functions.** They did no harm, but would hide a variable that really needs one.
+- **Album, white picture:** the branch had your untiled, little-endian reading, but only for a photo that it recognized by its
+  content. A photo without a picture is all zeros. It was not recognized, and a tiled picture is drawn white; this fits what you
+  saw, but we cannot prove it from here. Every tiled 512 x 512 DXT1 picture of the menus is now read your way. Photos of your first
+  run have no picture (compatible renderer), so they should be black now.
+  **Only a new photo shows whether the picture is right.** The log has a line `album_capture` and a line `album_photo` for it.
+
+Your shader pack of `74eb5e22` can stay.
 
 ## 2. Build
 
@@ -52,27 +73,30 @@ Folders of tools in other places: `OPENORBIS`, `PSB`, `PS4_SYSROOT`, `PS4_MESA_B
 | `shaders`, `data` | DXC; Pillow 10.1 |
 | `pack` | `create-gp4`, `PkgTool.Core` |
 
-## 3. Test on the console
+## 3. One session on the console
 
-Copy your saves first. The log says `ps4-test1` as the renderer's version.
+Everything that is still open, in one go. Copy your saves first. Nothing here is urgent.
 
-- [ ] **Start:** HD+, first level, right colours and brightness, no flicker. Then `R3HD_PROFILE=vanilla`.
+**A. The normal package**
+
+- [ ] **Clean build:** from a new clone, without your two corrections. Does it link and pass `create-fself`?
+- [ ] **Album:** take a new photo with the native renderer. Is it right at once, and after a new start?
+- [ ] **Picture:** HD+, first level: colours, brightness, no flicker. Then `R3HD_PROFILE=vanilla`.
 - [ ] **V-Sync** on and off, five minutes each.
-- [ ] **Saves:** save, quit, start again. A second console user starts empty. The first user still has everything.
+- [ ] **Saves:** a second console user starts empty; the first user still has everything.
 - [ ] **Earlier saves:** take them over as the README says.
 - [ ] **Interrupted save:** close the game from the PS button right after a save. The last complete save is there.
-- [ ] **Pad:** prompts, how-to-play page, light bar with each power, speaker on and off, vibration.
+- [ ] **Pad:** prompts, how-to-play page, light bar with each power, speaker off, vibration.
 - [ ] **Achievement:** message, list with L3 + R3, closed with Circle.
-- [ ] **Album:** a new photo is visible at once and after a new start.
+- [ ] **Square and L2** copy the screen for the album on every press. Do you see a stutter?
 - [ ] **Rest mode** and back; then 30 minutes of play.
+
+**B. The package without modules**, last: `pack --no-modules`. Does it start? If not, the first lines of the log are enough.
 
 Please send: console model and firmware, the step where something went wrong, and `/data/R3HD/logs`. Look through the log
 before you post it; it can hold your user name. **Please post no package, game file, key or file of Sony.**
 
-## 4. Questions
+## 4. Question
 
-1. Does the program start without `libc.prx` and `libSceFios2.prx` (`pack --no-modules`)?
-2. Your kit patch names `openorbis-ps4.cmake`, which is in neither repository. Which file is it, and is it needed?
-3. How did you build `libz.a`?
-4. How did your build make Plume's PS4 window and the shader headers? They were not in the pull request.
-5. Square and L2 copy the screen for the album on every press. Do you see a stutter there?
+Did this build use `patches/plume-ps4.patch` and `tools/make_shaders.py` of the branch, or your own Plume and shader headers? If
+yours differ, they are welcome in the pull request.

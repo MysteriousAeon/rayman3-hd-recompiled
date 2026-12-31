@@ -27,8 +27,8 @@
 #include "m8_crash_report.h"
 #define R3HD_M8_CRASH_REPORT 1
 #endif
-thread_local const char* m2_current_function = nullptr;
-thread_local PPCContext* m2_current_context = nullptr;
+constinit thread_local const char* m2_current_function = nullptr;
+constinit thread_local PPCContext* m2_current_context = nullptr;
 static std::atomic<bool> entered{false};
 static std::atomic<bool> bink_entered{false};
 static thread_local bool object_trace = false;
