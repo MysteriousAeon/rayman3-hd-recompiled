@@ -182,6 +182,27 @@ inline const char* FillName(Fill f) {
   constexpr const char* names[] = {"nothing to do", "not complete yet", "has a picture of its own", "no picture was kept", "could not be written", "picture stored"};
   return names[int(f)];
 }
+// The photo in `file` gets the picture when it has none.
+inline Fill FillFile(const std::filesystem::path& file) {
+  std::error_code ec;
+  if (std::filesystem::file_size(file, ec) != kPhotoFileBytes || ec) return Fill::kLater;
+  if (!IsEmptyPhoto(file)) return Fill::kHasPicture;
+  std::vector<uint8_t> payload(kPhotoPayloadBytes);
+  if (!CopySnapshot(payload.data(), payload.size())) return Fill::kNoSnapshot;
+  std::FILE* f = std::fopen(file.string().c_str(), "r+b");
+  bool ok = f && std::fseek(f, 8, SEEK_SET) == 0 && std::fwrite(payload.data(), 1, payload.size(), f) == payload.size();
+  if (f) ok = std::fclose(f) == 0 && ok;
+  return ok ? Fill::kDone : Fill::kFailed;
+}
+
+// The same for content that is still in its staging folder: everything in it is new. Nobody has noted it (NoteCreated).
+inline Fill FillStaged(const std::filesystem::path& content) {
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(content, ec), end; !ec && it != end; it.increment(ec))
+    if (IsPhotoName(it->path().filename().string())) return FillFile(it->path());
+  return Fill::kNothing;
+}
+
 inline Fill FillCreated() {
   State& st = Get();
   std::filesystem::path file;
@@ -190,20 +211,8 @@ inline Fill FillCreated() {
     file = st.created_file;
   }
   if (file.empty()) return Fill::kNothing;
-  std::error_code ec;
-  if (std::filesystem::file_size(file, ec) != kPhotoFileBytes || ec) return Fill::kLater;
-  Fill done = Fill::kDone;
-  std::vector<uint8_t> payload(kPhotoPayloadBytes);
-  if (!IsEmptyPhoto(file)) {
-    done = Fill::kHasPicture;
-  } else if (!CopySnapshot(payload.data(), payload.size())) {
-    done = Fill::kNoSnapshot;
-  } else {
-    std::FILE* f = std::fopen(file.string().c_str(), "r+b");
-    bool ok = f && std::fseek(f, 8, SEEK_SET) == 0 && std::fwrite(payload.data(), 1, payload.size(), f) == payload.size();
-    if (f) ok = std::fclose(f) == 0 && ok;
-    if (!ok) done = Fill::kFailed;
-  }
+  const Fill done = FillFile(file);
+  if (done == Fill::kLater) return done;
   std::lock_guard<std::mutex> lock(st.mu);
   if (st.created_file == file) st.created_file.clear();
   return done;

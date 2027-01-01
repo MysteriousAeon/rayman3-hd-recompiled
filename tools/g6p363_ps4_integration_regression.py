@@ -105,6 +105,22 @@ check("/ps4" not in text("tools/native_renderer/native_renderer.cmake") and "TAB
 check("switch (fmt)" in text("tools/native_renderer/shaders/r3_fetch.hlsli"), "isolation: the common vertex reader is the former one")
 check("switch" not in re.sub(r"//.*", "", text("tools/native_renderer/ps4/shaders/r3_fetch.hlsli")), "isolation: the PS4's has no switch")
 
+commit = text("tools/m20_save_commit.h").split("#else  // POSIX")
+check(len(commit) == 2 and "(*before_commit)" not in commit[0] and "state().before_commit" not in commit[0], "isolation: the staged commit of Windows is the former one")
+check("bool (*before_commit)(const Stage&) = nullptr;" in commit[1] and commit[1].count("state().before_commit") == 1, "isolation: no step before the commit unless a port sets one")
+named = subprocess.run(["git", "grep", "-l", "-E", "state[(][)][.]before_commit = ", "--", "*.h", "*.cpp", "*.py", "*.patch", "*.cmake"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+check(set(named) <= {"ports/ps4/patches/ps4_headers/r3hd_ps4_savedata.h", "tools/g6p363_ps4_host_test.cpp"}
+      and "ports/ps4/patches/ps4_headers/r3hd_ps4_savedata.h" in named, "isolation: only the PS4 sets it", named)
+
+# --------------------------------------------------------------------------------------------------------------- saves
+engine, saves = text("ports/ps4/patches/sdk-r3hd-ps4.patch"), text("ports/ps4/patches/ps4_headers/r3hd_ps4_savedata.h")
+check("m20_save_commit.h" in json.loads(text("ports/ps4/pins.json"))["headers"]["tools"], "saves: the header of the staged commit is installed in every engine folder")
+check(all(s in engine for s in ("+          result = content_manager->CreateContentStaged(root_name, xuid, content_data);", "+    if (m20save::Commit(stage) != m20save::Result::kOk) {", "+    m20save::NoteWriteFailure(m20_path);")),
+      "saves: the recipe's engine stages a save, too")
+prepare, step = saves[saves.index("Prepare() {"):saves.index("LogPrepared")], saves[saves.index("inline bool BeforeCommit"):saves.index("// Before the runtime starts.")]
+check(0 < prepare.find("before_commit = &BeforeCommit") < prepare.find("s.store.Load"), "saves: the step is set before the engine starts")
+check(0 < step.find("MarkDirty") < step.find("FillStaged"), "saves: noted before the files change")
+
 # ----------------------------------------------------------------------------------------------------- fetch and host test
 SHIM = r"""
 #include <cmath>
@@ -188,6 +204,8 @@ if cxx:
                 r = subprocess.run([str(exe), *args], capture_output=True, text=True)
                 check(r.returncode == 0, f"{name}: passes", r.stdout + r.stderr)
                 print(" ", name + ":", r.stdout.strip().split("\n")[-1])
+    if os.name == "nt":
+        skipped.append("host test: staged saves (they need Linux; run this script there)")
 else:
     skipped.append("fetch and host test: no clang++")
 

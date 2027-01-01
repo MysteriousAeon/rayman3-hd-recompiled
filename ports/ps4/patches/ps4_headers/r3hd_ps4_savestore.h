@@ -6,6 +6,7 @@
 //   <user folder>/profiles       what the engine reads and writes (its user_data_root)
 //   <user folder>/pending_sync   there while `profiles` holds something that the container does not have yet
 //   <user folder>/set_aside      what an earlier state was replaced by; never deleted without a newer one
+//   <user folder>/container_copy the container as it was before it was made new (rule 7)
 //   container: profile/...       the same tree, valid once profile.ok is there
 //   container: 5841123F/...      layout of the first builds of the port, read once and then replaced
 //
@@ -18,6 +19,9 @@
 // 4. What cannot be read is not deleted. A broken container is made new only while there is a complete copy here.
 // 5. An error leaves pending_sync in place. The next start then keeps the newer state and puts the other one aside.
 // 6. The first layout is moved to its new place, not copied: a container cannot grow, and two copies may not fit in it.
+// 7. A container that cannot take a folder or a file is made new, larger, from the complete state here. Before that it is
+//    copied to container_copy and compared. Once in a run; pending_sync stays until everything is stored.
+// 8. What the title is still writing (.staging, tools/m20_save_commit.h) is not part of the saves.
 
 #include <cerrno>
 #include <cstdint>
@@ -39,9 +43,11 @@ namespace rex::r3hd_ps4_savestore {
 namespace fs = std::filesystem;
 
 inline constexpr const char* kPart = ".r3new";
+inline constexpr const char* kStaging = ".staging";
 
-// A test makes a write fail with it.
+// A test makes a write, or the making of a folder (with this error number), fail with them.
 inline bool (*WriteFault)(const fs::path& to) = nullptr;
+inline int (*FolderFault)(const fs::path& folder) = nullptr;
 
 struct FileCloser {
   void operator()(std::FILE* f) const {
@@ -73,22 +79,47 @@ inline std::string& Problem() {
   static std::string text;
   return text;
 }
-inline bool Failed(const char* step, const fs::path& what, int code) {
+// The place has no room, or does not take a new folder or file at all.
+inline bool& NoPlace() {
+  static bool no_place = false;
+  return no_place;
+}
+inline bool Failed(const char* step, const fs::path& what, int code, bool no_place = false) {
   Problem() = std::string(step) + " " + what.generic_string() + ", error " + std::to_string(code);
+#if defined(EDQUOT)
+  no_place = no_place || code == EDQUOT;
+#endif
+  NoPlace() = no_place || code == ENOSPC;
   return false;
+}
+
+// With the reason: without it, a full container only shows as "no such file" when the file in the folder is opened.
+inline bool MakeFolders(const fs::path& folder) {
+  std::error_code ec, other;
+  if (const int code = FolderFault ? FolderFault(folder) : 0) {
+    ec.assign(code, std::generic_category());
+  } else {
+    fs::create_directories(folder, ec);
+  }
+  if (!ec && fs::is_directory(folder, other)) return true;
+  fs::path missing = folder;  // the first one that is not there
+  while (missing.has_relative_path() && !There(missing.parent_path())) missing = missing.parent_path();
+  return Failed("make the folder", missing, ec ? ec.value() : ENOENT, true);
 }
 
 // The old file stays until the new one is complete and equal to its source.
 inline bool CopyChecked(const fs::path& from, const fs::path& to) {
   std::error_code ec;
   const char* step = "open";
-  errno = 0;
-  fs::create_directories(to.parent_path(), ec);
+  if (!MakeFolders(to.parent_path())) return false;
   const fs::path part = to.string() + kPart;
+  errno = 0;
   bool ok = !(WriteFault && WriteFault(to));
   if (ok) {
-    File in = Open(from, "rb"), out = Open(part, "wb");
-    ok = in && out;
+    File in = Open(from, "rb");
+    if (!in) return Failed("read", from, errno);
+    File out = Open(part, "wb");
+    ok = out != nullptr;
     if (ok) step = "write";
     std::vector<char> buffer(16384);
     while (ok) {
@@ -113,7 +144,7 @@ inline bool CopyChecked(const fs::path& from, const fs::path& to) {
     if (ec) ok = false, step = "rename", code = ec.value();
   }
   if (!ok) fs::remove(part, ec);
-  return ok || Failed(step, to, code);
+  return ok || Failed(step, to, code, code == ENOENT);  // its folder is there: the container does not take it
 }
 
 // The regular files below `root`, as relative paths. False: the folder could not be read to its end.
@@ -126,6 +157,7 @@ inline bool Files(const fs::path& root, std::vector<fs::path>& out) {
     const bool regular = it->is_regular_file(ec);
     if (ec) break;
     const std::string name = it->path().filename().string();
+    if (name == kStaging) it.disable_recursion_pending();
     const size_t part = std::strlen(kPart);
     if (regular && !(name.size() > part && name.compare(name.size() - part, part, kPart) == 0))
       out.push_back(it->path().lexically_relative(root));
@@ -163,9 +195,9 @@ enum class Mount { kOk, kNotFound, kBroken, kFailed };
 struct Container {
   virtual ~Container() = default;
   virtual Mount MountRead(fs::path* at) = 0;
-  virtual Mount MountWrite(fs::path* at) = 0;  // makes it when there is none
-  virtual bool Unmount() = 0;                  // false: the console did not take what was written
-  virtual bool DeleteBroken() = 0;
+  virtual Mount MountWrite(fs::path* at, uint64_t room) = 0;  // makes it when there is none, with room for so many bytes
+  virtual bool Unmount() = 0;                                 // false: the console did not take what was written
+  virtual bool Delete() = 0;
   virtual void Describe() {}  // title and picture, while it is mounted for writing
 };
 
@@ -263,22 +295,41 @@ class Store {
     std::vector<fs::path> files, there;
     if (!Files(live(), files)) return Say("not stored: the local folder cannot be read"), false;
     if (files.empty() && !deleted_) return Say("nothing to store"), true;
+    if (Write(c, files)) return true;
+    if (!NoPlace() || files.empty() || renewed_) return false;
+    renewed_ = true;
+    const std::string first = note_;
+    if (!Renew(c)) return Say(first + "; the container stays as it is, its copy failed (" + Problem() + ")"), false;
+    const bool ok = Write(c, files);
+    Say(note_ + "; the container was made new, its former content is in container_copy. Before: " + first);
+    return ok;
+  }
+
+ private:
+  bool Write(Container& c, const std::vector<fs::path>& files) {
+    std::vector<fs::path> there;
+    std::error_code ec;
+    uint64_t room = 0;  // every file and its folder begin a block of their own (32 KiB)
+    for (const fs::path& f : files) {
+      const auto size = fs::file_size(live() / f, ec);
+      room += (ec ? 0 : uint64_t(size)) + 3 * 32768;
+    }
     fs::path at;
-    Mount m = c.MountWrite(&at);
-    if (m == Mount::kBroken && !files.empty() && c.DeleteBroken()) m = c.MountWrite(&at);
+    Problem().clear();
+    NoPlace() = false;
+    Mount m = c.MountWrite(&at, room);
+    if (m == Mount::kBroken && !files.empty() && c.Delete()) m = c.MountWrite(&at, room);
     if (m != Mount::kOk) return Say("not stored: the container cannot be opened for writing"), false;
     const fs::path to = at / "profile";
     int written = 0, removed = 0;
     bool ok = true;
-    Problem().clear();
-    MoveFirstLayout(at);
+    const std::string moved = MoveFirstLayout(at);
     for (const fs::path& f : files) {
       if (SameFile(live() / f, to / f)) continue;
       ok = CopyChecked(live() / f, to / f);
       if (!ok) break;
       ++written;
     }
-    std::error_code ec;
     if (ok && !Files(to, there)) ok = Failed("list", to, errno);
     if (ok) {
       for (const fs::path& f : there) {
@@ -286,7 +337,9 @@ class Store {
         fs::remove(to / f, ec);
         if (ec) ok = Failed("remove", to / f, ec.value());
         ++removed;
+        for (fs::path d = f.parent_path(); !d.empty() && fs::is_empty(to / d, ec) && !ec && fs::remove(to / d, ec);) d = d.parent_path();
       }
+      fs::remove_all(to / title_folder_ / kStaging, ec);  // stored by an earlier version
     }
     if (ok && !There(at / "profile.ok") && !Touch(at / "profile.ok")) ok = Failed("write", at / "profile.ok", errno);
     if (ok) {  // the first layout is complete in the new one now
@@ -297,23 +350,41 @@ class Store {
     ok = c.Unmount() && ok;
     if (!ok)
       return Say("not stored completely (" + (Problem().empty() ? std::string("the console did not close the container") : Problem()) +
-                 "); tried again at the next save or start"), false;
+                 ")" + moved + "; tried again at the next save or start"), false;
     fs::remove(folder_ / "pending_sync", ec);
     dirty_ = deleted_ = false;
     Say("stored: " + std::to_string(written) + " written, " + std::to_string(removed) + " removed, " +
-        std::to_string(files.size()) + " in all");
+        std::to_string(files.size()) + " in all" + moved);
     return true;
   }
 
- private:
-  // A rename needs no space. When it fails, everything is copied beside the first layout as before.
-  void MoveFirstLayout(const fs::path& at) {
+  // Rule 7. Nothing is deleted before its copy is complete. Stopped after the deletion, the next start finds no container and
+  // pending_sync, and stores the state that is here.
+  bool Renew(Container& c) {
+    std::error_code ec;
+    if (!There(folder_ / "pending_sync") && !Touch(folder_ / "pending_sync")) return Failed("write", folder_ / "pending_sync", errno);
+    const fs::path copy = folder_ / "container_copy.new";
+    fs::remove_all(copy, ec);
+    fs::path at;
+    if (c.MountRead(&at) != Mount::kOk) return Failed("open", "the container", 0);
+    bool ok = MakeFolders(copy);
+    for (const char* part : {"profile", "5841123F"}) ok = ok && CopyTree(at / part, copy / part);
+    for (const char* part : {"profile.ok", "ds4_speaker.cfg"})
+      if (ok && There(at / part)) ok = CopyChecked(at / part, copy / part);
+    c.Unmount();
+    if (!ok) return fs::remove_all(copy, ec), false;
+    if (!SetAside(copy, "container_copy")) return Failed("rename", copy, 0);
+    return c.Delete() || Failed("delete", "the container", 0);
+  }
+  // A rename needs no space. When it fails, everything is copied beside the first layout as before. The result is for the log.
+  std::string MoveFirstLayout(const fs::path& at) {
     const fs::path from = at / "5841123F", to = at / "profile" / title_folder_;
-    if (There(at / "profile.ok") || !There(from)) return;
+    if (There(at / "profile.ok") || !There(from)) return "";
     std::error_code ec;
     fs::remove_all(to, ec);  // the unfinished copy of an earlier try; the first layout is still whole
     fs::create_directories(to.parent_path(), ec);
-    fs::rename(from, to, ec);
+    if (!ec) fs::rename(from, to, ec);
+    return ec ? "; the first layout could not be moved, error " + std::to_string(ec.value()) : "; the first layout was moved";
   }
   void Say(std::string text) { note_ = std::move(text); }
   State Ready(const char* text, bool dirty) {
@@ -327,9 +398,9 @@ class Store {
     return state_ = State::kBlocked;
   }
   // The new one is complete under another name before the old one goes.
-  bool SetAside(const fs::path& what) {
+  bool SetAside(const fs::path& what, const std::string& name = "set_aside") {
     std::error_code ec;
-    const fs::path aside = folder_ / "set_aside", old = folder_ / "set_aside.old";
+    const fs::path aside = folder_ / name, old = folder_ / (name + ".old");
     fs::remove_all(old, ec);
     if (There(aside)) {
       fs::rename(aside, old, ec);
@@ -347,7 +418,7 @@ class Store {
 
   fs::path folder_, title_folder_;
   State state_ = State::kNotLoaded;
-  bool dirty_ = false, deleted_ = false;
+  bool dirty_ = false, deleted_ = false, renewed_ = false;
   std::string note_;
 };
 

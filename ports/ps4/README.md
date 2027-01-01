@@ -4,9 +4,9 @@ Rayman 3 HD Recompiled for a PS4 that runs homebrew. Written and tested on their
 [SoftwareRat](https://github.com/SoftwareRat) ([pull request 34](https://github.com/MysteriousAeon/rayman3-hd-recompiled/pull/34)),
 then integrated here with changes. What to build and to test on the console, and the open questions: [TESTING.md](TESTING.md).
 
-**State: experimental.** SoftwareRat built commit `74eb5e22` of this branch and ran it on their PS4 on 2026-12-31: native renderer
-at 1080p with 59.7 to 59.9 FPS, saves and speaker work, the Album showed a white picture. The changes made after that have not run
-on a console, and the list in [TESTING.md](TESTING.md) is still open. This folder is source code only.
+**State: experimental.** SoftwareRat has run three builds of this branch on their PS4, the last one on 2027-01-01 (`a6f860e7`): native
+renderer at 1080p with about 60 FPS, separate saves, pad, speaker, prompts and rest mode work. The Album and the saves of one user did
+not. Both are corrected, and not seen on a console yet: [TESTING.md](TESTING.md). This folder is source code only.
 There is no package to download, and the project publishes none: a package holds code and data made from the game.
 It contains no game file, no file of Sony, no key and no converted game shader.
 
@@ -33,11 +33,13 @@ Leaderboards are left out of the two menus, because there is no server for them.
 | `/app0/game` or `/data/R3HD/game` | the user's own game folder |
 | `/data/R3HD/users/<user>/profiles` | saves and settings of one console user while the game runs |
 | `/data/R3HD/users/<user>/set_aside` | an earlier state that was replaced by a newer one; safe to delete by hand |
+| `/data/R3HD/users/<user>/container_copy` | the save data as it was before it had to be made new; safe to delete by hand once the saves are right |
 | `/data/R3HD/settings.txt` | optional lines `R3HD_NAME=value`; `R3HD_PROFILE=vanilla` for the original picture |
 | `/data/R3HD/logs` | logs |
 
 The saves are stored in the console's own save data of each user, so its backup functions work. Every console user has separate
-saves. If the save data cannot be read, the game leaves it untouched, and nothing is stored until it can be read again.
+saves. If the save data cannot be read, the game leaves it untouched, and nothing is stored until it can be read again. If it is
+full, it is made new and larger from the complete saves in `/data`, after a copy of it.
 
 Saves of the first builds in the shared folder `/data/R3HD/profiles` are not taken over automatically, since they could
 belong to anybody. To keep them, copy the **content** of that folder to `/data/R3HD/users/<user>/profiles` and create an
@@ -103,17 +105,17 @@ user's own console and must not be passed on. The icon is the project's neutral 
 |---|---|
 | `src/` | program start, paths, settings, menu hooks. The other hooks are the common ones in `tools/m2_host/m2_trace.cpp`. |
 | `patches/ps4_headers/` | saves, photos, light bar, speaker, achievements |
-| `patches/sdk-r3hd-ps4.patch` | the engine, on top of the PS4 patch of MP3-PS4 |
+| `patches/sdk-r3hd-ps4.patch` | the engine, on top of the PS4 patch of MP3-PS4; with the staged saves of the other systems (`tools/m20_save_commit.h`) |
 | `patches/ps4-kit.patch` | ps4-kit on macOS, and packaging without the sample's console files |
 | `patches/plume-ps4.patch` | the PS4's screen in Plume, on top of `tools/portability/native_proto/plume_ports.patch` |
 | `prepare_ps4_tree.py` | copies the translated code and changes it for the PS4 |
 | `ps4_build.py`, `pins.json`, `tools/` | the build |
 
-Test without a console: `python tools/g6p363_ps4_integration_regression.py`.
+Test without a console: `python tools/g6p363_ps4_integration_regression.py` (the staged saves only on Linux).
 
 ## Credits and licences
 
-- **SoftwareRat**: the port.
+- **SoftwareRat**: the port, all tests on a console, and the cause of the damaged album photos.
 - **iHaiDeeZ / ShiroKlein**: [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit) (MIT) and the PS4 support of the engine from
   [MP3-PS4](https://github.com/iHaiDeeZ/MP3-PS4), based on mp3-nx by VasilkovND. That repository is GPL-3.0; the engine
   patch that is fetched from it is BSD-3-Clause according to its `CREDITS.md` ("BSD-3-Clause in `sdk/`"). It is not copied

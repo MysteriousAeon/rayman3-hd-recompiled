@@ -4,35 +4,34 @@ It is for testing only: not a release, not merged, and no package of it is hande
 
 **Reported by SoftwareRat, their own PS4** (`-DPS4_KIT_NETFS=OFF`, `SFO_ATTRIBUTE=0`). Everything here is their result; we have no PS4.
 
-| | `0df65b54` (`ps4-test2`), 2027-01-01 | `74eb5e22`, 2026-12-31 |
-|---|---|---|
-| Build | clean, without any correction by hand; `check-oelf: segments OK` | links after two corrections by hand |
-| Native renderer, 1080p | picture normal; 59.5 to 59.8 FPS, middle 16.68 to 16.69 ms, slowest 5 % 17.14 to 17.46 ms | 59.7 to 59.9 FPS; 432.3 MB graphics, 144.0 MB system memory |
-| Saves | separate for each console user; one user gets "not stored completely" again and again | work |
-| Pad, light bar, speaker, vibration | work | speaker works |
-| Prompts | right, but Back shows Cross on *Default Options* and *How to Play* | |
-| Album | a new photo is black | white |
-| Square and L2 | no stutter | |
-| Rest mode | works, 59.8 FPS afterwards | |
-| Package without `sce_module` | does not start on a real console (`CE-34878-0`) | |
+| | `a6f860e7` (`ps4-test3`), 2027-01-01 | `0df65b54` (`ps4-test2`), 2027-01-01 | `74eb5e22`, 2026-12-31 |
+|---|---|---|---|
+| Build | | clean, without any correction by hand | links after two corrections by hand |
+| Native renderer, 1080p | | picture normal; 59.5 to 59.8 FPS, middle 16.68 to 16.69 ms, slowest 5 % 17.14 to 17.46 ms | 59.7 to 59.9 FPS; 432.3 MB graphics, 144.0 MB system memory |
+| Saves | one of two users: "not stored completely", now with the place: `open .../RAY/RAY, error 2` | separate for each console user; the same message for one user | work |
+| Pad, light bar, speaker, vibration | | work | speaker works |
+| Prompts | **right on all pages: Back shows Circle** | Back shows Cross on two pages | |
+| Album | photos count as damaged | a new photo is black | white |
+| Square and L2 | | no stutter | |
+| Rest mode | | works, 59.8 FPS afterwards | |
+| Package without `sce_module` | | does not start on a real console (`CE-34878-0`) | |
 
-The shader headers of both builds were SoftwareRat's own; `tools/make_shaders.py` of this branch has not been used on a console yet.
+The shader headers of these builds were SoftwareRat's own; `tools/make_shaders.py` of this branch has not been used on a console yet.
 
-## 1. What changed since `0df65b54` (the log says `ps4-test3`)
+## 1. What changed since `a6f860e7` (the log says `ps4-test4`)
 
-- **Saves, "not stored completely":** the message now names the step, the file and the error number. The save data of this user still
-  had the layout of your first builds. We kept that one and wrote the new one beside it, so for a moment everything was there
-  twice, and save data cannot grow. That is our best explanation, not a proven one. The old layout is now moved, which needs no space.
-- **Back prompt:** *How to Play* was already right in this branch, *Default Options* was not changed by it. Both now show Circle. It is
-  drawn into the game folder by `ps4_build.py data`, so **run `data` again and copy its `game/GAMEDATAbin/fix.btf` to the
-  console**. A file that was changed by other means before is not recognized: `data` needs the original game folder.
-- **Album, black photos:** found. Your log showed a good picture (`mean_green=60`), but it was never written into the photo: the
-  game puts a space in front of the name (` P_RAY150`) and our code looked for `P_` at the very beginning. The name is now
-  recognized. The picture is also taken at the game's own photo moment (Cross, then "Yes") instead of at Square or L2, so it shows
-  what you chose. Photos made by older builds stay black; please take a new one.
-- V-Sync is always on, as you found. It is off the list.
+- **Album:** SoftwareRat found the cause. Their engine folder writes a save into a staging folder first and exchanges it when the
+  game closes it (`tools/m20_save_commit.h`, as on our other systems). Our PS4 code only knew the direct way, so a photo never
+  got its picture. It now gets it in the staging folder, **before** the exchange: if that fails, the former photo stays.
+  The header is put into any engine folder by CMake, so **an engine folder of your own needs no change by hand**. The engine
+  made by `ps4_build.py sources` has the staged way now, too; before, it deleted the old save first.
+- **"Not stored completely":** error 2 was only the consequence. The folder for the save could not be made, and our code did not
+  look at that error. Most likely the save data of this user is full: it has a fixed size, and it holds the photos of the first
+  builds. The message now names the real error. When the save data cannot take a folder or file, it is made new and larger from the complete
+  saves in `/data`. Before that, its content is copied to `/data/R3HD/users/<user>/container_copy`.
+- Photos made by older builds have no picture in them and cannot be repaired. Please take a new one.
 
-Your shader pack can stay.
+Your shader pack and your `fix.btf` can stay.
 
 ## 2. Build
 
@@ -76,13 +75,12 @@ Folders of tools in other places: `OPENORBIS`, `PSB`, `PS4_SYSROOT`, `PS4_MESA_B
 
 Only what is still open. Copy your saves first. Nothing here is urgent.
 
-- [ ] **Saves:** start with the user that had the message, save once. Is it gone? If not, please send the whole line.
-- [ ] **Back prompt:** *Default Options* and both pages of *How to Play*.
-- [ ] **Album:** take a new photo with the native renderer. Is it right at once, and after a new start?
-- [ ] **Shaders:** once with the headers of `ps4_build.py shaders` instead of your own. Same picture?
-- [ ] **Vanilla:** `R3HD_PROFILE=vanilla`, first level.
+- [ ] **Album:** take a new photo. Is it right at once, and after a new start? The log says `[PS4-Photo] new photo: picture stored`.
+- [ ] **Saves:** start with user `0x177B5155`, save once, start again. Is the save there? Please send all lines with `[PS4-SaveData]`.
+- [ ] **The other user:** their saves are unchanged.
 - [ ] **Interrupted save:** close the game from the PS button right after a save. The last complete save is there.
-- [ ] **30 minutes** of play.
+
+If there is time: the headers of `ps4_build.py shaders` instead of your own, `R3HD_PROFILE=vanilla`, and 30 minutes of play.
 
 Please send: the step where something went wrong, and `/data/R3HD/logs`. Look through the log before you post it; it can hold your
 user name. **Please post no package, game file, key or file of Sony.**

@@ -11,6 +11,9 @@
 #include "../ports/ps4/patches/ps4_headers/r3hd_ps4_savestore.h"
 #include "../ports/ps4/src/r3hd_ps4_settings.h"
 #include "native_renderer/src/ps4_album.h"
+#if !defined(_WIN32)
+#include "m20_save_commit.h"
+#endif
 
 namespace fs = std::filesystem;
 namespace save = rex::r3hd_ps4_savestore;
@@ -47,6 +50,8 @@ struct Box : save::Container {
   save::Mount read = save::Mount::kOk, write = save::Mount::kOk;
   bool unmount = true;
   int deleted = 0, described = 0, writes = 0, open = 0;
+  uint64_t room = 0;
+  bool deletable = true;
   explicit Box(fs::path p) : at(std::move(p)) {}
   save::Mount MountRead(fs::path* p) override {
     if (read != save::Mount::kOk) return read;
@@ -55,7 +60,8 @@ struct Box : save::Container {
     *p = at;
     return read;
   }
-  save::Mount MountWrite(fs::path* p) override {
+  save::Mount MountWrite(fs::path* p, uint64_t bytes) override {
+    room = bytes;
     if (write != save::Mount::kOk) return write;
     ++writes, ++open;
     fs::create_directories(at);
@@ -63,7 +69,8 @@ struct Box : save::Container {
     return write;
   }
   bool Unmount() override { return --open, unmount; }
-  bool DeleteBroken() override {
+  bool Delete() override {
+    if (!deletable) return false;
     ++deleted;
     fs::remove_all(at);
     read = write = save::Mount::kOk;
@@ -75,6 +82,21 @@ struct Box : save::Container {
 static const fs::path kTitle = fs::path("B13EBABEBABEBABE") / "5841123F";
 static const std::string kSave = (kTitle / "SAVE").generic_string(), kPhoto = (kTitle / "P_1").generic_string();
 static std::string fault;
+// A container that takes no new folder below this path. Made new, it is large enough.
+static fs::path full;
+static int full_code = ENOSPC;
+static int NoFolder(const fs::path& folder) {
+  const auto rel = folder.lexically_normal().lexically_relative(full.lexically_normal());
+  return !full.empty() && !rel.empty() && *rel.begin() != ".." && !fs::exists(folder) ? full_code : 0;
+}
+struct FullBox : Box {
+  using Box::Box;
+  bool Delete() override {
+    if (!Box::Delete()) return false;
+    full.clear();
+    return true;
+  }
+};
 
 static void Saves(const fs::path& root) {
   int n = 0;
@@ -227,6 +249,85 @@ static void Saves(const fs::path& root) {
     save::Store a(u, kTitle);
     Check(a.Load(box) == State::kReady && Read(a.live()) == Tree{{kSave, "there"}}, "a note without a state is ignored");
   }
+  const std::string slot = (kTitle / "00000001/RAY/RAY").generic_string(), photo1 = (kTitle / "00000001/ P_1/ P_1").generic_string();
+  // The second user of a real console (2027-01-01): the first layout in a container that takes no folder any more, whether the
+  // first layout could be moved before or not. The log only said "open .../RAY/RAY, error 2".
+  for (const bool moved : {false, true}) {
+    const fs::path u = next("177B5155"), other = u / "../177B5156";
+    FullBox box(u / "../box1");
+    Box box2(u / "../box2");
+    Put(box.at / (moved ? "profile/" + photo1 : "5841123F/00000001/ P_1/ P_1"), "photo");
+    Put(box.at / "ds4_speaker.cfg", "1");
+    Put(box2.at / "profile" / slot, "of the other user");
+    save::Touch(box2.at / "profile.ok");
+    save::Store a(u, kTitle), b(other, kTitle);
+    Check(a.Load(box) == State::kReady && a.dirty() && b.Load(box2) == State::kReady, "full container: loaded");
+    Put(a.live() / slot, "new save");
+    a.MarkDirty();
+    full = box.at;
+    box.deletable = false;
+    const Tree before = Read(box.at);
+    Check(!a.Sync(box) && Read(a.live()).count(slot) && save::There(u / "pending_sync"), "full container: not taken for stored");
+    Check(a.note().find("make the folder ") != std::string::npos && a.note().find("error " + std::to_string(ENOSPC)) != std::string::npos, "full container: the reason is named: " + a.note());
+    Check(Read(box.at).size() == before.size() && Read(u / "container_copy").size() == before.size() && box.open == 0, "full container: it stays when it cannot be deleted");
+    box.deletable = true;
+    const Tree want{{slot, "new save"}, {photo1, "photo"}, {"ds4_speaker.cfg", "1"}};
+    save::Store again(u, kTitle);  // the next start
+    Check(again.Load(box) == State::kReady && Read(again.live()) == want && again.dirty(), "full container: the next start keeps the newer state");
+    Check(again.Sync(box) && box.deleted == 1 && Read(box.at / "profile") == want && save::There(box.at / "profile.ok") && !again.dirty(), "full container: made new and stored: " + again.note());
+    Check(Read(u / "container_copy").size() == before.size() && box.room > 3 * 32768, "full container: what was in it is kept beside");
+    save::Store later(u, kTitle);
+    Check(later.Load(box) == State::kReady && !later.dirty() && Read(later.live()) == want, "full container: and loaded as usual from then on");
+    Check(Read(b.live()) == Tree{{slot, "of the other user"}} && Read(box2.at / "profile") == Tree{{slot, "of the other user"}} && box2.deleted == 0, "full container: the other user has nothing of it");
+  }
+  {  // a container that has become full in the new layout, and one that fails for another reason
+    const fs::path u = next();
+    FullBox box(u / "../box");
+    Put(box.at / "profile" / kSave, "1");
+    save::Touch(box.at / "profile.ok");
+    save::Store a(u, kTitle);
+    a.Load(box);
+    Put(a.live() / kSave, "2");
+    a.MarkDirty();
+    fault = "SAVE";
+    errno = 0;
+    Check(!a.Sync(box) && box.deleted == 0, "an ordinary error does not make the container new");
+    fault.clear();
+    Put(a.live() / photo1, "photo");
+    full = box.at;
+    const bool stored = a.Sync(box);
+    Check(stored && box.deleted == 1 && Read(box.at / "profile") == Tree{{kSave, "2"}, {photo1, "photo"}}, "full in the new layout: made new: " + a.note());
+    Put(a.live() / (kTitle / "00000001/ P_2/ P_2"), "photo");
+    a.MarkDirty();
+    full = box.at;
+    Check(!a.Sync(box) && box.deleted == 1 && a.dirty(), "only once in a run");
+    full.clear();
+    Check(a.Sync(box) && !a.dirty(), "and stored when it is possible");
+  }
+  {  // stopped right after the deletion
+    const fs::path u = next();
+    Box box(u / "../box");
+    Put(u / "profiles" / kSave, "all");
+    save::Touch(u / "pending_sync");
+    save::Store a(u, kTitle);
+    Check(a.Load(box) == State::kReady && a.dirty() && Read(a.live()) == Tree{{kSave, "all"}} && a.Sync(box) && Read(box.at / "profile") == Tree{{kSave, "all"}}, "stopped after the deletion: nothing is lost");
+  }
+  {  // what is still being written is not a save; a deleted photo leaves no folder behind
+    const fs::path u = next();
+    const std::string staged = (kTitle / ".staging/102.1/content/RAY").generic_string();
+    Box box(u / "../box");
+    Put(box.at / "profile" / staged, "left by an earlier version");
+    Put(box.at / "profile" / photo1, "photo");
+    Put(box.at / "profile" / slot, "1");
+    save::Touch(box.at / "profile.ok");
+    save::Store a(u, kTitle);
+    Check(a.Load(box) == State::kReady && Read(a.live()) == Tree{{photo1, "photo"}, {slot, "1"}}, "staging: not loaded");
+    Put(a.live() / staged, "half");
+    fs::remove_all((a.live() / photo1).parent_path());
+    a.MarkDeleted();
+    Check(a.Sync(box) && Read(box.at / "profile") == Tree{{slot, "1"}} && !save::There(box.at / "profile" / kTitle / ".staging"), "staging: not stored");
+    Check(!save::There((box.at / "profile" / photo1).parent_path()) && save::There(a.live() / staged), "the folder of a deleted photo goes, too; the staged file is not touched");
+  }
 }
 
 static void Photos(const fs::path& root) {
@@ -276,6 +377,59 @@ static void Photos(const fs::path& root) {
   Check(photo::FillCreated() == Fill::kHasPicture && Read(root)[" P_7"] == made, "a photo with a picture is not touched");
 }
 
+#if !defined(_WIN32)
+// The title saves through a staging folder (tools/m20_save_commit.h): create, write, close. As in the engine, with the port's
+// step before the commit (r3hd_ps4_savedata.h BeforeCommit, here without the console's log).
+static save::Store* player = nullptr;
+static Fill filled = Fill::kNothing;
+static bool BeforeCommit(const m20save::Stage& stage) {
+  player->MarkDirty();
+  filled = photo::FillStaged(stage.content);
+  return filled != Fill::kFailed;
+}
+static bool SaveStaged(const fs::path& title, const std::string& name, const std::string& data, bool poison = false) {
+  m20save::Stage stage;
+  if (!m20save::Begin(title / m20save::kStagingDirName, &stage)) return false;
+  stage.live = title / "00000001" / name;
+  Put(stage.content / name, data);
+  if (poison) m20save::NoteWriteFailure(stage.content / name);
+  return m20save::Commit(stage) == m20save::Result::kOk;
+}
+static void Staged(const fs::path& root) {
+  std::string empty("AAAA\x00\x02\x00\x00", 8);
+  empty.resize(photo::kPhotoFileBytes);
+  m20save::state().before_commit = &BeforeCommit;
+  for (const bool migrated : {false, true}) {
+    const std::string name = migrated ? "staged, migrated: " : "staged, fresh: ";
+    const fs::path u = root / (migrated ? "migrated" : "fresh");
+    Box box(u / "box");
+    if (migrated) Put(box.at / "5841123F/00000001/OLD/OLD", "old");
+    save::Store store(u / "user", kTitle);
+    store.Load(box);
+    store.Sync(box);
+    player = &store;
+    Check(!store.dirty() && SaveStaged(store.title(), "RAY", "save") && store.dirty() && filled == Fill::kNothing, name + "a save is noted for the container");
+    Check(store.Sync(box) && Read(box.at / "profile").size() == (migrated ? 2 : 1), name + "and stored");
+    const fs::path file = store.title() / "00000001/ P_RAY09/ P_RAY09";
+    Check(SaveStaged(store.title(), " P_RAY09", empty) && filled == Fill::kDone && !photo::IsEmptyPhoto(file) && fs::file_size(file) == empty.size(), name + "a photo has its picture");
+    Check(photo::FillCreated() == Fill::kNothing && store.dirty() && store.Sync(box), name + "once, and noted");
+    const std::string stored = (kTitle / "00000001/ P_RAY09/ P_RAY09").generic_string();
+    const std::string made = Read(box.at / "profile")[stored];
+    Check(made == Read(store.live())[stored] && made.compare(0, 8, empty, 0, 8) == 0 && made != empty, name + "the container has the same picture");
+    // a commit that fails leaves the former photo, here and in the container
+    Check(!SaveStaged(store.title(), " P_RAY09", empty, true) && Read(store.live())[stored] == made, name + "a failed write keeps the former photo");
+    m20save::SetFault(m20save::Fault::kReplace);
+    Check(!SaveStaged(store.title(), " P_RAY09", empty) && Read(store.live())[stored] == made, name + "a failed exchange, too");
+    m20save::state().before_commit = [](const m20save::Stage&) { return false; };
+    Check(!SaveStaged(store.title(), " P_RAY09", empty) && Read(store.live())[stored] == made, name + "and a picture that cannot be written");
+    m20save::state().before_commit = &BeforeCommit;
+    Check(!save::There(store.title() / ".staging") && store.Sync(box) && Read(box.at / "profile")[stored] == made, name + "nothing is left over");
+  }
+  m20save::state().before_commit = nullptr;
+  Check(SaveStaged(root / "other system", " P_1", empty) && photo::IsEmptyPhoto(root / "other system/00000001/ P_1/ P_1"), "staged: without the port's step nothing changes");
+}
+#endif
+
 static void Settings() {
   Tree got;
   r3hd_ps4_settings::ForEach("# R3HD_A=1\n#R3HD_A=1\r\n R3HD_B = two \r\nPATH=/x\nR3HD_C=\nR3HD_D\nR3HD_E=a=b", [&](const char* k, const char* v) { got[k] = v; });
@@ -288,8 +442,14 @@ static void Settings() {
 int main(int argc, char** argv) {
   if (argc != 2) return 2;
   save::WriteFault = [](const fs::path& to) { return !fault.empty() && to.filename() == fault; };
+  save::FolderFault = &NoFolder;
   Saves(fs::path(argv[1]) / "saves");
   Photos(fs::path(argv[1]) / "photos");
+#if !defined(_WIN32)
+  Staged(fs::path(argv[1]) / "staged");
+#else
+  std::printf("host test: staged saves need a POSIX system\n");
+#endif
   Settings();
   std::printf("host test: %d passed, %d failed\n", passed, failed);
   return failed != 0;

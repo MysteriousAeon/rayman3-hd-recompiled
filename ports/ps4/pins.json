@@ -5,7 +5,7 @@
   "sha256": "16ae925ad86661008f4471a6fe1d2dc031a492a16fcfb5e863fd2f6f7b31a9b5"},
  "kit": {"repository": "https://github.com/iHaiDeeZ/ps4-kit", "commit": "ac3a3b4b88bce5a6c624bab4e1cac9143a625d84", "license": "MIT"},
  "headers": {
-  "tools": ["g6p127_crown_blend.h", "g6p195_scene_history.h", "g6p210_aspect.h", "m24_event_trace.h", "m26_texture_orient.h", "m4_dispatch.h", "m4_seh.h",
+  "tools": ["g6p127_crown_blend.h", "g6p195_scene_history.h", "g6p210_aspect.h", "m20_save_commit.h", "m24_event_trace.h", "m26_texture_orient.h", "m4_dispatch.h", "m4_seh.h",
    "m4_seh_portable.h", "r3hd_beam_color.h", "r3hd_live.h", "r3hd_lockon_color.h", "r3hd_xma_splice.h"]
  }
 }

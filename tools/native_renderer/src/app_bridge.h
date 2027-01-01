@@ -21,7 +21,7 @@ class WindowedAppContext;
 
 // In the log and in the mark of a failed start: raise it for every package that goes to somebody.
 #ifdef __PS4__
-#define R3HD_NATIVE_BUILD_REV "ps4-test3"
+#define R3HD_NATIVE_BUILD_REV "ps4-test4"
 #else
 #define R3HD_NATIVE_BUILD_REV "v2.0.0"
 #endif

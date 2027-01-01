@@ -615,6 +615,8 @@ struct State {
   int fault_countdown = 0;
   bool fault_read = false;
   void (*log)(const char*) = nullptr;
+  // A port may complete the staged files here, before they are flushed. False: the commit is refused. None by default.
+  bool (*before_commit)(const Stage&) = nullptr;
 };
 
 inline State& state() {
@@ -1118,6 +1120,9 @@ inline Result Commit(Stage& stage) {
     poisoned = s.poisoned.count(stage.base) != 0;
   }
   if (poisoned) return fail(Result::kWriteFailed, "a host write into the staged content failed");
+  if (auto complete = state().before_commit; complete && !complete(stage)) {
+    return fail(Result::kWriteFailed, "the staged content could not be completed");
+  }
 
   std::vector<std::filesystem::path> files, dirs;
   for (std::filesystem::recursive_directory_iterator it(stage.content, ec), end; !ec && it != end;

@@ -115,6 +115,32 @@ index b647c40..b9fa644 100644
      bool combo_held = false;
      // Keystrokes (XInputGetKeystroke)
      uint64_t key_buttons = 0;
+diff --git a/include/rex/system/xam/content_manager.h b/include/rex/system/xam/content_manager.h
+index 949d185..4614704 100644
+--- a/include/rex/system/xam/content_manager.h
++++ b/include/rex/system/xam/content_manager.h
+@@ -130,6 +130,9 @@ class ContentPackage {
+ 
+   uint32_t GetPackageLicense() const { return license_; }
+ 
++  // M20 (D-049): the staging directory behind this package (an m20save::Stage), when it has one.
++  std::shared_ptr<void> m20_stage;
++
+  private:
+   KernelState* kernel_state_;
+   std::string root_name_;
+@@ -157,6 +160,11 @@ class ContentManager {
+   X_RESULT OpenContent(const std::string_view root_name, uint64_t xuid,
+                        const XCONTENT_AGGREGATE_DATA& data, uint32_t& content_license);
+   X_RESULT CloseContent(const std::string_view root_name);
++  // M20 (D-049): CREATE_ALWAYS without deleting the existing content first; committed by CloseContent.
++  X_RESULT CreateContentStaged(const std::string_view root_name, uint64_t xuid,
++                               const XCONTENT_AGGREGATE_DATA& data);
++  static bool M20StagedCommitEnabled();
++  static void M20FaultExitAfterCreate();
+   X_RESULT GetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
+                                std::vector<uint8_t>* buffer);
+   X_RESULT SetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
 diff --git a/src/audio/xma_context.cpp b/src/audio/xma_context.cpp
 index 061d4d2..637b1d8 100644
 --- a/src/audio/xma_context.cpp
@@ -665,10 +691,18 @@ index 8ee8e34..d880963 100644
  
  std::unique_ptr<MappedMemory> MappedMemory::Open(const std::filesystem::path& path, Mode mode,
 diff --git a/src/filesystem/devices/host_path_file.cpp b/src/filesystem/devices/host_path_file.cpp
-index f1f4ad5..0510a34 100644
+index f1f4ad5..7719dc0 100644
 --- a/src/filesystem/devices/host_path_file.cpp
 +++ b/src/filesystem/devices/host_path_file.cpp
-@@ -26,6 +26,13 @@
+@@ -11,6 +11,7 @@
+ 
+ #include <rex/filesystem/devices/host_path_entry.h>
+ #include <rex/filesystem/devices/host_path_file.h>
++#include <rex/m20_save_commit.h>
+ #include <rex/filesystem.h>
+ 
+ #include <algorithm>
+@@ -26,6 +27,13 @@
  
  #include <rex/cvar.h>
  #include <rex/logging.h>
@@ -682,7 +716,7 @@ index f1f4ad5..0510a34 100644
  
  /*
   * Size of the read-ahead window, in KB. 0 turns it off.
-@@ -756,6 +763,26 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+@@ -756,6 +764,26 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
      return X_STATUS_ACCESS_DENIED;
    }
  
@@ -709,7 +743,7 @@ index f1f4ad5..0510a34 100644
    const size_t pedido = buffer.size();
    if (ventana_activa_ && pedido && pedido <= ventana_tam_ / kPeticionMaxFraccion) {
      // The request falls entirely within what is already in RAM.
-@@ -766,6 +793,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+@@ -766,6 +794,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
        ++ventana_aciertos_;
        g_aciertos.fetch_add(1, std::memory_order_relaxed);
        g_bytes_ram.fetch_add(pedido, std::memory_order_relaxed);
@@ -717,7 +751,7 @@ index f1f4ad5..0510a34 100644
        return X_STATUS_SUCCESS;
      }
  
-@@ -786,6 +814,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+@@ -786,6 +815,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
      }
  
      if (servida) {
@@ -725,7 +759,7 @@ index f1f4ad5..0510a34 100644
        return estado;
      }
      // If it could not, it falls through to the usual path below.
-@@ -808,6 +837,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+@@ -808,6 +838,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
        *out_bytes_read = n;
        g_rangos_aciertos.fetch_add(1, std::memory_order_relaxed);
        g_rangos_bytes_ram.fetch_add(n, std::memory_order_relaxed);
@@ -733,7 +767,7 @@ index f1f4ad5..0510a34 100644
        return X_STATUS_SUCCESS;
      }
    }
-@@ -818,6 +848,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+@@ -818,6 +849,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
      size_t leidos = 0;
      if (LeerConCache(file_handle_.get(), cache_id_, buffer, byte_offset, &leidos)) {
        *out_bytes_read = leidos;
@@ -741,7 +775,7 @@ index f1f4ad5..0510a34 100644
        return X_STATUS_SUCCESS;
      }
    }
-@@ -835,6 +866,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+@@ -835,6 +867,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
      g_rangos_bytes_disco.fetch_add(*out_bytes_read, std::memory_order_relaxed);
      GuardarRango(cache_id_, byte_offset, uint32_t(pedido), buffer.data(), *out_bytes_read);
    }
@@ -749,16 +783,42 @@ index f1f4ad5..0510a34 100644
    return estado;
  }
  
-@@ -854,6 +886,9 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer, size_t byte_of
+@@ -853,9 +886,26 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer, size_t byte_of
+   ventana_activa_ = false;
    ventana_bytes_ = 0;
  
++  // M20 (D-049): a failed or short host write into staged save content stops that content from
++  // replacing the live one. The guest gets the status it got before.
++  const auto& m20_path = static_cast<HostPathEntry*>(entry())->host_path();
++  if (m20save::FaultArmed() && m20save::InActiveStage(m20_path) &&
++      m20save::Fire(m20save::Fault::kWrite)) {
++    // Test-only: half of the buffer reaches the file, then the write fails.
++    file_handle_->Write(byte_offset, buffer.data(), buffer.size() / 2, out_bytes_written);
++    m20save::NoteWriteFailure(m20_path);
++    return X_STATUS_END_OF_FILE;
++  }
    if (file_handle_->Write(byte_offset, buffer.data(), buffer.size(), out_bytes_written)) {
 +#if defined(__PS4__)
 +    rex::r3hd_ps4_savedata::NoteWrite(static_cast<HostPathEntry*>(entry())->host_path());
 +#endif
++    if (*out_bytes_written != buffer.size()) {
++      m20save::NoteWriteFailure(m20_path);
++    }
      return X_STATUS_SUCCESS;
    } else {
++    m20save::NoteWriteFailure(m20_path);
      return X_STATUS_END_OF_FILE;
+   }
+ }
+@@ -874,6 +924,8 @@ X_STATUS HostPathFile::SetLength(size_t length) {
+   if (file_handle_->SetLength(length)) {
+     return X_STATUS_SUCCESS;
+   } else {
++    // M20 (D-049): as for a failed write.
++    m20save::NoteWriteFailure(static_cast<HostPathEntry*>(entry())->host_path());
+     return X_STATUS_END_OF_FILE;
+   }
+ }
 diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
 index a28e6bb..c468430 100644
 --- a/src/graphics/command_processor.cpp
@@ -3336,7 +3396,7 @@ index eae7392..56cda79 100644
      case Usage::kTransferDestination:
        stage_mask = VK_PIPELINE_STAGE_TRANSFER_BIT;
 diff --git a/src/input/ps4/ps4_input_driver.cpp b/src/input/ps4/ps4_input_driver.cpp
-index ae7e3ce..80c81ce 100644
+index ae7e3ce..4772a17 100644
 --- a/src/input/ps4/ps4_input_driver.cpp
 +++ b/src/input/ps4/ps4_input_driver.cpp
 @@ -12,6 +12,10 @@
@@ -3448,7 +3508,7 @@ index ae7e3ce..80c81ce 100644
  
  PS4InputDriver::Slot* PS4InputDriver::FindSlot(DeviceId id) {
 diff --git a/src/kernel/xam/xam_content.cpp b/src/kernel/xam/xam_content.cpp
-index 78734b4..336d208 100644
+index 78734b4..b433457 100644
 --- a/src/kernel/xam/xam_content.cpp
 +++ b/src/kernel/xam/xam_content.cpp
 @@ -20,6 +20,16 @@
@@ -3468,7 +3528,37 @@ index 78734b4..336d208 100644
  
  REXCVAR_DEFINE_UINT32(license_mask, 0, "Kernel", "Set license mask for activated content");
  
-@@ -211,9 +221,22 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+@@ -146,6 +156,7 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+               license_mask_ptr](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
+     X_RESULT result = X_ERROR_INVALID_PARAMETER;
+     kDispositionState disposition = kDispositionState::Unknown;
++    bool m20_staged = false;  // M20 (D-049)
+     switch (flags & 0xF) {
+       case 1:  // CREATE_NEW
+                // Fail if exists.
+@@ -160,6 +171,14 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+         // Close any existing mount under this root name first.
+         // Games may reuse the same root without explicitly closing.
+         content_manager->CloseContent(root_name);
++        if (rex::system::xam::ContentManager::M20StagedCommitEnabled()) {
++          // M20 (D-049): the new content is staged and replaces the existing one at the close; nothing
++          // is deleted here. The guest gets an empty root and "created", as before.
++          result = content_manager->CreateContentStaged(root_name, xuid, content_data);
++          disposition = kDispositionState::Create;
++          m20_staged = true;
++          break;
++        }
+         if (content_manager->ContentExists(xuid, content_data)) {
+           content_manager->DeleteContent(xuid, content_data);
+         }
+@@ -207,15 +226,34 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+     }
+ 
+     uint32_t content_license = 0;
+-    if (disposition == kDispositionState::Create) {
++    if (m20_staged) {
++      // M20 (D-049): created above; the header file is written by the commit.
++    } else if (disposition == kDispositionState::Create) {
        result = content_manager->CreateContent(root_name, xuid, content_data);
        if (XSUCCEEDED(result)) {
          content_manager->WriteContentHeaderFile(xuid, content_data);
@@ -3490,8 +3580,14 @@ index 78734b4..336d208 100644
 +#endif
      }
  
++    if ((flags & 0xF) == 2 && XSUCCEEDED(result)) {
++      // M20: test-only end of the process between the create and the first write (R3HD_SAVE_FAULT).
++      rex::system::xam::ContentManager::M20FaultExitAfterCreate();
++    }
      if (license_mask_ptr && XSUCCEEDED(result)) {
-@@ -295,6 +318,13 @@ u32 XamContentClose_entry(mapped_string root_name, mapped_void overlapped_ptr) {
+       *license_mask_ptr = content_license;
+     }
+@@ -295,6 +333,13 @@ u32 XamContentClose_entry(mapped_string root_name, mapped_void overlapped_ptr) {
      REXKRNL_WARN("[guardado] XamContentClose raiz «{}»: no estaba abierta (resultado {:08X})",
                   root_name.value(), uint32_t(result));
    }
@@ -3505,7 +3601,7 @@ index 78734b4..336d208 100644
  
    if (overlapped_ptr) {
      REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
-@@ -401,6 +431,12 @@ u32 XamContentDelete_entry(u32 user_index, mapped_void content_data_ptr,
+@@ -401,6 +446,12 @@ u32 XamContentDelete_entry(u32 user_index, mapped_void content_data_ptr,
    XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_DATA*>();
  
    auto result = REX_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
@@ -3518,7 +3614,7 @@ index 78734b4..336d208 100644
  
    if (overlapped_ptr) {
      REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
-@@ -417,6 +453,12 @@ u32 XamContentDeleteInternal_entry(mapped_void content_data_ptr, mapped_void ove
+@@ -417,6 +468,12 @@ u32 XamContentDeleteInternal_entry(mapped_void content_data_ptr, mapped_void ove
    XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_AGGREGATE_DATA*>();
  
    auto result = REX_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
@@ -3785,10 +3881,97 @@ index 697399c..15053af 100644
    if (auto metadata_path = emulator_->FindMetadataPath("achievements.toml")) {
      achievement_manager_.LoadMetadataFile(*metadata_path);
 diff --git a/src/system/xam/content_manager.cpp b/src/system/xam/content_manager.cpp
-index 78826a6..46f7f2b 100644
+index 78826a6..4818305 100644
 --- a/src/system/xam/content_manager.cpp
 +++ b/src/system/xam/content_manager.cpp
-@@ -227,8 +227,12 @@ void ContentPackage::LoadPackageLicenseMask(const std::filesystem::path header_p
+@@ -28,6 +28,8 @@
+ #include <rex/system/xam/content_manager.h>
+ #include <rex/system/xfile.h>
+ #include <rex/system/xobject.h>
++#include <rex/logging.h>
++#include <rex/m20_save_commit.h>
+ 
+ /*
+  * Readable copy of the saves and a trace of what happens to them.
+@@ -215,6 +217,77 @@ ContentPackage::~ContentPackage() {
+   auto fs = kernel_state_->file_system();
+   fs->UnregisterSymbolicLink(root_name_ + ":");
+   fs->UnregisterDevice(device_path_);
++  if (m20_stage) {
++    // M20 (D-049): unmounted without a close; the staged content is dropped, the live one stays.
++    m20save::Abort(*static_cast<m20save::Stage*>(m20_stage.get()));
++  }
++}
++
++// M20 (D-049): staged replacement of saved-game content, see tools/m20_save_commit.h.
++static void M20Log(const char* line) {
++  REXLOG_INFO("{}", line);
++  if (std::strstr(line, "fault=")) {
++    rex::FlushLogging();  // test-only: the line must be on disk before the process ends
++  }
++}
++
++bool ContentManager::M20StagedCommitEnabled() {
++  return m20save::Enabled();
++}
++
++void ContentManager::M20FaultExitAfterCreate() {
++  m20save::state().log = &M20Log;
++  m20save::FaultExit(m20save::Fault::kExitAfterCreate);
++}
++
++X_RESULT ContentManager::CreateContentStaged(const std::string_view root_name, uint64_t xuid,
++                                             const XCONTENT_AGGREGATE_DATA& data) {
++  m20save::state().log = &M20Log;
++  {
++    auto global_lock = global_critical_region_.Acquire();
++    if (open_packages_.count(string::string_key_case(root_name))) {
++      return X_ERROR_ALREADY_EXISTS;
++    }
++  }
++
++  // The header exactly as WriteContentHeaderFile would write it.
++  XCONTENT_AGGREGATE_DATA header = data;
++  if (header.title_id == uint32_t(-1)) {
++    header.title_id = kernel_state_->title_id();
++  }
++  if (header.xuid == uint64_t(-1)) {
++    header.xuid = xuid;
++  }
++  uint64_t used_xuid =
++      (header.xuid != uint64_t(-1) && header.xuid != 0) ? uint64_t(header.xuid) : xuid;
++
++  auto package_path = ResolvePackagePath(xuid, data);
++  // <xuid>/<title id>/.staging: beside the content-type directories, never enumerated as content.
++  auto staging_root = package_path.parent_path().parent_path() / m20save::kStagingDirName;
++  m20save::Sweep(staging_root);
++  auto stage = std::make_shared<m20save::Stage>();
++  if (!m20save::Begin(staging_root, stage.get())) {
++    REXLOG_INFO("M20 save stage result=failed content={}", data.file_name());
++    return X_ERROR_ACCESS_DENIED;
++  }
++  stage->live = package_path;
++  stage->header = ResolvePackageHeaderPath(header.file_name(), used_xuid, header.title_id,
++                                           header.content_type);
++  const auto* header_begin = reinterpret_cast<const uint8_t*>(&header);
++  stage->header_bytes.assign(header_begin, header_begin + sizeof(XCONTENT_AGGREGATE_DATA));
++  REXLOG_INFO("M20 save stage result=ok content={} stage={} replaces_existing={}", data.file_name(),
++              rex::path_to_utf8(stage->base.filename()), std::filesystem::exists(package_path));
++
++  auto package = std::make_unique<ContentPackage>(kernel_state_, root_name, data, stage->content);
++  package->m20_stage = stage;
++  {
++    auto global_lock = global_critical_region_.Acquire();
++    if (open_packages_.count(string::string_key_case(root_name))) {
++      return X_ERROR_ALREADY_EXISTS;  // the package destructor drops the stage
++    }
++    open_packages_.insert({string::string_key_case::create(root_name), package.release()});
++  }
++  return X_ERROR_SUCCESS;
+ }
+ 
+ void ContentPackage::LoadPackageLicenseMask(const std::filesystem::path header_path) {
+@@ -227,8 +300,12 @@ void ContentPackage::LoadPackageLicenseMask(const std::filesystem::path header_p
      return;
    }
  
@@ -3803,7 +3986,19 @@ index 78826a6..46f7f2b 100644
      fclose(file);
      return;
    }
-@@ -313,7 +317,7 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
+@@ -306,6 +383,11 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
+   // Search path:
+   // content_root/xuid/title_id/type_name/*
+   auto package_root = ResolvePackageRoot(xuid, content_type, title_id);
++  if (m20save::Enabled()) {
++    // M20 (D-049): stages of processes that no longer exist.
++    m20save::state().log = &M20Log;
++    m20save::Sweep(package_root.parent_path() / m20save::kStagingDirName);
++  }
+   auto file_infos = rex::filesystem::ListFiles(package_root);
+   for (const auto& file_info : file_infos) {
+     if (file_info.type != rex::filesystem::FileInfo::Type::kDirectory) {
+@@ -313,7 +395,7 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
        continue;
      }
  
@@ -3812,7 +4007,7 @@ index 78826a6..46f7f2b 100644
      if (XSUCCEEDED(ReadContentHeaderFile(rex::path_to_utf8(file_info.name), xuid, title_id,
                                           content_type, content_data))) {
        result.emplace_back(std::move(content_data));
-@@ -407,11 +411,16 @@ X_RESULT ContentManager::ReadContentHeaderFile(const std::string_view file_name,
+@@ -407,11 +489,16 @@ X_RESULT ContentManager::ReadContentHeaderFile(const std::string_view file_name,
      return X_ERROR_FILE_NOT_FOUND;
    }
  
@@ -3831,6 +4026,28 @@ index 78826a6..46f7f2b 100644
  
    std::array<uint8_t, header_size> buffer;
    size_t result = fread(buffer.data(), 1, header_size, file);
+@@ -508,9 +595,20 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
+     package = DetachPackage(it);
+   }
+   // The path and name are recorded before destroying the package, which is what holds them.
+-  const std::filesystem::path ruta = package->package_path();
++  std::filesystem::path ruta = package->package_path();
+   const std::string nombre = package->GetPackageContentData().file_name();
++  // M20 (D-049): the guest closed staged content. Its files are closed and the device is gone before the
++  // staged files replace the live ones; a failed commit leaves the previous content in place.
++  std::shared_ptr<void> m20_stage = std::move(package->m20_stage);
++  package->m20_stage.reset();
+   delete package;  // unmounts the guest drive: from here on the files are in place
++  if (m20_stage) {
++    auto& stage = *static_cast<m20save::Stage*>(m20_stage.get());
++    ruta = stage.live;
++    if (m20save::Commit(stage) != m20save::Result::kOk) {
++      return X_ERROR_ACCESS_DENIED;
++    }
++  }
+ 
+   REXSYS_INFO("[guardado] cerrar «{}» (raiz {}) en {} -> {}", nombre, root_name,
+               rex::path_to_utf8(ruta), QueHayDentro(ruta));
 diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
 index c02f3e5..fe382ae 100644
 --- a/src/ui/CMakeLists.txt

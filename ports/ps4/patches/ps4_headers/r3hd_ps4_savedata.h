@@ -7,6 +7,7 @@
 // The container is never open for longer than one copy. Its name and title are those of the first builds, so their saves
 // are found.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -22,7 +23,9 @@
 #include <orbis/Sysmodule.h>
 #include <orbis/SystemService.h>
 #include <orbis/UserService.h>
+#include <rex/input/ps4/r3hd_ps4_photo.h>
 #include <rex/logging.h>
+#include <rex/m20_save_commit.h>
 
 namespace rex::r3hd_ps4_savedata {
 
@@ -30,7 +33,7 @@ inline constexpr const char* kSaveDirName = "RAYMAN3SAVE";
 inline constexpr const char* kUsersFolder = "/data/R3HD/users";
 // Folder of the engine's only profile (src/system/xam/user_profile.cpp) and of the title.
 inline constexpr const char* kTitleFolder = "B13EBABEBABEBABE/5841123F";
-inline constexpr uint64_t kSaveBlocks = 256u;  // 256 * 32 KiB = 8 MiB (saves + photos + settings)
+inline constexpr uint64_t kSaveBlocks = 256u;  // 256 * 32 KiB = 8 MiB (saves + photos + settings); at least
 inline constexpr uint32_t kErrParameter = 0x809F0000u;
 inline constexpr uint32_t kErrNotFound = 0x809F0008u;
 inline constexpr uint32_t kErrBroken = 0x809F000Fu;
@@ -132,10 +135,12 @@ class NativeContainer final : public r3hd_ps4_savestore::Container {
     return Answer(code, at);
   }
 
-  r3hd_ps4_savestore::Mount MountWrite(std::filesystem::path* at) override {
-    uint32_t code = Mount2(kSaveBlocks, ORBIS_SAVE_DATA_MOUNT_MODE_RDWR | ORBIS_SAVE_DATA_MOUNT_MODE_CREATE2);
+  // The size counts only for a new container: twice of what is stored now, so that more photos fit in.
+  r3hd_ps4_savestore::Mount MountWrite(std::filesystem::path* at, uint64_t room) override {
+    const uint64_t blocks = std::clamp<uint64_t>(room / 32768u * 2u, kSaveBlocks, 8192u);
+    uint32_t code = Mount2(blocks, ORBIS_SAVE_DATA_MOUNT_MODE_RDWR | ORBIS_SAVE_DATA_MOUNT_MODE_CREATE2);
     if (code == kErrNotFound)
-      code = Mount2(kSaveBlocks, ORBIS_SAVE_DATA_MOUNT_MODE_RDWR | ORBIS_SAVE_DATA_MOUNT_MODE_CREATE);
+      code = Mount2(blocks, ORBIS_SAVE_DATA_MOUNT_MODE_RDWR | ORBIS_SAVE_DATA_MOUNT_MODE_CREATE);
     return Answer(code, at);
   }
 
@@ -145,14 +150,14 @@ class NativeContainer final : public r3hd_ps4_savestore::Container {
     return static_cast<int32_t>(unmount_code) >= 0;
   }
 
-  bool DeleteBroken() override {
+  bool Delete() override {
     OrbisSaveDataDirName dir = Name();
     OrbisSaveDataDelete del;
     std::memset(&del, 0, sizeof(del));
     del.userId = user_;
     del.dirName = &dir;
     const int32_t rc = sceSaveDataDelete(&del);
-    REXLOG_WARN("[PS4-SaveData] broken container is made new from the local copy, rc=0x{:08X}", static_cast<uint32_t>(rc));
+    REXLOG_WARN("[PS4-SaveData] container is made new from the local copy, rc=0x{:08X}", static_cast<uint32_t>(rc));
     return rc >= 0;
   }
 
@@ -245,11 +250,27 @@ inline Saves& Get() {
   return s;
 }
 
+// The title closed a save that is still in its staging folder (tools/m20_save_commit.h). A photo gets its picture there, so that
+// the change of the files stays one step: when the picture cannot be written, nothing is replaced. The note for the container
+// comes before the files change.
+inline bool BeforeCommit(const m20save::Stage& stage) {
+  Saves& s = Get();
+  {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.store.MarkDirty();
+  }
+  using r3hd_ps4_photo::Fill;
+  const Fill fill = r3hd_ps4_photo::FillStaged(stage.content);
+  if (fill != Fill::kNothing) REXLOG_INFO("[PS4-Photo] new photo: {}", r3hd_ps4_photo::FillName(fill));
+  return fill != Fill::kFailed;
+}
+
 // Before the runtime starts. The result is the engine's user_data_root, also when the container cannot be used: the
 // player can play, and the saves stay in that folder.
 inline std::filesystem::path Prepare() {
   Saves& s = Get();
   std::lock_guard<std::mutex> lock(s.mutex);
+  m20save::state().before_commit = &BeforeCommit;
   s.usable = ActiveUser() >= 0 && s.container.Initialize();
   std::error_code ec;
   if (s.usable) s.store.Load(s.container);
