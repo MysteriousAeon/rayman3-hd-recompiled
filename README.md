@@ -272,6 +272,7 @@ HD+ includes the following corrections:
 | Restore Power-Up Canister Colors | Restores the purple beam and the colored rings of power-up canisters. |
 | Restore Out-of-Range Lock-On Color | Restores the blue color of the lock-on indicator for distant targets. |
 | Correct Grand Minimus’s Crown | Prevents the back of Grand Minimus’s crown from showing through the front. |
+| Correct Hoodlum Outfits | Lets each Hoodlum rifleman keep his own outfit instead of the one of the last rifleman drawn. |
 | Texture Filtering (Anisotropic 16x) | Restores the smooth textures that the Xbox 360 release loses right after it starts. Floors and walls seen at an angle stay sharp. |
 | Edge Smoothing (Corrected) | Corrects wrong values in the game's own edge smoothing, which did almost nothing above 720p. |
 | Lighter Saving Box | Makes the black box behind the "Saving..." message more transparent. |

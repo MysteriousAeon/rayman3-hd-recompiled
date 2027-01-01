@@ -163,12 +163,16 @@ def steps(mode: str, names: list, only: bool = False) -> list:
 
 def copy_host():
     """The m2_host files that m2_prepare.py copies into the generated project, without its other steps."""
-    target = ROOT / "private/work/rex/src"
-    for path in target.iterdir():
-        source = TOOLS / "m2_host" / path.name
-        if source.is_file() and source.read_bytes() != path.read_bytes():
+    sys.path.insert(0, str(TOOLS))
+    import m2_prepare
+    project = ROOT / "private/work/rex"
+    for name in m2_prepare.HOST_FILES:
+        source, path = TOOLS / "m2_host" / name, project / "src" / name
+        if not path.is_file() or source.read_bytes() != path.read_bytes():
             shutil.copyfile(source, path)
-            print("native renderer build: updated", path.name)
+            print("native renderer build: updated", name)
+    cmake = project / "CMakeLists.txt"
+    m2_prepare.write_text_if_changed(cmake, m2_prepare.add_host_sources(cmake.read_text()))
 
 
 def main():

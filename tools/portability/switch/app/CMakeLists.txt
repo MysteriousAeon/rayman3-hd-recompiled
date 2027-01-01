@@ -20,7 +20,7 @@ rexglue_apply_target_settings(r3hd_recomp)
 set(HOST "${HOST_SRC}/main.cpp" "${HOST_SRC}/m2_trace.cpp" "${REPO}/tools/linux/game/lma_banner.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/first_check.c" "${CMAKE_CURRENT_SOURCE_DIR}/report_file.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/thread_pointer.c")
-foreach(f r3hd_swirl r3hd_music_splice)
+foreach(f r3hd_swirl r3hd_music_splice r3hd_enemy_outfits)
   if(EXISTS "${HOST_SRC}/${f}.cpp")
     list(APPEND HOST "${HOST_SRC}/${f}.cpp")
   endif()

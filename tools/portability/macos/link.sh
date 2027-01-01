@@ -18,7 +18,7 @@ rm -rf "$O/src"; mkdir -p "$O/host"; cp -r "$G/../../src" "$O/src"
 # the game's start files: macOS has no clock_nanosleep, and its thread name is a pointer
 sed -i 's/static_cast<uint64_t>(pthread_self())/(uint64_t)pthread_self()/' "$O/src/r3hd_native120.h"
 sed -i 's/clock_nanosleep(CLOCK_MONOTONIC, 0, &req, nullptr)/nanosleep(\&req, nullptr)/' "$O/src/m2_trace.cpp"
-for f in "$O/src/main.cpp" "$O/src/m2_trace.cpp" "$O/src/r3hd_swirl.cpp" "$O/src/r3hd_music_splice.cpp" "$H/../../linux/game/lma_banner.cpp" "$O/sdk/src/ui/rex_app.cpp" "$O"/sdk/src/ui/windowed_app_main_sdl.cpp "$O"/sdk/src/ui/windowed_app_main_posix.cpp; do
+for f in "$O/src/main.cpp" "$O/src/m2_trace.cpp" "$O/src/r3hd_swirl.cpp" "$O/src/r3hd_music_splice.cpp" "$O/src/r3hd_enemy_outfits.cpp" "$H/../../linux/game/lma_banner.cpp" "$O/sdk/src/ui/rex_app.cpp" "$O"/sdk/src/ui/windowed_app_main_sdl.cpp "$O"/sdk/src/ui/windowed_app_main_posix.cpp; do
   [ -f "$f" ] || continue
   o="$O/host/$(basename "$f").o"; [ -s "$o" ] || "$O/bin/c++" -std=c++23 -O2 -w -DREX_PLATFORM_MAC=1 '-DREXGLUE_BUILD_CONFIG="Release"' -U__STRICT_ANSI__ -include float.h -isystem "$H/shims" -I"$O/src" -I"$G" -I"$G/../.." -I"$H/../../linux/compat" -I"$O/sdk/include" -I"$O/sdk/src" \
     -I"$S/thirdparty/simde" -I"$S/thirdparty/fmt/include" -I"$S/thirdparty/spdlog/include" -I"$S/thirdparty/imgui" -I"$S/thirdparty/sdl3/include" -I"$S/thirdparty/tomlplusplus/include" -I"$O/build/include" -c "$f" -o "$o" || { rm -f "$o"; echo "host: $f does not compile"; }

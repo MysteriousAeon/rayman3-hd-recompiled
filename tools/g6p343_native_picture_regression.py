@@ -17,7 +17,7 @@ count, failed = 0, []
 # Where each correction of HD+ takes effect when the native renderer draws. "title": in the title's own code or memory, before any renderer; "file": in the bytes
 # of a file that the title reads; "native": the emulated renderer does it on the GPU, so the native one needs its own. A new correction has to be put here.
 ACTS = {
-    "R3HD_SKY_CLEAR": ("title, native", None), "R3HD_POWER_SWIRL": ("title", None), "R3HD_COMBO_CLOSE": ("title", None), "R3HD_SAVING_BOX": ("title", None),
+    "R3HD_SKY_CLEAR": ("title, native", None), "R3HD_POWER_SWIRL": ("title", None), "R3HD_COMBO_CLOSE": ("title", None), "R3HD_ENEMY_OUTFITS": ("title", None), "R3HD_SAVING_BOX": ("title", None),
     "R3HD_SEAMLESS_LOOPS": ("title", None), "R3HD_GAMEPLAY_SUBTITLES": ("title", None),
     "R3HD_TEXTURE_ORIENT": ("file", None), "R3HD_BEAM_COLOR": ("file", None), "R3HD_LOCKON_COLOR": ("file", None), "R3HD_CROWN_CUTOUT": ("file", None),
     "R3HD_RED_CORRECTION": ("native", "guest_hooks.cpp"), "R3HD_LIT_UV_SCROLL": ("native", "guest_hooks.cpp"), "R3HD_LAYER_COORDS": ("native", "guest_hooks.cpp"),

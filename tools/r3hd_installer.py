@@ -2386,7 +2386,7 @@ def selftest() -> int:
                   and s["overrides"] == {"combo_close": "delayed", "layer_coords": "separate",
                                          "red_correction": "bypass", "texture_orient": "corrected", "sky_clear": "background",
                                          "lit_uv_scroll": "applied", "power_swirl": "restored", "beam_color": "restored",
-                                         "lockon_far_color": "restored", "crown_cutout": "cutout",
+                                         "lockon_far_color": "restored", "crown_cutout": "cutout", "enemy_outfits": "separate",
                                          "texture_filter": "aniso16", "edge_smoothing": "corrected", "saving_box": "light"}  # Enter keeps HD+ values (D-218, D-219, D-221, D-363); seamless_loops equals its Vanilla default (D-457)
                   and s["preferences"] == {"cursor": "visible", "render_scale": "2", "gameplay_subtitles": "all", "dualsense_light": "off",
                                            "dualsense_trigger": "off"})  # D-108: a named DualSense option is kept
@@ -2597,7 +2597,7 @@ def selftest() -> int:
             check("describe-options lists the shown adjustable settings only (M31: cursor and save clock hidden)",
                   [o["key"] for o in describe_options()] == ["display", "window_size", "ultrawide", "render_scale", "msaa", "display_vsync", "frame_rate_limit", "frame_gen", "combo_close", "layer_coords",
                                                              "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
-                                                             "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "seamless_loops",  # D-218 / D-219 / D-221 / D-363 / D-447
+                                                             "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "enemy_outfits", "seamless_loops",  # D-218 / D-219 / D-221 / D-363 / D-447
                                                              "texture_filter", "edge_smoothing", "saving_box",  # G6-P235
                                                              "gameplay_subtitles", "subtitle_background", "subtitle_size", "hud_toggle", "controller_prompts",
                                                              "controller_camera_sensitivity", "controller_invert_camera", "controller_left_deadzone",

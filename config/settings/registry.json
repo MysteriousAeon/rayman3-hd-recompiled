@@ -318,6 +318,20 @@
       "validation": "G6-P127 Windows human visual PASS on menu_00 (D-363); all 10 verified teensy_cour.dds bundles (menu_00 + 9 resource-equivalent levels, visual acceptance pending on the other 9) hash-gated fail-closed before M33 mods.",
       "why": "In the Xbox 360 HD release, the double-sided Teensie King crown material (charact\\teensy_cour.dds) uses alpha-blended blend_byte 0x03 with depth writes disabled instead of cutout 0x08, letting rear crown faces overwrite the front gold band."
     },
+    "enemy_outfits": {
+      "label": "Correct Hoodlum Outfits",
+      "help": "Each Hoodlum rifleman keeps his own outfit, so you can tell the kinds apart. Without this, all of them wear the same one and change it together.",
+      "group": "corrections",
+      "category": "hd_correction",
+      "values": ["original", "separate"],
+      "value_labels": {"original": "Off (as on Xbox 360)", "separate": "On"},
+      "vanilla": "original",
+      "hdplus": "separate",
+      "launcher": "EnemyOutfits",
+      "decision": null,
+      "validation": "fact_50 with both kinds of riflemen side by side, the same frozen frame with and without the correction: only the outfit changes. The mechanism was read from the title's code and confirmed in the running game.",
+      "why": "The HD release draws bodies that bend from a list at the end of the scene, but keeps their pictures in an effect that all enemies with the same body share. The last enemy put into the list decides what all of them wear."
+    },
     "seamless_loops": {
       "label": "Seamless Music and Sound Loops",
       "help": "Removes the short silence the HD release adds when music and looping sounds repeat.",

@@ -466,17 +466,17 @@ def launcher_checks(keep, skip_runtime=False):
                                      "frame_gen", "display"]  # D-421, D-525
                       and d["c1"].get("setting.hud_toggle") == "off enabled=1" and "render_scale" in order and "gameplay_subtitles" in order
                       and "mouse_camera" in order and not {"combo_close", "red_correction", "sky_clear", "lit_uv_scroll", "power_swirl", "beam_color",
-                                    "lockon_far_color", "crown_cutout", "seamless_loops", "texture_filter", "edge_smoothing",
+                                    "lockon_far_color", "crown_cutout", "enemy_outfits", "seamless_loops", "texture_filter", "edge_smoothing",
                                     "saving_box"} & set(order)
                       and order.index("display") < order.index("render_scale") < order.index("gameplay_subtitles")
                       < order.index("mouse_camera"), d["c1"].get("settings_tab_order"))
                 k1 = d.get("k1", {})
                 korder = k1.get("corrections_tab_order", "").split(",")
-                check("UI (D-161, D-218, D-219, D-221, D-363, D-447): the Corrections page: Tab walks the fourteen corrections in order; focus on the first; "
+                check("UI (D-161, D-218, D-219, D-221, D-363, D-447): the Corrections page: Tab walks the fifteen corrections in order; focus on the first; "
                       "it names the Custom profile and its base; the charge trail is on (HD+ base); layout holds at 96 and 144 DPI",
                       k1.get("page") == "corrections"
                       and korder == ["combo_close", "layer_coords", "red_correction", "texture_orient", "sky_clear", "lit_uv_scroll",
-                                     "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "seamless_loops",
+                                     "power_swirl", "beam_color", "lockon_far_color", "crown_cutout", "enemy_outfits", "seamless_loops",
                                      "texture_filter", "edge_smoothing", "saving_box"]  # G6-P235
                       and k1.get("setting.lit_uv_scroll") == "applied enabled=1" and k1.get("focus") == "combo_close"
                       and k1.get("corrections_profile", "").startswith("Active profile: Custom, starting from HD+.")

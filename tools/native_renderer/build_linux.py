@@ -38,7 +38,8 @@ ROOT = HERE.parents[1]
 SDK = ROOT / "external/rexglue-sdk"
 WORK = ROOT / "private/work/linux"
 XENIA = "https://github.com/xenia-canary/xenia-canary.git", "0b2ffa314"  # the pin of tools/g6p89_shader_build.py
-sys.path.insert(0, str(ROOT / "tools/linux"))
+sys.path[:0] = [str(ROOT / "tools/linux"), str(ROOT / "tools")]
+import m2_prepare  # noqa: E402
 import sdk_state  # noqa: E402
 import r3hd_linux_build as linux  # noqa: E402  (patch order and build of the SDK)
 
@@ -142,9 +143,8 @@ def game(project: Path, jobs) -> dict:
     drawing = project / "generated/drawing"
     if (drawing / "drawing_code.cmake").is_file():
         sources |= {f"generated/drawing/{path.name}": path for path in drawing.iterdir() if path.suffix in (".cpp", ".cmake")}
-    for path in (ROOT / "tools/m2_host").iterdir():  # what the Windows build prepares from them may be older
-        if f"src/{path.name}" in sources:
-            sources[f"src/{path.name}"] = path
+    for name in m2_prepare.HOST_FILES:  # what the Windows build prepared from them may be older
+        sources[f"src/{name}"] = ROOT / "tools/m2_host" / name
     for name, path in sources.items():
         update(path.read_bytes(), tree / name)
     update(b"generated project with the portable guest exceptions\n", tree / "LMA_PORTABLE_M4.txt")
