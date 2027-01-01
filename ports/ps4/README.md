@@ -18,7 +18,8 @@ It contains no game file, no file of Sony, no key and no converted game shader.
 | Controller | DualShock 4 with vibration, light bar and speaker. L3 + R3 opens and closes the achievement list; Circle closes it too. |
 | Light bar | Follows the active power (green, red, blue, orange, yellow), otherwise the console's player colour. |
 | Speaker | Some of the game's sounds, taken from the user's own files at run time. Off or on in the pause menu. |
-| Prompts | PlayStation buttons, made on the user's computer from the user's own files. |
+| Prompts | PlayStation buttons, made on the user's computer from the user's own files by the step `data`. |
+| V-Sync | Always on. |
 | Language | The one of the console, if the game has it; otherwise English. |
 | Achievements | The game's own twelve, with a message and a list of our own. They are not console trophies, and the project makes no trophy pack. |
 | Album | Photos taken with the native renderer get their picture. Photos of earlier builds, or taken while the compatible renderer (Xenos) was active, have none and stay black. Corrected after the console test, not seen on a console yet. |
@@ -65,8 +66,9 @@ What it asks for:
    it. The public kit has no step for it: there, build zlib yourself with `toolchain/ps4-kit-toolchain.cmake`. The step `sources` below puts the kit at its fixed commit into
    `private/work/ps4/ps4-kit`; run the three scripts from there.
 4. **For the package:** `PkgTool.Core` and `create-gp4`. Many homebrew packages also carry `libc.prx` and `libSceFios2.prx`.
-   These are files of Sony. The project does not supply them or say where to get them; `--no-modules` makes the package
-   without them. SoftwareRat's packages always had both (52 KB each), so **whether it starts without them is still unknown**.
+   The project does not supply, fetch or check them. SoftwareRat reports that a real console refuses to start a package
+   without both (`CE-34878-0`), and that the OpenOrbis toolchain brings stand-ins with these names in `bin/data/modules`.
+   Give the folder with `--modules`. `--no-modules` makes a package without them; it is only of use where nothing asks for them.
 
 Then, in this order:
 
@@ -75,7 +77,7 @@ python3 ports/ps4/ps4_build.py sources    # open sources at the commits of pins.
 python3 ports/ps4/ps4_build.py shaders --dxc /path/to/dxc
 python3 ports/ps4/ps4_build.py build      # eboot.bin
 python3 ports/ps4/ps4_build.py data --dxc /path/to/dxc
-python3 ports/ps4/ps4_build.py pack --no-modules
+python3 ports/ps4/ps4_build.py pack --modules /path/to/modules
 ```
 
 After an update of this repository run `data` again. An older shader pack is refused: the game then runs with the slower
@@ -93,7 +95,7 @@ user's own console and must not be passed on. The icon is the project's neutral 
 - The processor has no FMA instruction. Products and sums are rounded twice there and can differ in the last bit from the
   other systems.
 - Message boxes of the Xbox are confirmed by themselves with their default button.
-- Every press of Square or L2 copies the screen for the album, which costs time in that frame.
+- Taking a photo copies the screen for the album, which costs time in that frame.
 
 ## Contents
 

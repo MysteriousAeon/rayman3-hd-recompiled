@@ -107,8 +107,8 @@ def prerequisites(s):
     kit_tool = s.psb / "tools/pkgtool-fixed/PkgTool.Core"
     add("pack", "PkgTool.Core", kit_tool.is_file() or (s.tools / "PkgTool.Core").is_file(), "OpenOrbis, or ps4-kit: scripts/build-pkgtool.sh (LibOrbisPkg, needs .NET)")
     for name in MODULES:
-        add("pack", f"sce_module/{name}", s.modules and (s.modules / name).is_file(), "a file of Sony's: this project does not supply, fetch or name a source for it. --modules FOLDER, "
-            "or --no-modules to make the package without")
+        add("pack", f"sce_module/{name}", s.modules and (s.modules / name).is_file(), "this project does not supply or fetch it. --modules FOLDER: a real console needs it "
+            "(ports/ps4/README.md). --no-modules makes the package without")
     return rows
 
 

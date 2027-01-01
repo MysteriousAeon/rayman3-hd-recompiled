@@ -42,6 +42,7 @@
 #include "title_shaders.h"
 #if defined(__PS4__)
 #include "ps4_album.h"
+#include <rex/input/ps4/r3hd_ps4_photo.h>
 #endif
 
 // --- Capture of one frame (R3HD_NATIVE_DEBUG=1, then F9) ---------------------------------------------
@@ -2125,6 +2126,16 @@ REX_HOOK_RAW(sub_82323978) {
   __imp__sub_82323978(ctx, base);
 }
 extern bool R3hdSkipNoSmoothingDraw();
+#if defined(__PS4__)
+// Event 862 of the title is the photo for the album (Cross, then "Yes"): the next picture is the one to keep.
+REX_EXTERN(__imp__sub_82241BC8);
+REX_HOOK_RAW(sub_82241BC8) {
+  uint32_t event = 0;
+  std::memcpy(&event, base + uint32_t(ctx.r4.u32 - 8), 4);
+  if (__builtin_bswap32(event) == 862) rex::r3hd_ps4_photo::RequestCapture();
+  __imp__sub_82241BC8(ctx, base);
+}
+#endif
 R3_HOOK_ENTRY(sub_82333010, HookGammaPwl)
 R3_HOOK_ENTRY(sub_82332F20, HookGamma256)
 R3_HOOK_ENTRY(sub_82325CA0, HookDrawUP)

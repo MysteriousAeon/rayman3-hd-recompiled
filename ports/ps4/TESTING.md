@@ -2,38 +2,37 @@
 
 It is for testing only: not a release, not merged, and no package of it is handed out.
 
-**Reported by SoftwareRat for `74eb5e22`, 2026-12-31, their own PS4** (`-DPS4_KIT_NETFS=OFF`, `SFO_ATTRIBUTE=0`):
+**Reported by SoftwareRat, their own PS4** (`-DPS4_KIT_NETFS=OFF`, `SFO_ATTRIBUTE=0`). Everything here is their result; we have no PS4.
 
-| | |
-|---|---|
-| Build | links; `check-oelf: segments OK`, after two corrections by hand |
-| Native renderer | runs ("AMD Liverpool (PS4) (RADV BONAIRE)", Vulkan 1.3.335, 95 shaders) |
-| Speed, 1080p | 59.7 to 59.9 FPS; middle 16.66 to 16.71 ms, slowest 5 % 17.32 to 18.41 ms; memory 432.3 MB graphics, 144.0 MB system |
-| Compatible renderer | 59.8 to 60.0 in the game, 44 to 55 in heavy menus and changes of scene |
-| Saves of the user, speaker | work |
-| Album | black with the compatible renderer, white with the native one |
+| | `0df65b54` (`ps4-test2`), 2027-01-01 | `74eb5e22`, 2026-12-31 |
+|---|---|---|
+| Build | clean, without any correction by hand; `check-oelf: segments OK` | links after two corrections by hand |
+| Native renderer, 1080p | picture normal; 59.5 to 59.8 FPS, middle 16.68 to 16.69 ms, slowest 5 % 17.14 to 17.46 ms | 59.7 to 59.9 FPS; 432.3 MB graphics, 144.0 MB system memory |
+| Saves | separate for each console user; one user gets "not stored completely" again and again | work |
+| Pad, light bar, speaker, vibration | work | speaker works |
+| Prompts | right, but Back shows Cross on *Default Options* and *How to Play* | |
+| Album | a new photo is black | white |
+| Square and L2 | no stutter | |
+| Rest mode | works, 59.8 FPS afterwards | |
+| Package without `sce_module` | does not start on a real console (`CE-34878-0`) | |
 
-## 1. What changed since your pull request
+The shader headers of both builds were SoftwareRat's own; `tools/make_shaders.py` of this branch has not been used on a console yet.
 
-- Every console user has a folder and save data of their own. Loading takes everything or nothing.
-- The last picture pass gets a new descriptor set each time. Before, a set was rewritten while the chip could still read it.
-- HD+ and Vanilla use the same settings table as every other system.
-- The changes to the translated code are made by `prepare_ps4_tree.py`, which stops when a place is not found.
-- Two parts that the pull request needed are written new: `patches/plume-ps4.patch` and `tools/make_shaders.py`.
-- Removed: the trophy pack tools, debug pictures and pixel logs. The achievements have their own list.
+## 1. What changed since `0df65b54` (the log says `ps4-test3`)
 
-### Since `74eb5e22` (the log says `ps4-test2`)
+- **Saves, "not stored completely":** the message now names the step, the file and the error number. The save data of this user still
+  had the layout of your first builds. We kept that one and wrote the new one beside it, so for a moment everything was there
+  twice, and save data cannot grow. That is our best explanation, not a proven one. The old layout is now moved, which needs no space.
+- **Back prompt:** *How to Play* was already right in this branch, *Default Options* was not changed by it. Both now show Circle. It is
+  drawn into the game folder by `ps4_build.py data`, so **run `data` again and copy its `game/GAMEDATAbin/fix.btf` to the
+  console**. A file that was changed by other means before is not recognized: `data` needs the original game folder.
+- **Album, black photos:** found. Your log showed a good picture (`mean_green=60`), but it was never written into the photo: the
+  game puts a space in front of the name (` P_RAY150`) and our code looked for `P_` at the very beginning. The name is now
+  recognized. The picture is also taken at the game's own photo moment (Cross, then "Yes") instead of at Square or L2, so it shows
+  what you chose. Photos made by older builds stay black; please take a new one.
+- V-Sync is always on, as you found. It is off the list.
 
-- **Headers:** CMake itself puts them into the engine folder, also when `ps4_build.py` is not used.
-- **`_ZTH...`:** the two variables are declared `constinit`. The compiler then knows that they need no start-up function and does
-  not ask for one. **Please remove your two empty functions.** They did no harm, but would hide a variable that really needs one.
-- **Album, white picture:** the branch had your untiled, little-endian reading, but only for a photo that it recognized by its
-  content. A photo without a picture is all zeros. It was not recognized, and a tiled picture is drawn white; this fits what you
-  saw, but we cannot prove it from here. Every tiled 512 x 512 DXT1 picture of the menus is now read your way. Photos of your first
-  run have no picture (compatible renderer), so they should be black now.
-  **Only a new photo shows whether the picture is right.** The log has a line `album_capture` and a line `album_photo` for it.
-
-Your shader pack of `74eb5e22` can stay.
+Your shader pack can stay.
 
 ## 2. Build
 
@@ -55,7 +54,7 @@ python3 ports/ps4/ps4_build.py pack    --modules MODULES
 | `CODE` | translated code of a finished Windows build of v2.0.0 or this branch: `private/work/rex/generated/default`, with `sources.cmake` in it |
 | `GAME` | your own extracted game folder, with `Default.xex` and `GAMEDATAbin`; it is only read |
 | `DXC` | the file `dxc` of the DirectX Shader Compiler |
-| `MODULES` | a folder with your own `libc.prx` and `libSceFios2.prx`; or `--no-modules` instead of the option |
+| `MODULES` | a folder with `libc.prx` and `libSceFios2.prx`; a real console needs both (README) |
 
 Folders of tools in other places: `OPENORBIS`, `PSB`, `PS4_SYSROOT`, `PS4_MESA_BUILD`, `CLANG_VER`.
 
@@ -75,28 +74,15 @@ Folders of tools in other places: `OPENORBIS`, `PSB`, `PS4_SYSROOT`, `PS4_MESA_B
 
 ## 3. One session on the console
 
-Everything that is still open, in one go. Copy your saves first. Nothing here is urgent.
+Only what is still open. Copy your saves first. Nothing here is urgent.
 
-**A. The normal package**
-
-- [ ] **Clean build:** from a new clone, without your two corrections. Does it link and pass `create-fself`?
+- [ ] **Saves:** start with the user that had the message, save once. Is it gone? If not, please send the whole line.
+- [ ] **Back prompt:** *Default Options* and both pages of *How to Play*.
 - [ ] **Album:** take a new photo with the native renderer. Is it right at once, and after a new start?
-- [ ] **Picture:** HD+, first level: colours, brightness, no flicker. Then `R3HD_PROFILE=vanilla`.
-- [ ] **V-Sync** on and off, five minutes each.
-- [ ] **Saves:** a second console user starts empty; the first user still has everything.
-- [ ] **Earlier saves:** take them over as the README says.
+- [ ] **Shaders:** once with the headers of `ps4_build.py shaders` instead of your own. Same picture?
+- [ ] **Vanilla:** `R3HD_PROFILE=vanilla`, first level.
 - [ ] **Interrupted save:** close the game from the PS button right after a save. The last complete save is there.
-- [ ] **Pad:** prompts, how-to-play page, light bar with each power, speaker off, vibration.
-- [ ] **Achievement:** message, list with L3 + R3, closed with Circle.
-- [ ] **Square and L2** copy the screen for the album on every press. Do you see a stutter?
-- [ ] **Rest mode** and back; then 30 minutes of play.
+- [ ] **30 minutes** of play.
 
-**B. The package without modules**, last: `pack --no-modules`. Does it start? If not, the first lines of the log are enough.
-
-Please send: console model and firmware, the step where something went wrong, and `/data/R3HD/logs`. Look through the log
-before you post it; it can hold your user name. **Please post no package, game file, key or file of Sony.**
-
-## 4. Question
-
-Did this build use `patches/plume-ps4.patch` and `tools/make_shaders.py` of the branch, or your own Plume and shader headers? If
-yours differ, they are welcome in the pull request.
+Please send: the step where something went wrong, and `/data/R3HD/logs`. Look through the log before you post it; it can hold your
+user name. **Please post no package, game file, key or file of Sony.**

@@ -15,6 +15,7 @@
 namespace fs = std::filesystem;
 namespace save = rex::r3hd_ps4_savestore;
 namespace photo = rex::r3hd_ps4_photo;
+using photo::Fill;
 using Tree = std::map<std::string, std::string>;
 using State = save::Store::State;
 
@@ -113,8 +114,15 @@ static void Saves(const fs::path& root) {
     const Tree want{{kSave, "old"}, {"ds4_speaker.cfg", "speaker"}};
     Check(a.Load(box) == State::kReady && a.dirty() && Read(a.live()) == want, "first layout loaded");
     fault = "SAVE";
-    Check(!a.Sync(box) && Read(box.at).count("5841123F/SAVE") && save::There(u / "pending_sync"), "a failed write keeps the first layout");
+    Put(a.live() / kSave, "newer");
+    Check(!a.Sync(box) && save::There(u / "pending_sync"), "a write fails");
+    Check(a.note().find("open ") != std::string::npos && a.note().find("/SAVE, error ") != std::string::npos, "the message names the step and the file: " + a.note());
     fault.clear();
+    // Not one byte was copied for it: the first layout has only moved. Without the local folder it is still found.
+    Check(Read(box.at) == Tree{{"profile/" + kSave, "old"}, {"ds4_speaker.cfg", "speaker"}}, "a failed write keeps the save of the first layout");
+    save::Store late(u.string() + "_new", kTitle);
+    Check(late.Load(box) == State::kReady && late.dirty() && Read(late.live()) == want, "and the next start finds it");
+    Put(a.live() / kSave, "old");
     Check(a.Sync(box) && Read(box.at / "profile") == want && !Read(box.at).count("5841123F/SAVE"), "then it is replaced");
   }
   {  // the local state is newer: power was cut before it was stored
@@ -224,20 +232,27 @@ static void Saves(const fs::path& root) {
 static void Photos(const fs::path& root) {
   std::string empty("AAAA\x00\x02\x00\x00", 8);
   empty.resize(photo::kPhotoFileBytes);
-  const fs::path file = root / "P_7";
+  for (const char* name : {" P_0", " P_RAY150", "P_0"}) Check(photo::IsPhotoName(name), std::string("a photo:") + name);
+  for (const char* name : {"RAY1", "", "  ", " RAY", "XP_0"}) Check(!photo::IsPhotoName(name), std::string("no photo: ") + name);
+  const fs::path file = root / " P_7";
   Put(file, empty);
-  Check(photo::IsEmptyPhoto(file) && !photo::FillCreated("save0"), "an old empty photo stays");
-  photo::NoteCreated("save0", "SAVE", file);
-  Check(!photo::FillCreated("save0"), "a save is not a photo");
-  photo::NoteCreated("save0", "P_7", file);
-  Check(!photo::FillCreated("save0") && photo::IsEmptyPhoto(file), "no picture was taken");
+  Check(photo::IsEmptyPhoto(file) && photo::FillCreated() == Fill::kNothing, "an old empty photo stays");
+  photo::NoteCreated("SAVE", file);
+  Check(photo::FillCreated() == Fill::kNothing, "a save is not a photo");
+  photo::NoteCreated(" P_7", file);
+  Check(photo::FillCreated() == Fill::kNoSnapshot && photo::IsEmptyPhoto(file), "no picture was taken");
   std::vector<uint8_t> screen(64 * 36 * 4);
   std::mt19937 r(5);
   for (auto& b : screen) b = uint8_t(r());
   photo::SetSnapshotFromBGRA(screen.data(), 64, 36, 64);
-  photo::NoteCreated("save0", "P_7", file);
-  Check(!photo::FillCreated("other") && photo::FillCreated("save0") && !photo::IsEmptyPhoto(file), "filled at its own close");
-  const std::string made = Read(root)["P_7"];
+  photo::NoteCreated(" P_7", file);
+  Put(file, empty.substr(0, 8));
+  Check(photo::FillCreated() == Fill::kLater, "a photo of which only the header is written waits");
+  fs::remove(file);
+  Check(photo::FillCreated() == Fill::kLater, "one that is not in its place yet waits, too");
+  Put(file, empty);
+  Check(photo::FillCreated() == Fill::kDone && !photo::IsEmptyPhoto(file), "filled when it is complete");
+  const std::string made = Read(root)[" P_7"];
   Check(made.size() == empty.size() && made.compare(0, 8, empty, 0, 8) == 0, "size and header stay");
   const auto* data = reinterpret_cast<const uint8_t*>(made.data()) + 8;
   const auto ours = [](const uint8_t* d, bool tiled = false, size_t n = r3plume::kAlbumBytes) { return r3plume::IsOwnAlbumPhoto(d, n, tiled); };
@@ -256,7 +271,9 @@ static void Photos(const fs::path& root) {
   }
   Check(ours(marked.data()), "a few odd blocks do not change it");
   Check(!ours(swapped.data()), "nor for a picture of the title");
-  Check(!photo::FillCreated("save0"), "filled once only");
+  Check(photo::FillCreated() == Fill::kNothing, "filled once only");
+  photo::NoteCreated(" P_7", file);
+  Check(photo::FillCreated() == Fill::kHasPicture && Read(root)[" P_7"] == made, "a photo with a picture is not touched");
 }
 
 static void Settings() {

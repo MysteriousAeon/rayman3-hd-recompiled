@@ -4,8 +4,10 @@
 usage: patch_ps4_prompts.py --game-dir FOLDER --out-dir FOLDER
 
   1. The button characters of the font (A/B/X/Y/LB/RB/LT/RT/START in texts\\typoray3.dds) are drawn here.
-  2. The controller page (menu\\mnu_xb512_en.dds) and the pages with painted buttons (how to play, art book, leaderboard) get
+  2. The pause page (menu\\mnu_xb512_en.dds) and the pages with painted buttons (how to play, art book, leaderboard) get
      the PlayStation pictures that the game's own files already hold, as tools/r3hd_button_prompts.py does on Windows.
+  3. Only here: the page "Default Options" gets the game's own PlayStation controller. That picture goes back with cross;
+     the game goes back with circle, so its symbol is exchanged as on the other pages.
 
 The game folder is only read. Every changed file is written whole to --out-dir, at the same place as in the game folder.
 """
@@ -20,6 +22,12 @@ UPSTREAM_TOOLS = Path(__file__).resolve().parents[3] / "tools"
 sys.path.insert(0, str(UPSTREAM_TOOLS))
 import r3hd_mods as m
 import r3hd_button_prompts as bp
+
+
+CONTROLLER_PAGE = (
+    "menu\\controller_x360.dds", "4ddd0f097ced75e390ebb15dfec742a1a92ebccecce318c077e60118898c131b",
+    "menu\\controller_ps3.dds", "c34ab490aa4cc84e18db9ca86e0d9d3de93b8337b32bc7877223419cd79970e8",
+    ((0, 0, 1024, 1024),), ((bp.CROSS, bp.CIRCLE),))
 
 
 def make_face_button(kind: str, w: int = 49, h: int = 49) -> bytes:
@@ -153,6 +161,7 @@ def main():
             menu_img[a:b] = ps_tex[-1][a:b]
     ranges += bp.sparse_ranges(menu_tex, menu_img, bp.MENU_RECTS)
     # 3. The painted pages. One that is not the known page keeps its Xbox buttons.
+    bp.PAGES += (CONTROLLER_PAGE,)
     pages, state = bp.painted_pages(game, {}, None)
     ranges = bp.coalesce(ranges + pages)
 

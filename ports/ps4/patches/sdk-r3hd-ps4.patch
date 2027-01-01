@@ -3384,7 +3384,7 @@ index ae7e3ce..80c81ce 100644
        }
      }
    }
-@@ -238,10 +253,68 @@ void PS4InputDriver::Poll(Slot& slot) {
+@@ -238,10 +253,59 @@ void PS4InputDriver::Poll(Slot& slot) {
      slot.state_changed = true;
    }
  
@@ -3397,15 +3397,6 @@ index ae7e3ce..80c81ce 100644
 +  const bool list_button = (d.buttons & kCombo) == kCombo || (list_open && (d.buttons & ORBIS_PAD_BUTTON_CIRCLE) != 0);
 +  if (list_button && !slot.combo_held) rex::r3hd_ps4_trophies::RequestToggleOverlay();
 +  slot.combo_held = list_button;
-+
-+  // The album photo of the game stays empty without guest memory for the picture (r3hd_ps4_photo.h). The next picture
-+  // is kept whenever the player presses Square (shutter) or L2 (photo mode).
-+  static bool s_prev_photo_btn = false;
-+  const bool photo_btn = (d.buttons & ORBIS_PAD_BUTTON_SQUARE) != 0 || d.analogButtons.l2 > 80;
-+  if (photo_btn && !s_prev_photo_btn) {
-+    rex::r3hd_ps4_photo::RequestCapture();
-+  }
-+  s_prev_photo_btn = photo_btn;
 +
 +  // "Controller Speaker" on the page Advanced Options (page 16, item 3), drawn as "On - Off": left sets On, right sets
 +  // Off, with the d-pad or the left stick. Cross stays the game's own "Save".
@@ -3483,7 +3474,7 @@ index 78734b4..336d208 100644
          content_manager->WriteContentHeaderFile(xuid, content_data);
 +#if defined(__PS4__)
 +        rex::r3hd_ps4_savedata::MarkDirty();
-+        rex::r3hd_ps4_photo::NoteCreated(std::string(root_name), content_data.file_name(), Ps4SaveFile(content_data.file_name()));
++        rex::r3hd_ps4_photo::NoteCreated(content_data.file_name(), Ps4SaveFile(content_data.file_name()));
 +#endif
        }
      } else if (disposition == kDispositionState::Open) {
@@ -3507,7 +3498,7 @@ index 78734b4..336d208 100644
 +#if defined(__PS4__)
 +  if (result == X_ERROR_SUCCESS) {
 +    // Only the photo that was made just now gets the picture.
-+    if (rex::r3hd_ps4_photo::FillCreated(std::string(root_name))) REXKRNL_INFO("[PS4-Photo] picture stored in {}", root_name.value());
++    if (const auto fill = rex::r3hd_ps4_photo::FillCreated(); fill != rex::r3hd_ps4_photo::Fill::kNothing) REXKRNL_INFO("[PS4-Photo] new photo: {}", rex::r3hd_ps4_photo::FillName(fill));
 +    rex::r3hd_ps4_savedata::Sync();  // only when something was written
 +  }
 +#endif

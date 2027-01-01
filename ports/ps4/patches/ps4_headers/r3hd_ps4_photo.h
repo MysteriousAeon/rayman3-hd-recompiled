@@ -1,7 +1,7 @@
 #pragma once
 
 // Album photos. The title reads the picture back from guest memory, which the native renderer does not fill, and stores a
-// photo without a picture. The renderer keeps one 512 x 512 picture here at the press of the shutter button; the photo
+// photo without a picture. The renderer keeps one 512 x 512 picture here when the title takes the photo; the file
 // that the title makes next gets it (header "AAAA\x00\x02\x00\x00", then 131,072 bytes DXT1). Written by SoftwareRat.
 //
 // Only the photo made in this session is filled (G6-P363). An older empty one has lost its picture for good; it stays as
@@ -30,8 +30,7 @@ struct State {
   std::atomic<bool> has_snapshot{false};
   std::mutex mu;
   std::vector<uint8_t> picture;  // 512 x 512 x R, G, B, 255
-  std::string created_root;      // the save that the title has open for a new photo
-  std::filesystem::path created_file;
+  std::filesystem::path created_file;  // the new photo of the title, until it has its picture
 };
 
 inline State& Get() {
@@ -154,7 +153,11 @@ inline bool CopySnapshot(uint8_t* dst, size_t dst_size) {
   return true;
 }
 
-inline bool IsPhotoName(const std::string& name) { return name.compare(0, 2, "P_") == 0; }
+// The title writes the name with a space in front: " P_RAY150", " P_0".
+inline bool IsPhotoName(const std::string& name) {
+  const size_t at = name.find_first_not_of(' ');
+  return at != std::string::npos && name.compare(at, 2, "P_") == 0;
+}
 
 // A photo of the right size with nothing but zeros after its header.
 inline bool IsEmptyPhoto(const std::filesystem::path& file) {
@@ -166,30 +169,44 @@ inline bool IsEmptyPhoto(const std::filesystem::path& file) {
   return n == kPhotoFileBytes && std::all_of(bytes.begin() + 8, bytes.begin() + kPhotoFileBytes, [](uint8_t b) { return b == 0; });
 }
 
-inline void NoteCreated(const std::string& root, const std::string& name, const std::filesystem::path& file) {
+inline void NoteCreated(const std::string& name, const std::filesystem::path& file) {
   State& st = Get();
   std::lock_guard<std::mutex> lock(st.mu);
-  if (!IsPhotoName(name)) return;
-  st.created_root = root;
-  st.created_file = file;
+  if (IsPhotoName(name)) st.created_file = file;
 }
 
-// When the title closes `root`. True: the photo it made there has its picture now.
-inline bool FillCreated(const std::string& root) {
+// When the title closes any save. The name it uses for that is not compared: it may differ in its case from the one it opened
+// the photo with. While the photo is not complete yet, it is tried again at the next close.
+enum class Fill { kNothing, kLater, kHasPicture, kNoSnapshot, kFailed, kDone };
+inline const char* FillName(Fill f) {
+  constexpr const char* names[] = {"nothing to do", "not complete yet", "has a picture of its own", "no picture was kept", "could not be written", "picture stored"};
+  return names[int(f)];
+}
+inline Fill FillCreated() {
   State& st = Get();
   std::filesystem::path file;
   {
     std::lock_guard<std::mutex> lock(st.mu);
-    if (st.created_file.empty() || st.created_root != root) return false;
-    file.swap(st.created_file);
+    file = st.created_file;
   }
+  if (file.empty()) return Fill::kNothing;
+  std::error_code ec;
+  if (std::filesystem::file_size(file, ec) != kPhotoFileBytes || ec) return Fill::kLater;
+  Fill done = Fill::kDone;
   std::vector<uint8_t> payload(kPhotoPayloadBytes);
-  if (!IsEmptyPhoto(file) || !CopySnapshot(payload.data(), payload.size())) return false;
-  std::FILE* f = std::fopen(file.string().c_str(), "r+b");
-  if (!f) return false;
-  bool ok = std::fseek(f, 8, SEEK_SET) == 0 && std::fwrite(payload.data(), 1, payload.size(), f) == payload.size();
-  ok = std::fclose(f) == 0 && ok;
-  return ok;
+  if (!IsEmptyPhoto(file)) {
+    done = Fill::kHasPicture;
+  } else if (!CopySnapshot(payload.data(), payload.size())) {
+    done = Fill::kNoSnapshot;
+  } else {
+    std::FILE* f = std::fopen(file.string().c_str(), "r+b");
+    bool ok = f && std::fseek(f, 8, SEEK_SET) == 0 && std::fwrite(payload.data(), 1, payload.size(), f) == payload.size();
+    if (f) ok = std::fclose(f) == 0 && ok;
+    if (!ok) done = Fill::kFailed;
+  }
+  std::lock_guard<std::mutex> lock(st.mu);
+  if (st.created_file == file) st.created_file.clear();
+  return done;
 }
 
 }  // namespace rex::r3hd_ps4_photo
