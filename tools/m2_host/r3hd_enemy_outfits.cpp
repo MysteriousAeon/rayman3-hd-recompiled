@@ -42,7 +42,7 @@ int g_filled = -1;           // the entry filled last
 
 bool Enabled() {
   static r3hd_live::Cached<bool> on;
-  return on.Get([] { return std::strcmp(r3hd_live::Env("R3HD_ENEMY_OUTFITS").c_str(), "separate") == 0; });
+  return on.Get([] { return r3hd_live::Env("R3HD_ENEMY_OUTFITS").text() == "separate"; });
 }
 
 uint32_t Load(const uint8_t* base, uint32_t address) {

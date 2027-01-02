@@ -23,7 +23,12 @@ LIVE = """#pragma once
 #include <string>
 inline std::string g_live;
 namespace r3hd_live {
-inline std::string Env(const char*) { return g_live; }
+struct Value {  // as in tools/r3hd_live.h: c_str() is null when the setting is unset
+  std::string text_;
+  const char* c_str() const { return text_.empty() ? nullptr : text_.c_str(); }
+  const std::string& text() const { return text_; }
+};
+inline Value Env(const char*) { return {g_live}; }
 template <class T> struct Cached { template <class F> T Get(F f) { return f(); } };
 }
 """

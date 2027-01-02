@@ -57,6 +57,9 @@ int main() {
     Add(b, kOther, kOtherMaterial, kOtherEffect, 50);
     Add(c, kPart, kMaterial, kEffect, 20);
   };
+  g_live = "";
+  fill();
+  Check("unset, as with an older settings file: as in the original", Draw(a) == 21 && Draw(c) == 21);
   g_live = "original";
   fill();
   Check("off: both enemies wear the outfit of the last one", Draw(a) == 21 && Draw(c) == 21);
