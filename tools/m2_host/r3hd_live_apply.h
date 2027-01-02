@@ -59,6 +59,7 @@ inline constexpr Row kRows[] = {
     {"beam_color", "R3HD_BEAM_COLOR", When::kNow},
     {"lockon_far_color", "R3HD_LOCKON_COLOR", When::kNow},
     {"crown_cutout", "R3HD_CROWN_CUTOUT", When::kNextLoad},
+    {"enemy_outfits", "R3HD_ENEMY_OUTFITS", When::kNow},
     {"seamless_loops", "R3HD_SEAMLESS_LOOPS", When::kNextBank},
     {"texture_filter", "R3HD_TEXTURE_FILTER", When::kNow},
     {"edge_smoothing", "R3HD_EDGE_SMOOTHING", When::kNow},

@@ -92,11 +92,13 @@ class Plans(unittest.TestCase):
         self.assertEqual((e["R3HD_POWER_SWIRL"], e["R3HD_BEAM_COLOR"], e["R3HD_LOCKON_COLOR"], e["R3HD_CROWN_CUTOUT"]),
                          ("restored", "restored", "restored", "cutout"))
         self.assertEqual(e["R3HD_SEAMLESS_LOOPS"], "seamless")  # D-447
+        self.assertEqual(e["R3HD_ENEMY_OUTFITS"], "separate")
         picture = ("R3HD_TEXTURE_FILTER", "R3HD_EDGE_SMOOTHING", "R3HD_SAVING_BOX")  # G6-P235
         self.assertEqual([e[n] for n in picture], ["aniso16", "corrected", "light"])
         v = plan(("preset", "vanilla"))["env"]
         self.assertEqual((v["R3HD_POWER_SWIRL"], v["R3HD_BEAM_COLOR"], v["R3HD_LOCKON_COLOR"], v["R3HD_CROWN_CUTOUT"]),
                          ("original", "original", "original", "original"))
+        self.assertEqual(v["R3HD_ENEMY_OUTFITS"], "original")
         self.assertEqual(v["R3HD_SEAMLESS_LOOPS"], "seamless")  # D-457
         self.assertEqual([v[n] for n in picture], ["original"] * 3)
         self.assertEqual((e["R3HD_ULTRAWIDE"], v["R3HD_ULTRAWIDE"]), ("off", "off"))  # G6-P232

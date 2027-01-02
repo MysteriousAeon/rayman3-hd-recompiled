@@ -158,6 +158,7 @@ param(
     [ValidateSet('original', 'restored')][string]$LockonColor = 'original',
     # D-363: HD+ Grand Minimus crown cutout (blend_byte 0x03 -> 0x08 across 10 verified .lvl bundles, exact read overlay). Off here (the vanilla column).
     [ValidateSet('original', 'cutout')][string]$CrownCutout = 'original',
+    [ValidateSet('original', 'separate')][string]$EnemyOutfits = 'original',
     # D-447: HD+ music and sound loops play the region their banks declare, without the XMA padding. Off here (the vanilla column).
     [ValidateSet('original', 'seamless')][string]$SeamlessLoops = 'seamless',
     # G6-P235: texture filtering of the world, the title's own edge smoothing, the box behind "Saving..."
@@ -757,7 +758,7 @@ $controller = $null
 # -SettingsFile its preset values are the parameter defaults above (m27_settings_regression.py keeps them equal).
 if ($true) {
     $settingParams = [ordered]@{ Revisit = 'revisit'; Pacing = 'pacing'; Display = 'display'; Cursor = 'cursor'; SaveClock = 'save_clock'; GameLanguage = 'game_language';
-        Ultrawide = 'ultrawide'; FieldOfView = 'field_of_view'; Msaa = 'msaa'; RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; SeamlessLoops = 'seamless_loops'; TextureFilter = 'texture_filter'; EdgeSmoothing = 'edge_smoothing'; SavingBox = 'saving_box'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; FrameRateLimit = 'frame_rate_limit'; WindowSize = 'window_size'; ComboClose = 'combo_close';
+        Ultrawide = 'ultrawide'; FieldOfView = 'field_of_view'; Msaa = 'msaa'; RenderScale = 'render_scale'; LayerCoords = 'layer_coords'; TextureOrient = 'texture_orient'; RedCorrection = 'red_correction'; SkyClear = 'sky_clear'; LitUvScroll = 'lit_uv_scroll'; PowerSwirl = 'power_swirl'; BeamColor = 'beam_color'; LockonColor = 'lockon_far_color'; CrownCutout = 'crown_cutout'; EnemyOutfits = 'enemy_outfits'; SeamlessLoops = 'seamless_loops'; TextureFilter = 'texture_filter'; EdgeSmoothing = 'edge_smoothing'; SavingBox = 'saving_box'; VSync = 'display_vsync'; FrameGen = 'frame_gen'; FrameRateLimit = 'frame_rate_limit'; WindowSize = 'window_size'; ComboClose = 'combo_close';
         Diagnostics = 'diagnostics'; GameplaySubtitles = 'gameplay_subtitles'; SubtitleBackground = 'subtitle_background'; SubtitleSize = 'subtitle_size'; HudToggle = 'hud_toggle'; DiscordPresence = 'discord_presence'; DualSenseLight = 'dualsense_light'; DualSenseTrigger = 'dualsense_trigger';
         DualSenseTriggerStrength = 'dualsense_trigger_strength'; DualSenseSpeaker = 'dualsense_speaker'; DualSenseSpeakerVolume = 'dualsense_speaker_volume'; MouseCamera = 'mouse_camera'; MouseSensitivity = 'mouse_sensitivity'; MouseButtons = 'mouse_buttons'; ButtonPrompts = 'controller_prompts';
         ControllerCameraSensitivity = 'controller_camera_sensitivity'; ControllerInvertCamera = 'controller_invert_camera'; ControllerLeftDeadzone = 'controller_left_deadzone'; ControllerRightDeadzone = 'controller_right_deadzone';
@@ -1020,6 +1021,7 @@ if ($DryRun) {
     Write-Host "beam color : $BeamColor"
     Write-Host "lockon far : $LockonColor"
     Write-Host "crown cut  : $CrownCutout"
+    Write-Host "outfits    : $EnemyOutfits"
     Write-Host "loops      : $SeamlessLoops"
     Write-Host "picture    : filter=$TextureFilter edges=$EdgeSmoothing saving box=$SavingBox ultrawide=$Ultrawide view=$FieldOfView msaa=$Msaa scaling=$PictureScaling lower when slow=$ScaleWhenSlow"
     Write-Host ("v-sync     : $VSync" + $(if ($vsyncForced -and $storedVSync -ne $VSync) { " (stored $storedVSync; off while Frame Generation is above 120 FPS)" } else { '' }))
@@ -1056,7 +1058,7 @@ New-Item -ItemType Directory -Path $session, $user, $cache -Force | Out-Null
 # Written before the launch so the selected licence mode is on record even if this script is interrupted.
 # G6-P177 (D-393): supervisor_pid is this script's own process, so the RecompLauncher Settings relay can follow the
 # exact session supervisor of this home (r3hd_portable.py recomplauncher_settings) instead of any r3hd.exe.
-[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; seamless_loops = $SeamlessLoops; texture_filter = $TextureFilter; edge_smoothing = $EdgeSmoothing; saving_box = $SavingBox; ultrawide = $Ultrawide; msaa = $Msaa; display_vsync = $VSync; display_vsync_preference = $storedVSync; frame_gen = $effectiveFrameGen; frame_rate_limit = $FrameRateLimit; frame_rate_mode = $rateMode; frame_rate_output_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.output_fps } else { $null }); frame_rate_source_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.source_fps } else { $null }); frame_gen_output_fps = $(if ($ExperimentalHybridFrameGen) { if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 } } else { $null }); combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_left_deadzone = $ControllerLeftDeadzone; controller_right_deadzone = $ControllerRightDeadzone; controller_camera_sensitivity = $ControllerCameraSensitivity; controller_vibration = $ControllerVibration; brightness = $Brightness; picture_scaling = $PictureScaling; scale_when_slow = $ScaleWhenSlow; mono_sound = $MonoSound; background_sound = $BackgroundSound; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
+[ordered]@{ session = $stamp; supervisor_pid = $PID; profile = $Profile; preset = $presetLabel; settings_file = $SettingsFile; license_mode = $License; license_mask = $licenseMask; display = $Display; window = $window; render_scale = $scaleRecord; render_scale_option = $RenderScale; pacing = $Pacing; revisit = $Revisit; cursor = $Cursor; save_clock = $SaveClock; game_language = $GameLanguage; layer_coords = $LayerCoords; texture_orient = $TextureOrient; red_correction = $RedCorrection; sky_clear = $SkyClear; lit_uv_scroll = $LitUvScroll; power_swirl = $PowerSwirl; beam_color = $BeamColor; lockon_far_color = $LockonColor; crown_cutout = $CrownCutout; enemy_outfits = $EnemyOutfits; seamless_loops = $SeamlessLoops; texture_filter = $TextureFilter; edge_smoothing = $EdgeSmoothing; saving_box = $SavingBox; ultrawide = $Ultrawide; msaa = $Msaa; display_vsync = $VSync; display_vsync_preference = $storedVSync; frame_gen = $effectiveFrameGen; frame_rate_limit = $FrameRateLimit; frame_rate_mode = $rateMode; frame_rate_output_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.output_fps } else { $null }); frame_rate_source_fps = $(if ($rateSource -eq 'settings') { [string]$ratePlan.source_fps } else { $null }); frame_gen_output_fps = $(if ($ExperimentalHybridFrameGen) { if ($ExperimentalFrameGenOutputFps) { $ExperimentalFrameGenOutputFps } else { 240 } } else { $null }); combo_close = $ComboClose; gameplay_subtitles = $GameplaySubtitles; hud_toggle = $HudToggle; diagnostics = $Diagnostics; dualsense_light = $DualSenseLight; dualsense_trigger = $DualSenseTrigger; dualsense_trigger_strength = $DualSenseTriggerStrength; dualsense_speaker = $DualSenseSpeaker; dualsense_speaker_volume = $DualSenseSpeakerVolume; mouse_camera = $MouseCamera; mouse_sensitivity = $MouseSensitivity; mouse_buttons = $MouseButtons; keyboard = $keyText; controller = $padText; controller_left_deadzone = $ControllerLeftDeadzone; controller_right_deadzone = $ControllerRightDeadzone; controller_camera_sensitivity = $ControllerCameraSensitivity; controller_vibration = $ControllerVibration; brightness = $Brightness; picture_scaling = $PictureScaling; scale_when_slow = $ScaleWhenSlow; mono_sound = $MonoSound; background_sound = $BackgroundSound; controller_prompts = $ButtonPrompts; mods = $modsText; mods_notes = $modsNotes; dev_overlay = $devText; sessions_removed = $pruned; render_target = $target; arguments = $arguments } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $session 'launch.json') -Encoding UTF8
 $testOnly = 'R3HD_NONINTRUSIVE', 'R3HD_TEST_SECONDS', 'R3HD_INPUT_SCHEDULE', 'R3HD_INPUT_FOLLOW', 'R3HD_M5_CAPTURE',
     'R3HD_FRAME_REQUEST', 'R3HD_AUDIO_CAPTURE', 'R3HD_AUDIO_AFTER', 'R3HD_M5_VB_RESIDENCY_CACHE', 'R3HD_PLAY', 'R3HD_TRIAL',
@@ -1135,6 +1137,8 @@ $savedLockonColor = $env:R3HD_LOCKON_COLOR
 $env:R3HD_LOCKON_COLOR = $LockonColor
 $savedCrownCutout = $env:R3HD_CROWN_CUTOUT
 $env:R3HD_CROWN_CUTOUT = $CrownCutout
+$savedEnemyOutfits = $env:R3HD_ENEMY_OUTFITS
+$env:R3HD_ENEMY_OUTFITS = $EnemyOutfits
 $savedSeamlessLoops = $env:R3HD_SEAMLESS_LOOPS
 $env:R3HD_SEAMLESS_LOOPS = $SeamlessLoops
 $savedTextureFilter = $env:R3HD_TEXTURE_FILTER
@@ -1272,6 +1276,7 @@ try {
     $env:R3HD_BEAM_COLOR = $savedBeamColor
     $env:R3HD_LOCKON_COLOR = $savedLockonColor
     $env:R3HD_CROWN_CUTOUT = $savedCrownCutout
+    $env:R3HD_ENEMY_OUTFITS = $savedEnemyOutfits
     $env:R3HD_SEAMLESS_LOOPS = $savedSeamlessLoops
     $env:R3HD_TEXTURE_FILTER = $savedTextureFilter
     $env:R3HD_EDGE_SMOOTHING = $savedEdgeSmoothing
@@ -1368,6 +1373,7 @@ if ($startError) {
         beam_color = $BeamColor
         lockon_far_color = $LockonColor
         crown_cutout = $CrownCutout
+        enemy_outfits = $EnemyOutfits
         seamless_loops = $SeamlessLoops
         texture_filter = $TextureFilter
         edge_smoothing = $EdgeSmoothing
